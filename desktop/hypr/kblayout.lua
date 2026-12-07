@@ -27,7 +27,7 @@ function M.english_index(layouts)
 end
 
 local by_window, by_class = {}, {}
-local last = nil          -- {address, class} of the window that had focus
+local last = nil
 local requested = nil
 local desired = nil
 local request_id = 0
