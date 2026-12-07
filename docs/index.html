@@ -111,9 +111,15 @@ footer { padding: 64px 0 48px; color: var(--dim); font-size: 14px; text-align: c
 
   <section id="look">
     <h2>What it looks like</h2>
-    <p class="sub">A demo desktop, the UEFI installer and the Arch Linux layer.</p>
+    <p class="sub">A demo desktop and the UEFI installer.</p>
     <div class="gallery">
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/panels.png" alt="Panels"><figcaption>Two panels and islands that join when windows fill the screen</figcaption></figure>
+      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/omarchy-dock.png" alt="Omarchy top bar and compact Dock"><figcaption>Omarchy style with Quiet telemetry and a compact Dock</figcaption></figure>
+      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/control-center.png" alt="Control Center tiles and sound sliders"><figcaption>Control Center keeps common toggles and audio in reach</figcaption></figure>
+      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/notification-centre.png" alt="Notification centre with app stacks"><figcaption>Notification history grouped into stacks</figcaption></figure>
+      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/agents.png" alt="Agents page in Control Station"><figcaption>The machine spirit gets its agent and sign-in from Control Station</figcaption></figure>
+      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/music-visualizer.png" alt="Audio spectrum in the music visualizer"><figcaption>A live spectrum driven by desktop audio</figcaption></figure>
+      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/mono-icons.png" alt="Palette-tinted Launchpad icons"><figcaption>Palette tint brings app icons into the same colors</figcaption></figure>
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/notebook.png" alt="Notebook"><figcaption>Notebook: notes, calculator, timers, dictation, meetings</figcaption></figure>
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/palette-light.png" alt="Light palette"><figcaption>Palettes switch live, day and night on a schedule</figcaption></figure>
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/launchpad.png" alt="Launchpad"><figcaption>Launchpad and a launcher that finds apps, projects and files</figcaption></figure>
@@ -123,14 +129,16 @@ footer { padding: 64px 0 48px; color: var(--dim); font-size: 14px; text-align: c
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/installer-sets.png" alt="Installer selecting optional sets"><figcaption>Gaming, Coding, Music and AI sets</figcaption></figure>
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/installer-summary.png" alt="Installer showing LUKS summary"><figcaption>Review the encrypted install before erasing the disk</figcaption></figure>
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/luks-unlock.png" alt="Plymouth asking for the LUKS passphrase"><figcaption>Unlock the encrypted system during boot</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/arch-layer.png" alt="Control Station on Arch Linux"><figcaption>OniNix as a desktop layer on Arch</figcaption></figure>
     </div>
   </section>
 
   <section id="inside">
     <h2>What you get</h2>
     <div class="features">
-      <div class="card"><h3>Control Station</h3><p>Connections, sound, displays, devices, power, themes, panels, apps, work modes, calendars, voice and the spirit. Searchable.</p></div>
+      <div class="card"><h3>Control Station</h3><p>Search deeper settings, from independent panel and window corners to app icon tint, agent accounts and the machine spirit. Open Control Center for everyday toggles or Tools for capture and clipboard actions.</p></div>
+      <div class="card"><h3>Two desktop styles</h3><p>Classic keeps the twin panels. Omarchy puts Quiet telemetry and a NixOS mark up top, with a compact Dock on the bottom, left or right.</p></div>
+      <div class="card"><h3>Notifications</h3><p>History stacks messages by app. Put popup stacks where you want them and quiet noisy apps with delivery rules.</p></div>
+      <div class="card"><h3>On the desk</h3><p>Resize the Launchpad, tint app icons, keep files on the Shelf, or let the music visualizer follow your audio on the desktop.</p></div>
       <div class="card"><h3>Gaming</h3><p>Steam with GE-Proton, Game mode that pauses selected apps and services, and a gaming CPU scheduler profile.</p></div>
       <div class="card"><h3>Coding</h3><p>VS Code, toolchains, Docker and nix-ld for compatible Linux binaries.</p></div>
       <div class="card"><h3>Music</h3><p>Low-latency PipeWire and a DAW.</p></div>
@@ -141,8 +149,8 @@ footer { padding: 64px 0 48px; color: var(--dim); font-size: 14px; text-align: c
 
   <section id="install">
     <h2>Install</h2>
-    <p class="sub">Build the ISO with Nix on x86-64 Linux. Repository access is required.</p>
-<pre>git clone git@github.com:ilyakubryakov/omnissiah-desktop.git
+    <p class="sub">Build the ISO with Nix on x86-64 Linux.</p>
+<pre>git clone https://github.com/ilyakubryakov/omnissiah-desktop.git
 cd omnissiah-desktop
 nix --extra-experimental-features 'nix-command flakes' build .#iso</pre>
     <p class="sub">Write the ISO from <code>result/iso/</code> to a USB stick as a disk image. Boot in UEFI mode with Secure Boot disabled, then choose Install OniNix. The installer needs a network connection and a target disk of at least 32 GB. Review your disk, optional encryption and package sets before confirming the erase.</p>

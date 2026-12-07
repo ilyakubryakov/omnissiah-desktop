@@ -5,7 +5,7 @@
 
 ![Control Station](docs/screenshots/control-station.png)
 
-This is the desktop I work in every day, packed as a distribution. Two panels, Control Station, notes, a voice you can dictate with, and a machine spirit that changes the system when you ask it. Under it sits NixOS: system rebuilds keep earlier generations, and if something goes sideways I can boot a retained one from GRUB. No heroics.
+This is the desktop I work in every day, packed as a distribution. Classic panels or an Omarchy-style dock, Control Station, notes, local dictation, and a machine spirit that changes the system when you ask it. Under it sits NixOS: system rebuilds keep earlier generations, and if something goes sideways I can boot a retained one from GRUB. No heroics.
 
 ## Why not just Omarchy
 
@@ -18,7 +18,7 @@ Omarchy is great. It inspired a lot of this and I'm not ashamed. It even has Btr
 | Changing the system | Menus, scripts, the package manager | Ask the machine spirit, read the diff, apply or don't |
 | Settings | Omarchy menu and dotfiles | Control Station, with search |
 | Dictation | Superwhisper, local model optional | Local Whisper, sized to your hardware by a benchmark |
-| Windows | Tiling, scrolling, and floating workspaces with titlebars in 4.6 | The same, per workspace, and the titlebars plugin is built against your Hyprland so an update can't break the session |
+| Windows | Tiling, scrolling, and floating workspaces with titlebars in 4.6 | Floating or tiling per workspace, with the titlebars plugin loaded only when it matches the running Hyprland |
 | Wallpapers | Static images | Static, or live from Wallpaper Engine's Workshop, paused under your windows |
 | Look | Lots of themes | Live palettes and Mechanicus from GRUB to the lock screen |
 
@@ -28,7 +28,7 @@ Omarchy is great. It inspired a lot of this and I'm not ashamed. It even has Btr
 
 Press **Super+A**, or hold **Right Ctrl** and say it. "Install Blender." "Turn on the gaming set." "Add the German layout."
 
-1. Claude Code or Codex (sign in to one first) edits a scratch copy of `settings.nix` in a sandbox. OniNix takes only that file as a configuration proposal. The agent CLI can refresh its own login. Your request and configuration can go to the provider, so keep secrets out of both.
+1. Claude Code or Codex edits a scratch copy of `settings.nix` in a sandbox. Set up an account and choose the default in **Control Station → Agents** first. OniNix takes only that file as a configuration proposal. The agent CLI can refresh its own login. Your request and configuration can go to the provider, so keep secrets out of both.
 2. OniNix builds the proposal. If it doesn't build, nothing happens.
 3. You get the config diff and the package diff.
 4. **Apply** asks for sudo and switches to exactly the build you looked at. `oninix-spirit undo` brings back the previous settings and system generation.
@@ -45,14 +45,15 @@ On first login `oninix-voice-profile` looks at what you have (NVIDIA, AMD or Int
 
 ## What is inside
 
-- Two panels, islands that join when windows fill the screen, drag icons between groups.
+- Classic has two panels, with islands that join when windows fill the screen. Omarchy gives you a NixOS-marked top bar with Quiet telemetry and a compact Dock on the bottom, left or right. Panel and compositor styles are independent.
 - Tiling or floating per workspace: a floating workspace works like a classic desktop, with windows at a comfortable size, shadows and titlebars (close, maximize, minimize to the panel).
 - Live wallpapers from Wallpaper Engine's Steam Workshop with the Gaming set: browse, customize and place them; they pause under your windows, step aside in Game mode and when another app needs the video memory.
-- Desktop cards: today's agenda on the wallpaper, movable and resizable.
-- Control Station: connections, sound, displays, devices, power, themes, panels, apps, work modes, calendars, session.
-- Launcher, launchpad, clipboard history with previews, Alt+Tab across workspaces.
+- Control Center keeps everyday toggles and sound one chord away. Tools puts capture, clipboard and workspace actions on the bar. Control Station is the searchable home for deeper settings, including agent accounts and notifications.
+- Square or Soft panel corners, separate app-window corners, and palette tint for Launchpad, Dock and pinned icons. The Dock can use generated monochrome app icons.
+- A resizable Launchpad, a searchable launcher, clipboard history with previews, a file Shelf, and Alt+Tab across workspaces.
+- Movable desktop cards for today's agenda and an audio spectrum. The music visualizer also opens in its own window, and the lock screen can show audio levels.
 - Notebook: Markdown notes (point it at an Obsidian vault), calculator, timers, dictation and meeting transcripts.
-- Notifications with history, do not disturb and rules for noisy apps.
+- Notification history stacks messages by app. Choose where popup stacks land and use do not disturb and delivery rules to quiet noisy apps.
 - Calendars: Google, Microsoft 365, iCalendar feeds.
 - Palettes with day and night switching, wallpapers, lock screen, all in the same colors.
 - Game mode with the Gaming set: switches on by itself when a game starts, pauses selected apps and services and restores them when the game closes.
@@ -64,6 +65,12 @@ On first login `oninix-voice-profile` looks at what you have (NVIDIA, AMD or Int
 | ![Light palette](docs/screenshots/palette-light.png) | ![Launchpad](docs/screenshots/launchpad.png) |
 | ![Floating workspace with titlebars](docs/screenshots/floating.png) | ![Today card](docs/screenshots/today-card.png) |
 
+| Omarchy Dock | Control Center |
+|---|---|
+| ![Omarchy top bar and Dock](docs/screenshots/omarchy-dock.png) | ![Control Center](docs/screenshots/control-center.png) |
+| ![Notification centre](docs/screenshots/notification-centre.png) | ![Agent accounts and model settings](docs/screenshots/agents.png) |
+| ![Music visualizer](docs/screenshots/music-visualizer.png) | ![Monochrome icons in Launchpad](docs/screenshots/mono-icons.png) |
+
 | Boot | Login |
 |---|---|
 | ![GRUB](docs/screenshots/grub.png) | ![Login](docs/screenshots/greeter.png) |
@@ -72,7 +79,7 @@ On first login `oninix-voice-profile` looks at what you have (NVIDIA, AMD or Int
 |---|---|---|
 | ![Disk selection](docs/screenshots/installer-disk.png) | ![Optional sets](docs/screenshots/installer-sets.png) | ![Install summary](docs/screenshots/installer-summary.png) |
 
-The screenshots use a demo account. [Desktop layer on Arch](docs/screenshots/arch-layer.png) · [Encrypted boot](docs/screenshots/luks-unlock.png) · [Boot splash](docs/screenshots/plymouth.png) · [Machine spirit setup](docs/screenshots/spirit-no-agent.png) · [Voice status in a VM](docs/screenshots/voice-disabled.png).
+The screenshots use a demo account. [Encrypted boot](docs/screenshots/luks-unlock.png) · [Boot splash](docs/screenshots/plymouth.png) · [Machine spirit setup](docs/screenshots/spirit-no-agent.png) · [Voice status in a VM](docs/screenshots/voice-disabled.png).
 
 ## Install
 
@@ -102,7 +109,7 @@ The last hash should match the `.iso` line in `SHA256SUMS` (PowerShell prints it
 
 ### Or build it
 
-You need access to this repository, an SSH key on GitHub, about 25 GB of free disk. The first build downloads around 15 GB.
+You need about 25 GB of free disk. The first build downloads around 15 GB.
 
 On Linux, install Git and Nix, then build:
 
@@ -113,7 +120,7 @@ sh <(curl -L https://nixos.org/nix/install) --daemon
 Open a new terminal so Nix is on your path:
 
 ```sh
-git clone git@github.com:ilyakubryakov/omnissiah-desktop.git
+git clone https://github.com/ilyakubryakov/omnissiah-desktop.git
 cd omnissiah-desktop
 nix --extra-experimental-features 'nix-command flakes' build .#iso
 cp -L result/iso/*.iso .
@@ -177,7 +184,7 @@ The layer uses Hyprland's Lua configuration and needs Hyprland 0.55 or newer. Ub
 
 On first install you can pipe a downloaded installer into `bash -s -- --source FLAKE`. With no `--source`, the script uses this GitHub repository over SSH. Reinstalling keeps the source in your saved layer flake.
 
-I use the distro's Hyprland, lock screen, login, audio and graphics drivers. The same OniNix panels and tools come from Nix. The panels use Qt software rendering and the layer currently profiles Whisper on the CPU. Apps I add that need OpenGL or Vulkan may need a driver wrapper.
+I use the distro's Hyprland, lock screen, login, audio and graphics drivers. The same OniNix panels and tools come from Nix. The panels use Qt software rendering, so palette tint leaves app icons in their normal colors and the shader-based music spectrum is unavailable. The layer profiles Whisper on the CPU. Apps I add that need OpenGL or Vulkan may need a driver wrapper.
 
 **Super+A** still opens the machine spirit. It can change the list of nixpkgs package names in `~/.config/oninix/layer/flake.nix`. Sign in to Claude Code or Codex first. Review the build and apply it, or run `oninix-spirit undo` to roll back the profile. Sign out and back in to reload it. Full system rollback requires OniNix on NixOS. For a local clone, pull the branch before checking for a layer update.
 
@@ -185,7 +192,7 @@ To remove the layer, sign out and run `./oninix-install uninstall` from the clon
 
 ## Updates and going back
 
-The panel checks the OniNix input about once a day. **Update** opens a terminal to update that input and rebuild. While the upstream is private, Nix needs authenticated access to it, including for the sudo update command. If a rebuild changes the system, the previous generation remains in GRUB until you remove it.
+The panel checks the OniNix input about once a day. **Update** opens a terminal to update that input and rebuild. If a rebuild changes the system, the previous generation remains in GRUB until you remove it.
 
 I use `oninix-doctor` to check failed services, disk health, crashes and backups. It leaves out crashes of headless browsers that agents use for screenshots and of programs built in `/tmp`, and `oninix-doctor --ack-crashes` marks what I've already looked at. `oninix-doctor --events` shows the last day of activity, and `/var/lib/oninix-maintenance/last-rebuild.txt` shows the package changes from my last switch.
 
@@ -203,7 +210,9 @@ I can also set `oninix.hardware.autoMount = true;` to mount removable media auto
 | Super + Space | Search apps, projects and files |
 | Super + D | Launchpad |
 | Super + , | Control Station |
-| Super + Ctrl + C | Quick toggles and sliders |
+| Super + Ctrl + C | Control Center |
+| Super + Ctrl + U | Notification history |
+| Super + Ctrl + V | Music visualizer |
 | Super + N | Notebook |
 | Super + Shift + V | Clipboard history |
 | Super + / | Shortcuts you use every day |
