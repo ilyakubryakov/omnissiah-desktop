@@ -33,30 +33,71 @@ let
   systemGame = "${gameActive} ${lib.escapeShellArg cfg.user.name}";
   queue = scope: state: check: units:
     let
+      ctl = "${systemctl}${lib.optionalString (scope == "user") " --user"}";
       defer = pkgs.writeShellScript "oninix-defer-${scope}" ''
         if ${check}; then
           umask 077
-          mkdir -p -- "$1" && touch -- "$1/$2" || exit 255
+          mkdir -p -- "$1" || exit 255
+          (
+            ${pkgs.util-linux}/bin/flock 9 || exit 255
+            : > "$1/$2" || exit 255
+          ) 9>"$1.lock" || exit 255
           printf '%s waits until Game mode ends.\n' "$2"
           exit 1
         fi
       '';
+      result = pkgs.writeShellScript "oninix-result-${scope}" ''
+        case "''${SERVICE_RESULT:-}" in exec-condition|"") exit 0 ;; esac
+        [ -d "$1" ] || exit 0
+        (
+          ${pkgs.util-linux}/bin/flock 9 || exit 1
+          marker="$1/$2"
+          [ -f "$marker" ] || exit 0
+          if [ "$SERVICE_RESULT" = success ]; then
+            ${pkgs.coreutils}/bin/rm -f -- "$marker"
+          else
+            printf 'failed\n' >> "$marker"
+            if [ "$(${pkgs.coreutils}/bin/wc -l < "$marker")" -ge 3 ]; then
+              ${pkgs.coreutils}/bin/rm -f -- "$marker"
+              printf '<4>%s failed three times after Game mode. Waiting for the regular timer.\n' "$2"
+            fi
+          fi
+        ) 9>"$1.lock"
+      '';
       catchUp = pkgs.writeShellScript "oninix-catch-up-${scope}" ''
+        disarm() {
+          (
+            ${pkgs.util-linux}/bin/flock 9 || exit
+            shopt -s nullglob
+            set -- "$queue"/*
+            if [ "$#" -eq 0 ]; then
+              ${ctl} --no-block stop oninix-game-catch-up.timer
+            fi
+          ) 9>"$queue.lock"
+        }
+        queue="$1"
+        trap disarm EXIT
         for unit in ${lib.escapeShellArgs units}; do
-          [[ -f "$1/$unit" ]] || continue
+          [[ -f "$queue/$unit" ]] || continue
           if ${check}; then exit 0; fi
-          ${systemctl} ${lib.optionalString (scope == "user") "--user"} start --wait -- "$unit.service" ||
-            printf '<4>%s failed after Game mode\n' "$unit"
+          case "$unit" in
+            btrfs-scrub@*|oninix-backup-check)
+              ${ctl} start --no-block -- "$unit.service" || true
+              ;;
+            *)
+              ${ctl} start --wait -- "$unit.service" ||
+                printf '<4>%s failed after Game mode\n' "$unit"
+              ;;
+          esac
         done
       '';
       privileged = lib.optionalString (scope == "system") "+";
     in
     {
       condition = name: lib.mkBefore [ "${privileged}${defer} \"${state}\" ${name}" ];
-      acknowledge = name: "${privileged}${pkgs.coreutils}/bin/rm -f -- \"${state}/${name}\"";
+      result = name: lib.mkAfter [ "${privileged}${result} \"${state}\" ${name}" ];
       service = {
         description = "Run ${scope} maintenance deferred by Game mode";
-        unitConfig.ConditionDirectoryNotEmpty = state;
         serviceConfig = {
           Type = "oneshot";
           ExecStart = "${catchUp} \"${state}\"";
@@ -64,12 +105,17 @@ let
           LogLevelMax = "notice";
         };
       };
-      timer = {
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          OnCalendar = "*:0/5";
-          AccuracySec = "10s";
+      path = {
+        wantedBy = [ "paths.target" ];
+        pathConfig = {
+          DirectoryNotEmpty = state;
+          Unit = "oninix-game-catch-up.timer";
         };
+      };
+      timer.timerConfig = {
+        OnActiveSec = "1min";
+        OnUnitInactiveSec = "5min";
+        AccuracySec = "10s";
       };
     };
   backups = lib.optionals cfg.backup.enable [ "oninix-backup" "oninix-backup-check" ];
@@ -87,24 +133,26 @@ lib.mkIf cfg.enable {
   systemd.services = lib.genAttrs scheduled (name: {
     serviceConfig = {
       ExecCondition = systemQueue.condition name;
-      ExecStartPost = lib.mkAfter [ (systemQueue.acknowledge name) ];
+      ExecStopPost = systemQueue.result name;
     } // lib.optionalAttrs (name == "nix-optimise") {
       Type = lib.mkDefault "oneshot";
     };
   }) // lib.optionalAttrs scrub.enable {
     "btrfs-scrub@".serviceConfig = {
       ExecCondition = systemQueue.condition "btrfs-scrub@%i";
-      ExecStartPre = lib.mkAfter [ (systemQueue.acknowledge "btrfs-scrub@%i") ];
+      ExecStopPost = systemQueue.result "btrfs-scrub@%i";
     };
   } // {
     oninix-game-catch-up = systemQueue.service;
   };
+  systemd.paths.oninix-game-catch-up = systemQueue.path;
   systemd.timers.oninix-game-catch-up = systemQueue.timer;
 
   systemd.user.services.oninix-update-check.serviceConfig = {
     ExecCondition = userQueue.condition "oninix-update-check";
-    ExecStartPost = lib.mkAfter [ (userQueue.acknowledge "oninix-update-check") ];
+    ExecStopPost = userQueue.result "oninix-update-check";
   };
   systemd.user.services.oninix-game-catch-up = userQueue.service;
+  systemd.user.paths.oninix-game-catch-up = userQueue.path // { wantedBy = [ "default.target" ]; };
   systemd.user.timers.oninix-game-catch-up = userQueue.timer;
 }

@@ -21,7 +21,7 @@ let
     in {
       inherit job;
       condition = script (builtins.head service.ExecCondition);
-      post = builtins.head service.ExecStartPost;
+      post = script (builtins.head service.ExecStopPost);
       catchup = script catchUp.ExecStart;
       logLevel = catchUp.LogLevelMax;
     };
@@ -56,7 +56,7 @@ class GameDeferTests(unittest.TestCase):
     def setUpClass(cls):
         cls.config = evaluated()
         for scope in ('system', 'user'):
-            for hook in ('condition', 'catchup'):
+            for hook in ('condition', 'post', 'catchup'):
                 item = cls.config[scope][hook]
                 item['script'] = script_text(item)
 
@@ -73,7 +73,7 @@ class GameDeferTests(unittest.TestCase):
         job = cfg['job']
         self.assertEqual(cfg['logLevel'], 'notice')
         self.assertEqual(cfg['condition']['command'].startswith('+'), scope == 'system')
-        self.assertEqual(cfg['post'].startswith('+'), scope == 'system')
+        self.assertEqual(cfg['post']['command'].startswith('+'), scope == 'system')
         detector.write_text(f'#!/bin/sh\ntest -e {shlex.quote(str(game))}\n')
         detector.chmod(0o700)
 
@@ -81,17 +81,20 @@ class GameDeferTests(unittest.TestCase):
             return re.sub(r'/nix/store/\S+-oninix-game-active', str(detector), script)
 
         condition.write_text(rewrite(cfg['condition']['script']))
-        post = shlex.split(cfg['post'].lstrip('+'))
-        self.assertEqual(Path(post[0]).name, 'rm')
-        post_target = str(state / Path(post[-1]).name)
+        post = root / 'result'
+        post.write_text(cfg['post']['script'])
         control.write_text(f'''#!/bin/sh
 if [ "$1" = --user ]; then shift; fi
+if [ "$*" = '--no-block stop oninix-game-catch-up.timer' ]; then exit 0; fi
 [ "$#" -eq 4 ] && [ "$1 $2 $3" = 'start --wait --' ] || exit 98
 printf '%s\n' "$4" >> "{calls}"
 if [ -e "{race}" ]; then touch "{game}"; fi
 bash "{condition}" "{state}" "{job}" || exit 0
-[ ! -e "{failed}" ] || exit 1
-rm -f -- "{post_target}"
+if [ -e "{failed}" ]; then
+    SERVICE_RESULT=exit-code bash "{post}" "{state}" "{job}"
+    exit 1
+fi
+SERVICE_RESULT=success bash "{post}" "{state}" "{job}"
 ''')
         control.chmod(0o700)
         catchup.write_text(re.sub(r'/nix/store/\S+/bin/systemctl', str(control), rewrite(cfg['catchup']['script'])))
@@ -127,6 +130,24 @@ rm -f -- "{post_target}"
                 self.assertEqual(catchup(), '')
                 self.assertFalse(queued.exists())
                 self.assertEqual(calls.read_text().splitlines(), [job + '.service'] * 3)
+
+    def test_failed_markers_are_retried_three_times_and_can_be_requeued(self):
+        for scope in ('system', 'user'):
+            with self.subTest(scope=scope):
+                job, state, game, failed, _, _, condition, catchup = self.setup_queue(scope)
+                queued = state / job
+                game.touch()
+                self.assertEqual(condition().returncode, 1)
+                game.unlink()
+                failed.touch()
+                for attempt in (1, 2):
+                    catchup()
+                    self.assertEqual(queued.read_text().splitlines(), ['failed'] * attempt)
+                self.assertIn('failed three times after Game mode', catchup())
+                self.assertFalse(queued.exists())
+                game.touch()
+                self.assertEqual(condition().returncode, 1)
+                self.assertEqual(queued.read_text(), '')
 
 
 @unittest.skipUnless(shutil.which('nix') and shutil.which('restic'), 'Nix and Restic are required')
