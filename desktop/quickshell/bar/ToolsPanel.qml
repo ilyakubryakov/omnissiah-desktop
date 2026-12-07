@@ -16,9 +16,9 @@ ColumnLayout {
     property var binds: []
     readonly property var groups: [
         {title: "Desktop", tiles: [
-            {label: "Windows", bind: "overview", glyph: "\u{F0574}", command: ["oninix-shell", "ipc", "call", "tools", "toggle", "overview"]},
-            {label: "Clipboard", bind: "clipboard", glyph: "\u{F014C}", command: ["oninix-shell", "ipc", "call", "tools", "toggle", "clipboard"]},
-            {label: "Keyboard shortcuts", bind: "cheatsheet", glyph: "\u{F030C}", command: ["oninix-shell", "ipc", "call", "cheat", "show"]}
+            {label: "Windows", bind: "window and workspace overview", glyph: "\u{F0574}", command: ["oninix-shell", "ipc", "call", "tools", "toggle", "overview"]},
+            {label: "Clipboard", bind: "clipboard with previews", glyph: "\u{F014C}", command: ["oninix-shell", "ipc", "call", "tools", "toggle", "clipboard"]},
+            {label: "Keyboard shortcuts", bind: "this cheatsheet", glyph: "\u{F030C}", command: ["oninix-shell", "ipc", "call", "cheat", "show"]}
         ]},
         {title: "System", tiles: [
             {label: "System monitor", glyph: "\u{F029A}", command: ["oninix-app", "kitty", "-e", "btop"]},

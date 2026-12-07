@@ -73,15 +73,15 @@ HYPR_KEYS = {"return": "Return", "space": "Space", "tab": "Tab", "print": "Print
              "mouse:272": "LMB", "mouse:273": "RMB"}
 
 HYPR_LABELS = {
-    'retype last word in the other layout (EN/RU)': ('Launch & tools', 'Retype last word in the other layout', 'layout раскладка punto ghbdtn Перенабрать последнее слово в другой раскладке Запуск'),
+    'retype the last word in the other layout': ('Launch & tools', 'Retype last word in the other layout', 'layout раскладка punto ghbdtn Перенабрать последнее слово в другой раскладке Запуск'),
     'terminal': ('Launch & tools', 'Open terminal', 'kitty shell консоль Терминал Запуск'),
-    'launcher: apps, projects, files': ('Launch & tools', 'Search apps, projects and files', 'launcher rofi лаунчер Поиск приложений, проектов и файлов Запуск'),
+    'launcher: apps, AI agents, projects, documents': ('Launch & tools', 'Search apps, agents, projects and documents', 'launcher rofi лаунчер Поиск приложений, проектов и файлов Запуск'),
     'launchpad: apps in folders': ('Launch & tools', 'Open Launchpad', 'launchpad меню Лаунчпад с папками приложений Запуск'),
     'files': ('Launch & tools', 'Open Dolphin', 'файловый менеджер Файлы в Dolphin Запуск'),
     'notebook: notes, calculator and timers': ('Launch & tools', 'Notes, calculator and timers', 'notes obsidian заметки напоминания Блокнот, калькулятор и таймеры Запуск'),
     '1Password quick access': ('Launch & tools', '1Password quick access', '1password Быстрый доступ к паролям Запуск'),
     'clipboard with previews': ('Launch & tools', 'Clipboard history', 'clipboard копировать вставить История буфера обмена Запуск'),
-    'control center': ('Launch & tools', 'Control Center', 'настройки управление Control Center Запуск'),
+    'control center: quick toggles and sliders': ('Launch & tools', 'Control Center', 'настройки управление Control Center Запуск'),
     'appearance: palettes and wallpapers': ('Launch & tools', 'Themes and wallpapers', 'appearance оформление Темы и обои Запуск'),
     'notification history': ('Launch & tools', 'Notification Center', 'notifications dnd Центр уведомлений Запуск'),
     'window and workspace overview': ('Windows', 'Window and workspace overview', 'overview поиск Обзор окон и рабочих столов Окна'),
@@ -111,7 +111,7 @@ HYPR_LABELS = {
     'next workspace with mouse wheel': ('Workspaces & tabs', 'Next workspace with the mouse wheel', 'wheel scroll Следующий стол колесиком мыши Столы и вкладки'),
     'previous workspace with mouse wheel': ('Workspaces & tabs', 'Previous workspace with the mouse wheel', 'wheel scroll Предыдущий стол колесиком мыши Столы и вкладки'),
     'lock': ('Session & displays', 'Lock screen', 'lock Заблокировать экран Сеанс и экраны'),
-    'log out': ('Session & displays', 'Log out', 'logout Выйти из сеанса Сеанс и экраны'),
+    'log out (confirm)': ('Session & displays', 'Log out', 'logout Выйти из сеанса Сеанс и экраны'),
     'displays off / on': ('Session & displays', 'Turn displays off / on', 'dpms Погасить / включить экраны Сеанс и экраны'),
     'keep awake on / off': ('Session & displays', 'Toggle Keep awake', 'idle awake сон Не засыпать: включить / выключить Сеанс и экраны'),
     'night light on / off': ('Session & displays', 'Toggle Night light', 'night light Ночной свет Сеанс и экраны'),
@@ -148,7 +148,7 @@ def hypr_rows(binds):
             key = '1…0'
         else:
             key = ' / '.join(HYPR_KEYS.get(k.lower(), k.capitalize() if len(k) > 1 else k.upper()) for k in keys)
-        group, title, aliases = HYPR_LABELS.get(desc, ('Launch & tools' if 'focus or start' in desc or desc in {'Slack','Telegram','Thunderbird','Obsidian','Claude','ChatGPT / Codex'} else 'Other shortcuts', desc, ''))
+        group, title, aliases = HYPR_LABELS.get(desc, ('Launch & tools' if 'focus or start' in desc or desc in {'Slack','Telegram','Thunderbird','Obsidian'} else 'Other shortcuts', desc, ''))
         rows.append({'keys': '+'.join(mods + [key]), 'desc': title, 'group': group,
                      'action': desc, 'keywords': desc + ' ' + aliases,
                      'detail': 'Submap: ' + submap if submap else ''})

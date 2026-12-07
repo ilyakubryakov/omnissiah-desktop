@@ -39,7 +39,7 @@ bind("SUPER + CTRL + C", panel("controls"), "control center: quick toggles and s
 bind("SUPER + comma", panel("settings"), "settings (Control Station)")
 bind("SUPER + slash", hl.dsp.exec_cmd("oninix-shell ipc call keys toggle"), "shortcuts you use every day")
 bind("SUPER + CTRL + A", panel("appearance"), "appearance: palettes and wallpapers")
-bind("SUPER + CTRL + U", panel("notifications"), "notification centre")
+bind("SUPER + CTRL + U", panel("notifications"), "notification history")
 if os.getenv("ONINIX_MUSIC_VISUALIZER") ~= "0" then
     bind("SUPER + CTRL + V", hl.dsp.exec_cmd("oninix-shell ipc call visualizer toggle"), "music visualizer")
 end

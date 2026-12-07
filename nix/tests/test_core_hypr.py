@@ -1,7 +1,10 @@
+import ast
 import importlib.machinery
 import importlib.util
+import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -69,6 +72,45 @@ exit 3
         loader.exec_module(viz)
         self.assertEqual(viz.line(['0', '2', '', '?']), '')
         self.assertEqual(viz.line(['0', '50', '999', '']), '\u00a0▄█')
+
+
+class ShortcutTests(unittest.TestCase):
+    def test_curated_shortcut_descriptions_match_registered_binds(self):
+        harness = """
+local function dispatcher()
+    return setmetatable({}, { __index = dispatcher, __call = function() end })
+end
+hl = {
+    dsp = dispatcher(),
+    window_rule = function() end,
+    bind = function(_, _, opts) if opts.description then print(opts.description) end end,
+}
+io.open = function() return {close = function() end} end
+package.loaded.outputs = {has_tv_role = function() return true end}
+package.loaded.prefs = {lines = function() return {} end}
+for _, file in ipairs({"binds", "dictation", "spirit"}) do dofile(file .. ".lua") end
+"""
+        bindings = set(subprocess.check_output(
+            ['lua', '-'], cwd=HYPR, input=harness, text=True,
+            env={**os.environ, 'ONINIX_LAPTOP': '1', 'ONINIX_MUSIC_VISUALIZER': '1'},
+        ).splitlines())
+        bar = HYPR.parent / 'quickshell/bar'
+        quick_keys = (bar / 'QuickKeys.qml').read_text()
+        items = {item for array in re.findall(r'items:\s*(\[[^\]]+\])', quick_keys) for item in json.loads(array)}
+        self.assertTrue(items)
+        tiles = set(re.findall(r'\bbind:\s*"([^"]+)"', (bar / 'ToolsPanel.qml').read_text()))
+        self.assertTrue(tiles)
+        for description in sorted(items | tiles):
+            with self.subTest(description=description):
+                if description.endswith(':'):
+                    self.assertTrue(any(bind.startswith(description + ' ') for bind in bindings))
+                else:
+                    self.assertIn(description, bindings)
+        cheat = ast.parse((HYPR.parent / 'bin/oninix-cheatsheet-helper').read_text())
+        labels = ast.literal_eval(next(node.value for node in cheat.body if isinstance(node, ast.Assign)
+                                       and any(isinstance(target, ast.Name) and target.id == 'HYPR_LABELS'
+                                               for target in node.targets)))
+        self.assertEqual(set(labels) - bindings, set())
 
 
 if __name__ == '__main__':
