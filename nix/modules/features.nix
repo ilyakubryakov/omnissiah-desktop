@@ -28,7 +28,7 @@ lib.mkIf cfg.enable (lib.mkMerge [
     nixpkgs.config.problems.handlers."gtk+".broken = "warn";
     programs.steam = {
       enable = true;
-      extraCompatPackages = [ pkgs.proton-ge-bin ];
+      extraCompatPackages = [ (pkgs.callPackage ../pkgs/proton-ge.nix { }) ];
       extraPackages = [ mangohud pkgs.gamescope ];
     };
     programs.gamescope.enable = true;
@@ -140,6 +140,10 @@ lib.mkIf cfg.enable (lib.mkMerge [
       qpwgraph
       pwvucontrol
     ];
+  })
+
+  (lib.mkIf cfg.features.unity {
+    environment.systemPackages = pkgs.callPackage ../pkgs/unity.nix { };
   })
 
   (lib.mkIf cfg.features.ai {

@@ -17,6 +17,8 @@ in
     ./spirit.nix
     ./titlebars.nix
     ./live-wallpapers.nix
+    ./laptop-power.nix
+    ./package-pins.nix
   ];
 
   options.oninix = {
@@ -44,10 +46,26 @@ in
       autoMount = lib.mkEnableOption "automatically mounting removable media in the desktop session";
     };
 
+    desktop = {
+      musicVisualizer = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Enable the music visualizer and lock-screen spectrum.";
+      };
+      monoIcons = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Build automatic monochrome application icons.";
+      };
+      gpuRecording = lib.mkEnableOption "hardware-accelerated recording with GPU Screen Recorder";
+      automaticCall = lib.mkEnableOption "automatic Call mode based on PipeWire capture streams";
+    };
+
     features = {
       gaming = feature "Steam, Proton, Game mode and launchers";
       coding = feature "editors, language toolchains and developer tools";
       music = feature "low-latency audio and a DAW";
+      unity = feature "Unity Hub and the Unity editor launcher";
       ai = feature "AI agents and accounts (Claude, Codex, local models)";
     };
   };

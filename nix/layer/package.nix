@@ -41,7 +41,14 @@ let
       Wants=oninix-idle.service oninix-dictation.service oninix-voice-profile.service oninix-notebook-reminders.service
       Wants=oninix-update-check.timer oninix-theme-schedule.timer caldash.timer
     '';
-    "oninix-panel.service" = service "OniNix panels and Control Station" "oninix-shell -n" ''
+    "oninix-panel.service" = ''
+      [Unit]
+      Description=OniNix panels and Control Station
+      PartOf=oninix-layer.target
+      After=graphical-session.target oninix-theme.service oninix-notifications.service
+
+      [Service]
+      ExecStart=${launch} oninix-shell -n
       Restart=on-failure
       RestartSec=2
     '';
@@ -63,9 +70,14 @@ let
       Description=OniNix notifications
       After=oninix-theme.service
       PartOf=oninix-layer.target
+      Conflicts=mako.service
 
       [Service]
-      ExecStart=${launch} mako --config=%S/theme/mako.conf
+      ExecStart=${launch} oninix-mako
+      Type=dbus
+      BusName=org.freedesktop.Notifications
+      Restart=on-failure
+      RestartSec=2
     '';
     "oninix-idle.service" = service "OniNix idle and lock actions" "sh -c 'exec \"$$ONINIX_SHARE/hypr/scripts/idle.sh\"'" ''
       Restart=always
@@ -162,7 +174,7 @@ buildEnv {
   paths = [ share terminal integration ] ++ (with pkgs; [
     quickshell fuzzel rofi mako swaybg wl-clipboard cliphist grim slurp swappy wf-recorder
     hyprpicker (tesseract.override { enableLanguages = [ "eng" "rus" ]; }) zbar
-    brightnessctl playerctl pavucontrol kdePackages.dolphin papirus-icon-theme
+    brightnessctl playerctl pavucontrol kdePackages.dolphin papirus-icon-theme cava libcanberra sound-theme-freedesktop
     libnotify glib jq bubblewrap gum nvd pciutils whisper-cpp ffmpeg-headless btop
   ]) ++ extraPackages;
   pathsToLink = [ "/bin" "/share" ];

@@ -1,7 +1,7 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.oninix;
-  share = pkgs.callPackage ../pkgs/share.nix { };
+  share = pkgs.callPackage ../pkgs/share.nix { inherit (cfg.desktop) monoIcons; };
   linux-wallpaperengine = pkgs.linux-wallpaperengine.overrideAttrs (old: {
     patches = (old.patches or [ ]) ++ [ ../pkgs/linux-wallpaperengine-align.patch ];
     postPatch = (old.postPatch or "") + ''

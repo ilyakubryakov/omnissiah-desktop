@@ -31,6 +31,7 @@ FEATURES = [
     ('coding', 'Coding: editors and developer tools'),
     ('music', 'Music: low-latency audio and a DAW'),
     ('ai', 'AI: Claude, Codex and local models'),
+    ('unity', 'Unity: Unity Hub and editor launcher'),
 ]
 LAYOUTS = ['us', 'us,ru', 'us,de', 'us,ru,de', 'us,fr', 'us,es', 'us,ua', 'gb', 'de', 'fr']
 LOGIN = re.compile(r'[a-z_][a-z0-9_-]{0,31}')

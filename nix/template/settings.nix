@@ -9,11 +9,19 @@
       gpu = "none";
       laptop = false;
     };
+    desktop = {
+      musicVisualizer = true;
+      monoIcons = true;
+      gpuRecording = false;
+      automaticCall = false;
+    };
+    laptopPower.runtimePM = false;
     features = {
       gaming = false;
       coding = false;
       music = false;
       ai = false;
+      unity = false;
     };
   };
 
