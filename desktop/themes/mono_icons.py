@@ -13,7 +13,7 @@ from urllib.parse import unquote, urlparse
 INDEX = Path(os.environ.get('ONINIX_BRAND_ICONS', '/etc/oninix/brand-icons.json'))
 MAGICK = Path(os.environ.get('ONINIX_MONO_ICONS_MAGICK', '/etc/oninix/mono-icons-magick'))
 CACHE = Path(os.environ.get('XDG_CACHE_HOME', str(Path.home() / '.cache'))) / 'oninix' / 'mono-icons'
-MASK_VERSION = 1
+MASK_VERSION = 2
 MASK_SIZE = 128
 WORK_SIZE = 256
 RETRY_AFTER = 600
@@ -229,7 +229,9 @@ def flat_mask(image):
             figure = alpha * soft_step(distance, threshold - 0.15 * (far - near), threshold + 0.15 * (far - near))
             share = float(figure.sum()) / area
             if far - near > 0.12 and 0.05 < share < 0.7:
-                return figure
+                fy, fx = np.nonzero((figure > 0.5) & opaque)
+                if len(fx) and np.ptp(fx) + 1 >= 0.25 * width and np.ptp(fy) + 1 >= 0.25 * height:
+                    return figure
     carved = stencil(colors, alpha, opaque)
     return carved if float(carved.sum()) > 0.35 * area else alpha
 

@@ -127,6 +127,17 @@ class MaskTest(unittest.TestCase):
         self.assertLess(mask[102, 128], 0.1)
         self.assertLess(mask[126, 48], 0.1)
 
+    def test_folder_strip_is_not_mistaken_for_the_whole_icon(self):
+        image, draw = self.canvas()
+        draw.rectangle((16, 55, 240, 216), fill="#1f6394")
+        draw.rectangle((16, 36, 104, 55), fill="#1f6394")
+        draw.rectangle((26, 68, 230, 93), fill="#ffffff")
+        draw.rectangle((16, 94, 240, 216), fill="#127bdc")
+        mask = mono.flat_mask(image)
+        self.assertGreater(mask[55, 55], 0.9)
+        self.assertGreater(mask[161, 130], 0.9)
+        self.assertLess(mask[93, 130], 0.2)
+
     def test_shape_of_two_colors_gets_a_line_between_them(self):
         image, draw = self.canvas()
         draw.polygon([(128, 20), (128, 236), (20, 236)], fill=(200, 60, 60, 255))
