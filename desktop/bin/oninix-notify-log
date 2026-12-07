@@ -9,24 +9,26 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 import oninix_notifications as notes
-
+from oninix_unread import LAUNCHER_MATCH, OWNER_MATCH, Unread
 
 def record(event):
-    notes.update_marker(changed=True)
     notes.append(event)
-
+    notes.update_marker(changed=True)
 
 def watch():
     notes.prune()
     monitor = notes.Monitor(record)
+    unread = Unread()
     pruned = time.monotonic()
-    with subprocess.Popen(['busctl', '--user', 'monitor', '--json=short', 'org.freedesktop.Notifications'],
+    with subprocess.Popen(['busctl', '--user', 'monitor', '--json=short', LAUNCHER_MATCH, OWNER_MATCH,
+                           'org.freedesktop.Notifications'],
                           stdout=subprocess.PIPE, text=True) as bus:
         for line in bus.stdout:
             try:
                 value = json.loads(line)
                 if isinstance(value, dict):
                     monitor.feed(value)
+                    unread.feed(value)
             except (ValueError, TypeError, KeyError, IndexError, AttributeError):
                 continue
             now = time.monotonic()
@@ -34,7 +36,6 @@ def watch():
                 notes.prune()
                 pruned = now
     raise SystemExit('Notification bus monitor stopped')
-
 
 def report(days):
     rows = notes.stats(days)
@@ -47,7 +48,6 @@ def report(days):
     for row in notes.suggestions(days):
         title = f' · {row["summary"]}' if row['summary'] else ' (all)'
         print(f'suggest quiet: {row["app"]}{title} ({row["count"]}, never opened)')
-
 
 def main():
     os.umask(0o077)
@@ -62,7 +62,6 @@ def main():
         if args.report < 1:
             parser.error('DAYS must be positive')
         report(args.report)
-
 
 if __name__ == '__main__':
     main()

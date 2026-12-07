@@ -22,7 +22,7 @@ window {
 }
 mainbox { children: [mode-switcher, inputbar, message, listview]; }
 mode-switcher { spacing: 6px; padding: 4px; background-color: @th-surface; border-radius: 12px; }
-button { padding: 10px 18px; border-radius: 8px; text-color: @th-muted; }
+button { padding: 10px 14px; border-radius: 8px; text-color: @th-muted; }
 button selected { background-color: @th-selected; text-color: @th-bright; }
 inputbar { padding: 16px; spacing: 16px; children: [prompt, entry]; background-color: @th-input; border-radius: 10px; }
 prompt { text-color: @th-accent; }

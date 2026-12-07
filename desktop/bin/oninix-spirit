@@ -15,6 +15,9 @@ import time
 import unicodedata
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+from oninix_agent_config import default_agent as agent, set_default
+
 BRASS, GLOW, BONE, CRIMSON, MUTED = '#c1893e', '#e0a95a', '#d9c4a3', '#b8473a', '#a68a6f'
 for key, value in {
     'GUM_CHOOSE_CURSOR_FOREGROUND': GLOW, 'GUM_CHOOSE_SELECTED_FOREGROUND': BRASS,
@@ -31,7 +34,6 @@ for key, value in {
 
 FLAKE = Path(os.environ.get('ONINIX_FLAKE', '/etc/nixos'))
 STATE = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'oninix/spirit'
-CONFIG = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'oninix/spirit.json'
 WORK = STATE / 'work'
 HISTORY = STATE / 'history.jsonl'
 LAYER_PROFILE = os.environ.get('ONINIX_LAYER_PROFILE')
@@ -73,13 +75,6 @@ or its package manager. Do not apply the change. Finish with a short summary in 
 
 def say(text, color=GLOW):
     subprocess.run(['gum', 'style', '--foreground', color, '--bold', '--', text])
-
-def agent():
-    wanted = json.loads(CONFIG.read_text()).get('agent') if CONFIG.exists() else None
-    for name in (wanted, 'claude', 'codex'):
-        if name in ('claude', 'codex') and shutil.which(name):
-            return name
-    return None
 
 def read_regular(path, limit, *, dir_fd=None):
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -168,7 +163,7 @@ def run_agent(name, request, before):
     prompt = (LAYER_PROMPT if LAYER_PROFILE else PROMPT).format(request=request)
     executable = str(Path(shutil.which(name)).resolve())
     home = Path.home()
-    sandbox_home = '/home/agent'
+    sandbox_home = '/agent-home'
     with tempfile.TemporaryDirectory(prefix='agent-', dir=STATE) as temp:
         root = Path(temp)
         agent_home = root / 'home'
@@ -490,8 +485,7 @@ def login_state():
 def use(name):
     if name not in ('claude', 'codex'):
         raise SystemExit('Usage: oninix-spirit use claude|codex')
-    CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    CONFIG.write_text(json.dumps({'agent': name}) + '\n')
+    set_default(name)
     return 0
 
 def main(args):

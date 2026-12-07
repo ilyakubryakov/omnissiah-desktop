@@ -6,6 +6,8 @@ import time
 
 import oninix_gameapps as gameapps
 
+import oninix_hypr
+
 UNITS = ('ollama.service', 'open-webui.service', 'comfyui.service')
 
 def command(args, timeout=120):
@@ -28,7 +30,7 @@ def services(verb, units):
 
 def windows(on):
     if os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
-        reply = command(['hyprctl', 'eval', 'require("gaming").set(' + ('true' if on else 'false') + ')'])
+        reply = command(oninix_hypr.argv('eval', 'require("gaming").set(' + ('true' if on else 'false') + ')'))
         if reply.decode().strip() != 'ok':
             raise RuntimeError('Could not change game fullscreen policy')
 
@@ -112,7 +114,7 @@ def enter():
     return {'units': units, 'scheduler_owned': scheduler_owned, 'apps': apps}
 
 def leave(snapshot):
-    units = snapshot.get('units', [])
+    units = [unit for unit in snapshot.get('units', []) if unit in UNITS]
     owned = snapshot.get('scheduler_owned', False)
     gameapps.progress('off', 'Resuming local AI')
     try:

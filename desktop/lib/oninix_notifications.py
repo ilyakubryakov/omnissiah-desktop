@@ -12,33 +12,10 @@ TIERS = ('important', 'quiet', 'hidden')
 KEEP_DAYS = 21
 URGENCY = ('low', 'normal', 'critical')
 STYLE = {
-    'important': ['invisible=0', 'history=1', 'default-timeout=0', 'ignore-timeout=1'],
+    'important': ['invisible=1', 'history=1', 'default-timeout=0', 'ignore-timeout=1'],
     'quiet': ['invisible=1', 'history=1', 'default-timeout=1', 'ignore-timeout=1'],
     'hidden': ['invisible=1', 'history=0', 'default-timeout=1', 'ignore-timeout=1'],
 }
-GUARD = """# Critical alerts and do-not-disturb always win over the rules above.
-[urgency=critical]
-invisible=0
-history=1
-default-timeout=0
-ignore-timeout=1
-
-[mode=do-not-disturb]
-invisible=1
-
-[mode=do-not-disturb urgency=critical]
-invisible=0
-
-[actionable=1]
-invisible=1
-
-[mode=gaming]
-invisible=1
-
-[app-name="Game mode" actionable=1]
-invisible=0
-"""
-
 def state():
     return Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state'))) / 'oninix'
 
@@ -121,13 +98,14 @@ def quote(value):
     return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
 
 def mako(rules):
-    out = ['# Generated from notification-rules.json by oninix-desktop; edits are replaced.', '']
+    out = []
     for r in sorted(rules, key=lambda r: bool(r['summary'])):
         head = 'app-name=' + quote(r['app'])
         if r['summary']:
             head += ' summary=' + quote(r['summary'])
         out += ['[' + head + ']'] + STYLE[r['tier']] + ['']
-    return '\n'.join(out) + GUARD
+    out += ['[urgency=critical]', 'invisible=1', 'history=1', 'default-timeout=0', 'ignore-timeout=1', '']
+    return '\n'.join(out)
 
 def render():
     with rules_lock():
@@ -169,6 +147,15 @@ def read_log(days, now=None):
             if isinstance(row, dict) and row.get('t', 0) >= since:
                 rows.append(row)
     return rows
+
+def arrivals(owner, ids, days=KEEP_DAYS, now=None):
+    wanted, found = set(ids), {}
+    if not owner or not wanted:
+        return found
+    for row in read_log(days, now):
+        if row.get('e') == 'notify' and row.get('o') == owner and row.get('id') in wanted:
+            found[row['id']] = int(row.get('t', 0))
+    return found
 
 class Monitor:
 

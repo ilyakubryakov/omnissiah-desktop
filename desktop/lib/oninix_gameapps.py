@@ -6,6 +6,8 @@ import signal
 import subprocess
 import time
 
+import oninix_hypr
+
 APPS = {
     'chrome': {'exe': r'-google-chrome-[^/]+/share/google/chrome/chrome', 'launch': ['google-chrome-stable']},
     'telegram': {'exe': r'-telegram-desktop-[^/]+/bin/\.Telegram-wrapped',
@@ -20,12 +22,12 @@ APPLICATIONS = Path.home() / '.local/share/applications'
 GAP = 6
 
 def hypr(expression):
-    reply = subprocess.run(['hyprctl', 'eval', expression], check=True, capture_output=True, timeout=10).stdout
+    reply = oninix_hypr.run('eval', expression, check=True, capture_output=True, timeout=10).stdout
     if reply.decode().strip() != 'ok':
         raise RuntimeError('Hyprland rejected the restore plan')
 
 def clients():
-    out = subprocess.run(['hyprctl', 'clients', '-j'], check=True, capture_output=True, timeout=10).stdout
+    out = oninix_hypr.run('clients', '-j', check=True, capture_output=True, timeout=10).stdout
     return json.loads(out)
 
 def main_processes():
@@ -250,7 +252,7 @@ def restore(snapshot):
     if not apps:
         return False
     running = main_processes()
-    apps = [a for a in apps if a['key'] not in running]  # Reopened by hand while gaming.
+    apps = [a for a in apps if a['key'] not in running]
     if not apps:
         return False
     progress('off', 'Starting ' + ', '.join(NAMES[a['key']] for a in apps))

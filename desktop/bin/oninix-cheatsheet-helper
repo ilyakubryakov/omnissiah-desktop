@@ -6,6 +6,10 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+import oninix_hypr
 
 HOME = Path.home()
 OUT = Path(os.environ.get("XDG_CACHE_HOME", HOME / ".cache")) / "cheatsheet.json"
@@ -69,6 +73,7 @@ HYPR_KEYS = {"return": "Return", "space": "Space", "tab": "Tab", "print": "Print
              "mouse:272": "LMB", "mouse:273": "RMB"}
 
 HYPR_LABELS = {
+    'retype last word in the other layout (EN/RU)': ('Launch & tools', 'Retype last word in the other layout', 'layout раскладка punto ghbdtn Перенабрать последнее слово в другой раскладке Запуск'),
     'terminal': ('Launch & tools', 'Open terminal', 'kitty shell консоль Терминал Запуск'),
     'launcher: apps, projects, files': ('Launch & tools', 'Search apps, projects and files', 'launcher rofi лаунчер Поиск приложений, проектов и файлов Запуск'),
     'launchpad: apps in folders': ('Launch & tools', 'Open Launchpad', 'launchpad меню Лаунчпад с папками приложений Запуск'),
@@ -156,12 +161,12 @@ def hyprland_shortcuts():
             display = os.environ.get('WAYLAND_DISPLAY')
             if not display:
                 return []
-            instances = subprocess.run(['hyprctl', 'instances', '-j'], capture_output=True, text=True, timeout=3)
+            instances = oninix_hypr.run('instances', '-j', capture_output=True, text=True, timeout=3)
             matches = [i['instance'] for i in json.loads(instances.stdout) if i.get('wl_socket') == display]
             if len(matches) != 1:
                 return []
             signature = matches[0]
-        out = subprocess.run(["hyprctl", '-i', signature, "binds", "-j"], capture_output=True, text=True, timeout=5)
+        out = oninix_hypr.run('-i', signature, "binds", "-j", capture_output=True, text=True, timeout=5)
         binds = json.loads(out.stdout)
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return []
