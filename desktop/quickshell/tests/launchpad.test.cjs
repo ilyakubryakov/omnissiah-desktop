@@ -123,7 +123,7 @@ for (const role of tint.ROLES) {
     assert.match(colors, new RegExp(`readonly property color ${role}:`));
 }
 const shaders = __dirname + '/../bar/shaders/';
-assert.ok(fs.statSync(shaders + 'icon_tint.frag.qsb').size > 0);
+assert.ok(fs.statSync(shaders + 'icon_tint.frag').size > 0);
 assert.match(fs.readFileSync(__dirname + '/../bar/TintedIcon.qml', 'utf8'), /shaders\/icon_tint\.frag\.qsb/);
 
 const launchpad = fs.readFileSync(__dirname + '/../bar/Launchpad.qml', 'utf8');

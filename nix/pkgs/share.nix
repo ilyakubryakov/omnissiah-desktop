@@ -1,5 +1,5 @@
 { lib, stdenvNoCC, python3, bash, makeWrapper, quickshell, wl-clipboard, callPackage
-, fetchurl, imagemagick, monoIcons ? true, softwareRendering ? false } :
+, fetchurl, imagemagick, qt6, monoIcons ? true, softwareRendering ? false } :
 let
   python = python3.withPackages (ps: with ps; [
     babel
@@ -24,7 +24,7 @@ stdenvNoCC.mkDerivation {
   pname = "oninix-share";
   version = "0.1";
   src = lib.cleanSource ../../desktop;
-  nativeBuildInputs = [ makeWrapper ];
+  nativeBuildInputs = [ makeWrapper qt6.qtshadertools ];
   buildInputs = [ python bash ];
   dontConfigure = true;
   dontBuild = true;
@@ -34,6 +34,9 @@ stdenvNoCC.mkDerivation {
     mkdir -p $share $out/bin
     cp -r hypr quickshell bin lib themes fastfetch $share/
     chmod -R u+w $share
+    for shader in "$share"/quickshell/bar/shaders/*.frag; do
+      qsb --glsl "100es,120,150" --hlsl 50 --msl 12 -o "$shader.qsb" "$shader"
+    done
     find $share -name '*.pyc' -delete
     patchShebangs $share/bin $share/hypr/scripts $share/themes
     ONINIX_THEME_ROOT=$share HOME=$TMPDIR XDG_STATE_HOME=$TMPDIR/state \
