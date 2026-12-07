@@ -10,7 +10,8 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 from oninix_health import CACHE, command, coredumps, crash_name, event_time_us, failed_units, report, tooling_crash
-from oninix_shell import atomic, state
+from oninix_shell import state
+from oninix_files import atomic_write as atomic
 
 REBUILD = Path('/var/lib/oninix-maintenance/last-rebuild.txt')
 BACKUP = Path('/var/lib/oninix-backup/status')
@@ -22,7 +23,6 @@ ATA_RECOVERED = re.compile(r'(ata\d+)(?:\.\d+)?: configured for ')
 SMART_FAIL = re.compile(r'FAILED SMART|Critical Warning|is failing', re.I)
 SMART_WARN = re.compile(r'Currently unreadable|Offline uncorrectable|error count increased|Self-Test Log error', re.I)
 
-
 def units():
     scopes = [('system', failed_units()), ('user', failed_units('--user'))]
     failed = [f'{scope} {unit}' for scope, names in scopes for unit in names or []]
@@ -31,7 +31,6 @@ def units():
     if any(names is None for _, names in scopes):
         return 'warn', 'One of the systemd managers is unreachable'
     return 'ok', 'No failed system or user units'
-
 
 def storage():
     low = []
@@ -49,7 +48,6 @@ def storage():
         return 'ok', 'System and home volumes have at least 10% free'
     return ('fail' if min(free for _, free in low) < 0.05 else 'warn',
             'Low space: ' + ', '.join(f'{mount} {free:.0%} free' for mount, free in low))
-
 
 def kernel():
     result = command('journalctl', '-k', '--since', '24 hours ago', '--no-pager',
@@ -85,7 +83,6 @@ def kernel():
     detail = f' ({retries} disk spin-up retries after sleep ignored)' if retries else ''
     return 'ok', 'No storage errors in the available kernel journal' + detail
 
-
 def disks():
     if command('systemctl', 'is-active', 'smartd.service').returncode:
         return 'ok', 'No active SMART monitor'
@@ -97,7 +94,6 @@ def disks():
         if hits:
             return level, hits[-1][:160]
     return 'ok', 'No disk health alerts from SMART in 7 days'
-
 
 def backups():
     timer = command('systemctl', 'show', '-P', 'LoadState', 'oninix-backup.timer')
@@ -114,7 +110,6 @@ def backups():
                 warnings.append(f'{label} last succeeded over {days} days ago')
     return ('warn', '. '.join(warnings)) if warnings else ('ok', 'Backup and restore test are on schedule')
 
-
 def system_state():
     booted, active = (Path(f'/run/{kind}-system/kernel') for kind in ('booted', 'current'))
     if not active.exists():
@@ -125,7 +120,6 @@ def system_state():
         return 'warn', 'The active generation has a different kernel. Reboot when convenient.'
     return 'ok', 'The booted kernel matches the active generation'
 
-
 def crash_ack():
     try:
         stamp = int(CRASH_ACK.read_text())
@@ -135,10 +129,8 @@ def crash_ack():
         stamp *= 1_000_000
     return stamp if 0 < stamp <= time.time_ns() // 1000 else 0
 
-
 def ack_crashes():
     atomic(CRASH_ACK, f'{time.time_ns() // 1000}\n')
-
 
 def crash_summary(available, crashes):
     if not available:
@@ -158,7 +150,6 @@ def crash_summary(available, crashes):
     names = ', '.join(f'{name} x{count}' for name, count in counts.most_common(6))
     return 'warn', f'{sum(counts.values())} recorded crashes: {names}' + detail
 
-
 def rebuild():
     try:
         text = REBUILD.read_text()
@@ -174,7 +165,6 @@ def rebuild():
     return dict(at=next((line[5:] for line in text.splitlines() if line.startswith('At   ')), ''),
                 changes=changes[:60], count=len(changes),
                 closure=next((line for line in text.splitlines() if line.startswith('Closure size')), ''))
-
 
 def main():
     parser = argparse.ArgumentParser(description='Check OniNix system and session health')
@@ -199,7 +189,8 @@ def main():
         except (OSError, ValueError) as error:
             level, message = 'warn', f'Cannot run this check: {error}'
         results.append(dict(check=name, level=level, message=message, checked=now))
-    value = report(results, rebuild(), crashes)
+    cutoff = crash_ack()
+    value = report(results, rebuild(), [entry for entry in crashes if event_time_us(entry) > cutoff])
     if args.cache:
         atomic(CACHE / 'doctor.json', json.dumps(value))
     if args.events:
@@ -213,7 +204,6 @@ def main():
     if args.cache or args.events:
         return 0
     return ('ok', 'warn', 'fail').index(value['level'])
-
 
 if __name__ == '__main__':
     sys.exit(main())

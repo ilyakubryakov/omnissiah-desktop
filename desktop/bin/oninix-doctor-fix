@@ -14,8 +14,9 @@ REPAIRABLE = {
     'oninix-notebook-reminders.service',
     'oninix-polkit-agent.service',
     'oninix-wallpaper.service',
+    'oninix-notify-log.service',
+    'oninix-power-policy.service',
 }
-
 
 def read():
     try:
@@ -23,10 +24,8 @@ def read():
     except (OSError, ValueError):
         return {'status': 'idle'}
 
-
 def write(status, **fields):
     atomic(STATE, json.dumps(dict(status=status, agent='oninix', **fields)))
-
 
 def diagnose():
     failed = failed_units('--user')
@@ -38,7 +37,6 @@ def diagnose():
         write('done', result='No supported session repairs found. Review the checks or ask the machine spirit for a configuration change.')
         return
     write('ready', units=units, resolution='Restart these failed session services: ' + ', '.join(units))
-
 
 def fix():
     plan = read()
@@ -61,7 +59,6 @@ def fix():
     doctor = shutil.which('oninix-doctor') or str(Path(__file__).with_name('oninix-doctor'))
     command(doctor, '--cache', timeout=90)
 
-
 def main():
     actions = {'diagnose': diagnose, 'fix': fix, 'stop': lambda: write('idle'),
                'dismiss': lambda: write('idle')}
@@ -81,7 +78,6 @@ def main():
             actions[action]()
         except ValueError as error:
             sys.exit(str(error))
-
 
 if __name__ == '__main__':
     main()

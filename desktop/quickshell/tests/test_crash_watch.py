@@ -28,8 +28,9 @@ class CrashWatchTests(unittest.TestCase):
     def watch(self, entries, at):
         with patch('time.time', return_value=at), \
                 patch.object(health, 'coredumps', return_value=(True, entries)) as journal, \
+                patch.object(health, 'journal', return_value=(True, [])), \
                 patch.object(health, 'command', return_value=SimpleNamespace(returncode=0)) as notify:
-            runpy.run_path(str(DESKTOP / 'bin/oninix-crash-watch'))
+            runpy.run_path(str(DESKTOP / 'bin/oninix-crash-watch'), run_name='__main__')
         return journal, notify
 
     def test_old_and_other_user_crashes_do_not_repeat(self):
