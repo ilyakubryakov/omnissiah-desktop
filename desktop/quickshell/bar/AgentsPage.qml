@@ -14,16 +14,16 @@ ColumnLayout {
     property string pending: ""
     property string confirm: ""
     readonly property var accounts: status?.accounts || []
-    readonly property var local: PanelBriefing.provider("ollama")
+    property var models: null
 
     function refresh() {
         if (!reader.running && !writer.running) reader.running = true
+        if (!localRead.running) localRead.running = true
     }
     function login(id) {
         if (id !== "claude" && id !== "codex") return
         confirm = ""
-        Quickshell.execDetached(["oninix-app", "kitty", "--hold", "--title", "Sign in to " + id,
-            "-e"].concat(id === "codex" ? ["codex", "login"] : ["claude", "auth", "login"]))
+        DesktopData.act("agent-login", [id])
     }
     function choose(id) {
         if (writer.running || reader.running || pending || id === status?.agent) return
@@ -39,7 +39,7 @@ ColumnLayout {
 
     Process {
         id: reader
-        command: ["oninix-spirit", "status"]
+        command: [DesktopData.helper, "data", "agents"]
         stdout: StdioCollector { id: statusReply }
         onExited: code => {
             const next = code === 0 ? Logic.readStatus(statusReply.text) : null
@@ -52,13 +52,20 @@ ColumnLayout {
     }
     Process {
         id: writer
-        command: ["oninix-spirit", "use", root.pending]
+        command: [DesktopData.helper, "agent-default", root.pending]
         onExited: code => {
             if (code !== 0) {
                 root.pending = ""
                 root.error = "Could not change the default agent."
             } else Qt.callLater(root.refresh)
         }
+    }
+
+    Process {
+        id: localRead
+        command: [DesktopData.helper, "data", "agent-budget"]
+        stdout: StdioCollector { id: localReply }
+        onExited: code => root.models = code === 0 ? Logic.localModels(localReply.text) : null
     }
 
     SettingsGroup {
@@ -119,7 +126,7 @@ ColumnLayout {
             SettingsRow {
                 id: budget
                 required property var modelData
-                readonly property var windows: Logic.quotaWindows(PanelBriefing.usage, modelData.id)
+                readonly property var windows: Logic.quotaWindows(PanelBriefing.usage, modelData.id, PanelBriefing.clock)
                 title: modelData.name
                 subtitle: windows.length ? windows.map(w => PanelBriefing.period(w.windowMinutes) + " · " + Math.round(w.usedPercent) + "% used").join("  /  ")
                     : PanelBriefing.provider(modelData.id).error || "Usage unavailable"
@@ -136,7 +143,8 @@ ColumnLayout {
         title: "Local models"
         SettingsRow {
             title: "Ollama"
-            subtitle: root.local.note || root.local.error || "No local model status available"
+            subtitle: root.models === null ? "Local model status unavailable"
+                : root.models.length ? root.models.join(", ") : "No local models installed"
         }
     }
 }

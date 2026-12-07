@@ -34,11 +34,10 @@ Singleton {
     readonly property var pending: (DesktopData.notifications.current || [])
         .concat((DesktopData.notifications.history || []).filter(n => n.time > 0))
     function badge(id) {
-        if (Logic.unreadKey(id) !== "") return Logic.badge(id, unread, false)
         const focused = !!Hypr.active && !!Hypr.active.address && Logic.matches(id, Hypr.active, AppIcons.apps)
         const notified = !focused && Logic.notifiedAt(id, AppIcons.apps, pending, started + 1)
             >= Logic.seenAt(id, AppIcons.apps, seen, started + 1)
-        return Logic.badge(id, unread, notified)
+        return Logic.badge(id, unread, notified, AppIcons.apps)
     }
     function noteFocus() {
         const cls = Logic.className(Hypr.active)
@@ -84,7 +83,7 @@ Singleton {
     FileView {
         id: unreadFile
         property bool ok: false
-        path: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/comms-unread.json"
+        path: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/oninix/comms-unread.json"
         watchChanges: true; printErrors: false
         onFileChanged: reload()
         onLoaded: { try { root.unread = JSON.parse(text()); ok = true } catch (_) {} }

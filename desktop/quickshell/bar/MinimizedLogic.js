@@ -101,15 +101,17 @@ function seenAt(id, apps, seen, since) {
     return classesOf(id, apps).reduce(function (latest, cls) { return Math.max(latest, (seen || {})[cls] || 0) }, since || 0)
 }
 
-function badge(id, unread, notified) {
+function badge(id, unread, notified, apps) {
     var key = unreadKey(id)
     unread = unread || {}
-    if (key) {
-        var n = Number(unread[key]) || 0
-        if (n > 0) return capped(n)
-        return key === "slack" && unread.slack_dot ? "dot" : ""
-    }
-    var own = Number((unread.launcher || {})[id.toLowerCase()]) || 0
+    var count = key ? Number(unread[key]) || 0 : 0
+    if (count > 0) return capped(count)
+    if (key === "slack" && unread.slack_dot) return "dot"
+    if (key && Object.prototype.hasOwnProperty.call(unread, key)) return ""
+    var launcher = unread.launcher || {}
+    var own = [id.toLowerCase()].concat(classesOf(id, apps)).reduce(function (highest, alias) {
+        return Math.max(highest, Number(launcher[alias]) || 0)
+    }, 0)
     if (own > 0) return capped(own)
     return notified ? "dot" : ""
 }
