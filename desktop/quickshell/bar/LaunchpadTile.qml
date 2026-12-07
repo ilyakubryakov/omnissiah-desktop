@@ -45,13 +45,11 @@ Item {
         scale: tile.dropInto ? 1.1 : 1
         Behavior on scale { NumberAnimation { duration: 120 } }
 
-        TintedIcon {
+        LaunchpadIcon {
             visible: !tile.isFolder
             anchors.fill: parent
-            source: tile.entry ? pad.iconFor(tile.entry) : ""
+            entry: tile.entry
             sourceSize: Qt.size(Shared.DesktopStyle.px(128), Shared.DesktopStyle.px(128))
-            asynchronous: true
-            tinted: IconTint.launchpad
         }
         Rectangle {
             visible: tile.isFolder
@@ -67,15 +65,13 @@ Item {
                 spacing: Shared.DesktopStyle.spaceUnit
                 Repeater {
                     model: tile.isFolder ? pad.folderApps(tile.itemId).slice(0, 9) : []
-                    TintedIcon {
+                    LaunchpadIcon {
                         required property var modelData
                         width: Shared.DesktopStyle.px(16)
                         height: Shared.DesktopStyle.px(16)
-                        source: pad.apps[modelData] ? pad.iconFor(pad.apps[modelData]) : ""
+                        entry: pad.apps[modelData] || null
                         sourceSize: Qt.size(Shared.DesktopStyle.px(32), Shared.DesktopStyle.px(32))
-                        asynchronous: true
                         mipmap: false
-                        tinted: IconTint.launchpad
                     }
                 }
             }

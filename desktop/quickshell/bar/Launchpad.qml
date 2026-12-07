@@ -87,7 +87,6 @@ PanelWindow {
         const f = st.folders[fid]
         return f ? f.apps.filter(a => !!apps[a]) : []
     }
-    function iconFor(e) { return AppIcons.icon(e) }
     function clone() { return JSON.parse(JSON.stringify(st)) }
     function newId() { return "f" + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36) }
     function category(e) {
@@ -634,16 +633,15 @@ PanelWindow {
             }
         }
 
-        TintedIcon {
+        LaunchpadIcon {
             visible: root.drag.startsWith("app:")
             x: root.dragPos.x - width / 2
             y: root.dragPos.y - height / 2
             width: Shared.DesktopStyle.px(80)
             height: Shared.DesktopStyle.px(80)
             opacity: 0.9
-            source: root.drag.startsWith("app:") && root.apps[root.drag.slice(4)] ? root.iconFor(root.apps[root.drag.slice(4)]) : ""
+            entry: root.drag.startsWith("app:") ? root.apps[root.drag.slice(4)] || null : null
             sourceSize: Qt.size(Shared.DesktopStyle.px(128), Shared.DesktopStyle.px(128))
-            tinted: IconTint.launchpad
         }
         Rectangle {
             visible: root.drag.startsWith("folder:")

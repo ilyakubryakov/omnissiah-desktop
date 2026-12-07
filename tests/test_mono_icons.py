@@ -112,6 +112,21 @@ class MaskTest(unittest.TestCase):
         self.assertGreater(mask[200, 128], 0.9)
         self.assertEqual(mask[30, 30], 0)
 
+    def test_dark_multitone_letter_stands_out_without_the_plate(self):
+        image, draw = self.canvas()
+        draw.rounded_rectangle((24, 34, 232, 222), 12, fill="#3f3f3f")
+        for i, color in enumerate(("#e62525", "#cd2121", "#b31d1d", "#9a1919", "#801414")):
+            y = 62 + i * 26
+            draw.rectangle((94, y, 113, y + 25), fill=color)
+            draw.rectangle((114, y, 153, y + 25), fill=color if i % 2 == 0 else "#3f3f3f")
+            if i % 2:
+                draw.rectangle((144, y, 163, y + 25), fill=color)
+        mask = mono.flat_mask(image)
+        self.assertGreater(mask[177, 105], 0.9)
+        self.assertGreater(mask[102, 153], 0.9)
+        self.assertLess(mask[102, 128], 0.1)
+        self.assertLess(mask[126, 48], 0.1)
+
     def test_shape_of_two_colors_gets_a_line_between_them(self):
         image, draw = self.canvas()
         draw.polygon([(128, 20), (128, 236), (20, 236)], fill=(200, 60, 60, 255))

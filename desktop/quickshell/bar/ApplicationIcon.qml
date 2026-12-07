@@ -7,11 +7,12 @@ Item {
     id: root
     property string appClass: ""
     property string appId: ""
+    property bool automaticOnly: false
     property int iconSize: Shared.DesktopStyle.px(17)
     property color glyphColor: Colors.foreground
     property string glyph: appClass ? Hypr.icon(appClass) : "\u{F0130}"
-    readonly property string pickedPath: Hypr.iconVector(appClass)
-    readonly property bool unpicked: appClass !== "" && pickedPath === ""
+    readonly property string pickedPath: automaticOnly ? "" : Hypr.iconVector(appClass)
+    readonly property bool unpicked: automaticOnly ? appId !== "" : appClass !== "" && pickedPath === ""
         && (glyph === Hypr.genericGlyph || glyph === Hypr.webGlyph)
     readonly property var found: unpicked ? AppIcons.symbol(appClass, appId) : null
     readonly property string vectorPath: pickedPath || (found && found.path) || ""
