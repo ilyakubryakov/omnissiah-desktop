@@ -41,6 +41,8 @@ in
       inherit path;
       serviceConfig = {
         ExecStart = "/run/current-system/sw/bin/oninix-dictation --serve";
+        MemoryHigh = "2G";
+        MemoryMax = "4G";
         UMask = "0077";
         NoNewPrivileges = true;
         Restart = "on-failure";

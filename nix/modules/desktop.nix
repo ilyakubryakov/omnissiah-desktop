@@ -194,6 +194,8 @@ lib.mkIf cfg.enable {
     };
     serviceConfig = {
       ExecStart = "${share}/bin/oninix-shell -n";
+      MemoryHigh = "1G";
+      MemoryMax = "2G";
       Restart = "on-failure";
       RestartSec = 2;
     };

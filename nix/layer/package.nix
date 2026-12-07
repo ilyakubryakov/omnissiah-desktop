@@ -49,6 +49,8 @@ let
 
       [Service]
       ExecStart=${launch} oninix-shell -n
+      MemoryHigh=1G
+      MemoryMax=2G
       Restart=on-failure
       RestartSec=2
     '';
@@ -92,6 +94,8 @@ let
     "oninix-keep-awake.service" = service "Suspend automatic idle actions while the desktop is in use"
       "systemd-inhibit --what=idle --who=OniNix --why=Keep-awake sleep infinity" "";
     "oninix-dictation.service" = service "Hold-to-talk OniNix dictation" "oninix-dictation --serve" ''
+      MemoryHigh=2G
+      MemoryMax=4G
       UMask=0077
       NoNewPrivileges=yes
       Restart=on-failure
