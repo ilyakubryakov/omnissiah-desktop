@@ -1,15 +1,22 @@
-import importlib.machinery
-import importlib.util
 from pathlib import Path
+import select
+import sys
+import time
 import tempfile
 import unittest
 from unittest.mock import patch
 
-loader = importlib.machinery.SourceFileLoader(
-    'livewall_daemon', str(Path(__file__).resolve().parents[1] / 'desktop/bin/oninix-livewall'))
-spec = importlib.util.spec_from_loader(loader.name, loader)
-livewall = importlib.util.module_from_spec(spec)
-loader.exec_module(livewall)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'desktop/lib'))
+from oninix_livewall import config as wall_config
+from oninix_livewall import daemon as wall_daemon
+from oninix_livewall import frames as wall_frames
+from oninix_livewall import gpu as wall_gpu
+from oninix_livewall import library as wall_library
+from oninix_livewall import overlay as wall_overlay
+from oninix_livewall import renderer as wall_renderer
+from oninix_livewall import session as wall_session
+from oninix_livewall import state as wall_state
+from oninix_livewall import status as wall_status
 
 class FakeRenderer:
     instances = []
@@ -33,11 +40,15 @@ class FakeRenderer:
     def start(self):
         if FakeRenderer.fail_start:
             raise OSError('exec failed')
-        if self.item['type'] != 'video' and not livewall.vram_allows_start():
-            raise livewall.NoVram('Waiting for GPU memory')
+        if wall_gpu.llm_active():
+            raise wall_state.NoVram('The local LLM is using the GPU')
+        if self.item['type'] != 'video' and not wall_gpu.vram_allows_start():
+            raise wall_state.NoVram('Waiting for GPU memory')
+        if self.item['type'] != 'video' and wall_session.screen_locked():
+            raise wall_state.Deferred('Lock began')
         self.waiting_vram = False
         self.running = True
-        self.started_at, self.ran, self.settled = livewall.time.monotonic(), 0.0, False
+        self.started_at, self.ran, self.settled = time.monotonic(), 0.0, False
 
     def alive(self):
         return self.running or self.unloaded
@@ -54,12 +65,12 @@ class FakeRenderer:
         if not value and self.unloaded:
             try:
                 self.start()
-            except livewall.NoVram:
+            except wall_state.NoVram:
                 self.waiting_vram = True
                 return False
             self.unloaded = False
         self.paused = value
-        self.paused_at = livewall.time.monotonic() if value else 0.0
+        self.paused_at = time.monotonic() if value else 0.0
         return True
 
     def unload(self):
@@ -87,8 +98,9 @@ class Daemon(unittest.TestCase):
         self.statuses = []
         self.still = Path(tmp.name) / 'still.png'
         self.gpu_free = None
-        livewall.STILL_FAILED.clear()
-        livewall.CURRENT_RENDERER[0] = None
+        self.llm = False
+        wall_daemon.STILL_FAILED.clear()
+        wall_daemon.CURRENT_RENDERER[0] = None
 
         def set_hyprpaper(output, path):
             if not path:
@@ -98,30 +110,31 @@ class Daemon(unittest.TestCase):
             return True
         stat = type('S', (), {})
         patches = [
-            patch.object(livewall, 'session_env', return_value=True),
-            patch.object(livewall, 'hypr_events', side_effect=lambda: self.socket),
-            patch.object(livewall.select, 'select', side_effect=self.select),
-            patch.object(livewall, 'main_output', return_value='DP-3'),
-            patch.object(livewall, 'read_config', side_effect=lambda: dict(self.config)),
-            patch.object(livewall, 'CONFIG', type('C', (), {'stat': lambda _: setattr(stat, 'st_mtime', self.stamp) or stat})()),
-            patch.object(livewall, 'find_item', side_effect=lambda i: dict(ITEM) if i == '7' else None),
-            patch.object(livewall, 'game_mode', side_effect=lambda: self.game),
-            patch.object(livewall, 'Renderer', FakeRenderer),
-            patch.object(livewall, 'set_hyprpaper', side_effect=set_hyprpaper),
-            patch.object(livewall, 'CACHE', Path(tmp.name) / 'cache'),
-            patch.object(livewall, 'hyprpaper_shows', side_effect=lambda output: self.shown),
-            patch.object(livewall, 'static_wallpaper', return_value='/static.png'),
-            patch.object(livewall, 'still_frame', side_effect=lambda *a: self.still),
-            patch.object(livewall, 'pause_reason', side_effect=lambda *a: self.reason),
-            patch.object(livewall, 'hypr', return_value=[]),
-            patch.object(livewall, 'screen_locked', return_value=False),
-            patch.object(livewall, 'renderer_mapped', side_effect=lambda output, group: self.mapped),
-            patch.object(livewall, 'gpu_measure', side_effect=lambda: ('none', None) if self.gpu_free is None
+            patch.object(wall_session, 'session_env', return_value=True),
+            patch.object(wall_session, 'hypr_events', side_effect=lambda: self.socket),
+            patch.object(select, 'select', side_effect=self.select),
+            patch.object(wall_status, 'main_output', return_value='DP-3'),
+            patch.object(wall_config, 'read_config', side_effect=lambda: dict(self.config)),
+            patch.object(wall_state, 'CONFIG', type('C', (), {'stat': lambda _: setattr(stat, 'st_mtime', self.stamp) or stat})()),
+            patch.object(wall_library, 'find_item', side_effect=lambda i: dict(ITEM) if i == '7' else None),
+            patch.object(wall_session, 'game_mode', side_effect=lambda: self.game),
+            patch.object(wall_renderer, 'Renderer', FakeRenderer),
+            patch.object(wall_frames, 'set_hyprpaper', side_effect=set_hyprpaper),
+            patch.object(wall_state, 'CACHE', Path(tmp.name) / 'cache'),
+            patch.object(wall_frames, 'hyprpaper_shows', side_effect=lambda output: self.shown),
+            patch.object(wall_frames, 'static_wallpaper', return_value='/static.png'),
+            patch.object(wall_frames, 'still_frame', side_effect=lambda *a: self.still),
+            patch.object(wall_session, 'pause_reason', side_effect=lambda *a: self.reason),
+            patch.object(wall_session, 'hypr', return_value=[]),
+            patch.object(wall_session, 'screen_locked', return_value=False),
+            patch.object(wall_session, 'renderer_mapped', side_effect=lambda output, group: self.mapped),
+            patch.object(wall_gpu, 'gpu_measure', side_effect=lambda: ('none', None) if self.gpu_free is None
                          else ('unknown', None) if self.gpu_free == 'fail' else ('ok', self.gpu_free)),
-            patch.dict(livewall.GPU, {'at': -1e9, 'status': 'unknown', 'free': None, 'hold_until': 0.0,
+            patch.object(wall_gpu, 'llm_active', side_effect=lambda *a, **k: self.llm),
+            patch.dict(wall_gpu.GPU, {'at': -1e9, 'status': 'unknown', 'free': None, 'hold_until': 0.0,
                                       'strikes': 0, 'last_strike': -1e9}),
-            patch.object(livewall, 'write_json', side_effect=lambda path, data, *a: self.statuses.append(data)),
-            patch.object(livewall.time, 'sleep'),
+            patch.object(wall_config, 'write_json', side_effect=lambda path, data, *a: self.statuses.append(data)),
+            patch.object(time, 'sleep'),
             patch('builtins.print'),
         ]
         test = self
@@ -131,11 +144,12 @@ class Daemon(unittest.TestCase):
                 if not test.pending:
                     raise BlockingIOError
                 test.pending = False
-                return b'configreloaded>>\n'
+                return test.event_line
 
             def close(self):
                 pass
         self.socket, self.pending = Socket(), False
+        self.event_line = b'configreloaded>>\n'
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
@@ -151,7 +165,7 @@ class Daemon(unittest.TestCase):
 
     def drive(self, ticks, schedule=None):
         self.now, self.schedule = 0, dict(schedule or {})
-        livewall._daemon_loop(ticks=ticks)
+        wall_daemon._daemon_loop(ticks=ticks)
 
     def change(self, **values):
         self.config.update(values)
@@ -168,17 +182,37 @@ class Daemon(unittest.TestCase):
         self.assertTrue(FakeRenderer.instances[0].stopped)
         self.assertEqual(self.wallpapers, [str(self.still), '/static.png'])
 
-    def test_game_mode_unloads_and_shows_static(self):
+    def test_game_mode_unloads_and_keeps_the_still(self):
         self.drive(2, {2: [lambda: setattr(self, 'game', True)]})
         self.assertTrue(FakeRenderer.instances[0].stopped)
-        self.assertEqual(self.wallpapers[-1], '/static.png')
+        self.assertEqual(self.wallpapers[-1], str(self.still))
+        self.assertNotIn('/static.png', self.wallpapers)
         self.assertEqual(self.statuses[-1], {'state': 'unloaded', 'reason': 'game', 'error': '', 'output': 'DP-3'})
+
+    def test_game_mode_scene_still_reaches_hyprpaper_only_after_the_renderer_stops(self):
+        frame = Path('/cache/frame.png')
+        order = []
+        original = wall_frames.set_hyprpaper.side_effect
+        def record(output, path):
+            renderer = FakeRenderer.instances[-1] if FakeRenderer.instances else None
+            order.append((str(path), bool(renderer and renderer.running)))
+            return original(output, path)
+        scene = dict(ITEM, type='scene', file='', preview='/w/7/preview.gif')
+        with patch.object(wall_library, 'find_item', side_effect=lambda i: dict(scene) if i == '7' else None), \
+                patch.object(wall_frames, 'frame_path', return_value=frame), \
+                patch.object(wall_frames, 'frame_ready', side_effect=lambda path: self.game), \
+                patch.object(wall_frames, 'set_hyprpaper', side_effect=record):
+            self.drive(2, {2: [lambda: setattr(self, 'game', True)]})
+        self.assertTrue(FakeRenderer.instances[0].stopped)
+        self.assertIn((str(frame), False), order)
+        self.assertNotIn((str(frame), True), order)
+        self.assertEqual(self.wallpapers[-1], str(frame))
 
     def test_game_mode_during_the_still_prevents_the_start(self):
         def still(*a):
             self.game = True
             return self.still
-        with patch.object(livewall, 'still_frame', side_effect=still):
+        with patch.object(wall_frames, 'still_frame', side_effect=still):
             self.drive(1)
         self.assertEqual(FakeRenderer.instances, [])
         self.assertEqual(self.statuses[-1]['state'], 'unloaded')
@@ -200,7 +234,7 @@ class Daemon(unittest.TestCase):
     def test_new_renderer_plays_until_mapped_then_pauses(self):
         self.reason, self.mapped = 'covered', False
         clock = {'now': 100.0}
-        with patch.object(livewall.time, 'monotonic', side_effect=lambda: clock['now']):
+        with patch.object(time, 'monotonic', side_effect=lambda: clock['now']):
             self.drive(4, {2: [lambda: clock.update(now=103.0)],
                            3: [lambda: self.__setattr__('mapped', True)]})
         self.assertEqual(FakeRenderer.instances[0].pauses[:2], [False, False])
@@ -213,10 +247,10 @@ class Daemon(unittest.TestCase):
         freed = lambda: setattr(self, 'gpu_free', 10000)
         clock = {'now': 100.0}
         tick = lambda: clock.update(now=clock['now'] + 3.0)
-        with patch.object(livewall, 'find_item', side_effect=lambda i: dict(scene)), \
-                patch.object(livewall, 'frame_path', return_value=Path('/cache/frame.png')), \
-                patch.object(livewall, 'frame_ready', return_value=True), \
-                patch.object(livewall.time, 'monotonic', side_effect=lambda: clock['now']):
+        with patch.object(wall_library, 'find_item', side_effect=lambda i: dict(scene)), \
+                patch.object(wall_frames, 'frame_path', return_value=Path('/cache/frame.png')), \
+                patch.object(wall_frames, 'frame_ready', return_value=True), \
+                patch.object(time, 'monotonic', side_effect=lambda: clock['now']):
             self.drive(4, {2: [tick], 3: [tick, freed], 4: [tick]})
         states = [(st['state'], st['reason']) for st in self.statuses]
         self.assertIn(('waiting', 'gpu'), states)
@@ -233,10 +267,10 @@ class Daemon(unittest.TestCase):
             FakeRenderer.instances[-1].running = False
             self.gpu_free = 700
         freed = lambda: setattr(self, 'gpu_free', 9000)
-        with patch.object(livewall, 'find_item', side_effect=lambda i: dict(scene)), \
-                patch.object(livewall, 'frame_path', return_value=Path('/cache/frame.png')), \
-                patch.object(livewall, 'frame_ready', return_value=True), \
-                patch.object(livewall.time, 'monotonic', side_effect=lambda: clock['now']):
+        with patch.object(wall_library, 'find_item', side_effect=lambda i: dict(scene)), \
+                patch.object(wall_frames, 'frame_path', return_value=Path('/cache/frame.png')), \
+                patch.object(wall_frames, 'frame_ready', return_value=True), \
+                patch.object(time, 'monotonic', side_effect=lambda: clock['now']):
             self.drive(4, {2: [step(3), crash], 3: [step(3), freed], 4: [step(3)]})
         self.assertFalse(any(r.running for r in FakeRenderer.instances))
         self.assertEqual(self.statuses[-1]['state'], 'waiting')
@@ -245,9 +279,9 @@ class Daemon(unittest.TestCase):
     def test_unknown_gpu_memory_does_not_start_blind(self):
         scene = dict(ITEM, type='scene', file='')
         self.gpu_free = 'fail'
-        with patch.object(livewall, 'find_item', side_effect=lambda i: dict(scene)), \
-                patch.object(livewall, 'frame_path', return_value=Path('/cache/frame.png')), \
-                patch.object(livewall, 'frame_ready', return_value=True):
+        with patch.object(wall_library, 'find_item', side_effect=lambda i: dict(scene)), \
+                patch.object(wall_frames, 'frame_path', return_value=Path('/cache/frame.png')), \
+                patch.object(wall_frames, 'frame_ready', return_value=True):
             self.drive(2)
         self.assertFalse(any(r.running for r in FakeRenderer.instances))
         self.assertEqual(self.statuses[-1]['state'], 'waiting')
@@ -259,10 +293,10 @@ class Daemon(unittest.TestCase):
         step = lambda s: (lambda: clock.update(now=clock['now'] + s))
         low = lambda: setattr(self, 'gpu_free', 600)
         freed = lambda: setattr(self, 'gpu_free', 9000)
-        with patch.object(livewall, 'find_item', side_effect=lambda i: dict(scene)), \
-                patch.object(livewall, 'frame_path', return_value=Path('/cache/frame.png')), \
-                patch.object(livewall, 'frame_ready', return_value=True), \
-                patch.object(livewall.time, 'monotonic', side_effect=lambda: clock['now']):
+        with patch.object(wall_library, 'find_item', side_effect=lambda i: dict(scene)), \
+                patch.object(wall_frames, 'frame_path', return_value=Path('/cache/frame.png')), \
+                patch.object(wall_frames, 'frame_ready', return_value=True), \
+                patch.object(time, 'monotonic', side_effect=lambda: clock['now']):
             self.drive(5, {2: [step(31), low], 3: [step(5), freed], 4: [step(5)], 5: [step(61)]})
         r = FakeRenderer.instances[0]
         self.assertTrue(r.running)
@@ -271,14 +305,36 @@ class Daemon(unittest.TestCase):
         self.assertIn('waiting', waits)
         self.assertNotIn('/static.png', self.wallpapers)
 
+    def test_live_items_yield_to_the_local_llm_and_return_without_a_hold(self):
+        for kind in ('scene', 'video'):
+            with self.subTest(kind=kind):
+                FakeRenderer.instances, self.statuses, self.wallpapers = [], [], []
+                item = dict(ITEM, type=kind, file='' if kind == 'scene' else ITEM['file'])
+                self.gpu_free, self.llm = 9000, False
+                clock = {'now': 100.0}
+                step = lambda s: (lambda: clock.update(now=clock['now'] + s))
+                load = lambda: setattr(self, 'llm', True)
+                unload = lambda: setattr(self, 'llm', False)
+                with patch.object(wall_library, 'find_item', side_effect=lambda i: dict(item)), \
+                        patch.object(wall_frames, 'frame_path', return_value=Path('/cache/frame.png')), \
+                        patch.object(wall_frames, 'frame_ready', return_value=True), \
+                        patch.object(time, 'monotonic', side_effect=lambda: clock['now']):
+                    self.drive(4, {2: [step(5), load], 3: [step(5), unload], 4: [step(1)]})
+                r = FakeRenderer.instances[0]
+                self.assertTrue(r.running)
+                self.assertEqual(len(FakeRenderer.instances), 1)
+                self.assertEqual(wall_gpu.GPU['strikes'], 0)
+                self.assertIn('waiting', [st['state'] for st in self.statuses])
+                self.assertNotIn('/static.png', self.wallpapers)
+
     def test_scene_waits_for_its_frame_but_not_forever(self):
         scene = dict(ITEM, type='scene', file='')
         self.reason = 'covered'
         clock = {'now': 100.0}
-        with patch.object(livewall, 'find_item', side_effect=lambda i: dict(scene)), \
-                patch.object(livewall, 'frame_path', return_value=Path('/cache/frame.png')), \
-                patch.object(livewall, 'frame_ready', return_value=False), \
-                patch.object(livewall.time, 'monotonic', side_effect=lambda: clock['now']):
+        with patch.object(wall_library, 'find_item', side_effect=lambda i: dict(scene)), \
+                patch.object(wall_frames, 'frame_path', return_value=Path('/cache/frame.png')), \
+                patch.object(wall_frames, 'frame_ready', return_value=False), \
+                patch.object(time, 'monotonic', side_effect=lambda: clock['now']):
             tick = lambda: clock.update(now=clock['now'] + 1.0)
             with patch('builtins.print') as log:
                 self.drive(20, {n: [tick] for n in range(2, 21)})
@@ -289,15 +345,34 @@ class Daemon(unittest.TestCase):
 
     def test_lock_outranks_covered_and_skips_the_grace(self):
         self.reason, self.mapped = 'covered', False
-        with patch.object(livewall, 'screen_locked', return_value=True):
+        with patch.object(wall_session, 'screen_locked', return_value=True):
             self.drive(1)
         self.assertEqual(FakeRenderer.instances[0].pauses, [True])
         self.assertEqual(self.statuses[-1]['reason'], 'locked')
 
+    def test_lock_outranks_gpu_wait_when_no_renderer_can_start(self):
+        self.llm = True
+        locked = {'value': True}
+        with patch.object(wall_session, 'screen_locked', side_effect=lambda: locked['value']):
+            self.drive(3, {2: [lambda: locked.update(value=False)]})
+        self.assertEqual([(st['state'], st['reason']) for st in self.statuses],
+                         [('paused', 'locked'), ('waiting', 'gpu')])
+        self.assertFalse(any(renderer.running for renderer in FakeRenderer.instances))
+
+    def test_locked_scene_stays_paused_after_llm_unloads(self):
+        self.llm = True
+        scene = dict(ITEM, type='scene', file='')
+        with (patch.object(wall_library, 'find_item', return_value=scene),
+              patch.object(wall_frames, 'frame_path', return_value=None),
+              patch.object(wall_session, 'screen_locked', return_value=True)):
+            self.drive(2, {2: [lambda: setattr(self, 'llm', False)]})
+        self.assertEqual([(st['state'], st['reason']) for st in self.statuses], [('paused', 'locked')])
+        self.assertFalse(any(renderer.running for renderer in FakeRenderer.instances))
+
     def test_settled_grace_does_not_reopen(self):
         self.reason = 'maximized'
         clock = {'now': 100.0}
-        with patch.object(livewall.time, 'monotonic', side_effect=lambda: clock['now']):
+        with patch.object(time, 'monotonic', side_effect=lambda: clock['now']):
             self.drive(4, {2: [lambda: clock.update(now=102.0)],
                            3: [lambda: clock.update(now=103.0), lambda: setattr(self, 'mapped', None), self.event],
                            4: [lambda: clock.update(now=104.0), self.event]})
@@ -307,7 +382,7 @@ class Daemon(unittest.TestCase):
     def test_paused_time_does_not_count_toward_the_grace(self):
         self.reason, self.mapped = 'dpms', False
         clock = {'now': 100.0}
-        with patch.object(livewall.time, 'monotonic', side_effect=lambda: clock['now']):
+        with patch.object(time, 'monotonic', side_effect=lambda: clock['now']):
             self.drive(3, {2: [lambda: clock.update(now=120.0)],
                            3: [lambda: clock.update(now=121.0), lambda: setattr(self, 'reason', 'covered'), self.event]})
         self.assertEqual(FakeRenderer.instances[0].pauses[-1], False)
@@ -316,8 +391,8 @@ class Daemon(unittest.TestCase):
         scene = dict(ITEM, type='scene', file='')
         self.reason = 'locked'
         clock = {'now': 100.0}
-        with patch.object(livewall, 'find_item', side_effect=lambda i: dict(scene)), \
-                patch.object(livewall.time, 'monotonic', side_effect=lambda: clock['now']):
+        with patch.object(wall_library, 'find_item', side_effect=lambda i: dict(scene)), \
+                patch.object(time, 'monotonic', side_effect=lambda: clock['now']):
             self.drive(4, {2: [lambda: clock.update(now=200.0), self.event],
                            3: [lambda: clock.update(now=500.0), self.event],
                            4: [lambda: clock.update(now=501.0), lambda: setattr(self, 'reason', ''), self.event]})
@@ -337,7 +412,7 @@ class Daemon(unittest.TestCase):
 
     def test_failed_resume_is_a_start_failure_not_a_crash(self):
         def start_fails():
-            raise livewall.Fail('Wallpaper Engine is not installed in Steam')
+            raise wall_state.Fail('Wallpaper Engine is not installed in Steam')
         self.drive(2, {2: [self.unload_at_tick_2(start=start_fails)]})
         self.assertEqual(self.statuses[-1]['state'], 'error')
         self.assertIn('not installed', self.statuses[-1]['error'])
@@ -347,20 +422,28 @@ class Daemon(unittest.TestCase):
         self.assertFalse(FakeRenderer.instances[0].running)
 
     def test_missing_frame_gets_one_start_under_covering_windows(self):
-        with patch.object(livewall, 'frame_ready', return_value=False):
+        with patch.object(wall_frames, 'frame_ready', return_value=False):
             self.drive(2, {2: [self.unload_at_tick_2(frame=Path('/cache/frame.png')),
                                lambda: setattr(self, 'reason', 'covered'), self.event]})
         renderer = FakeRenderer.instances[0]
         self.assertTrue(renderer.running)
 
+    def test_missing_frame_retry_stays_covered_while_the_llm_is_busy(self):
+        with patch.object(wall_frames, 'frame_ready', return_value=False):
+            self.drive(2, {2: [self.unload_at_tick_2(frame=Path('/cache/frame.png')),
+                               lambda: setattr(self, 'reason', 'covered'),
+                               lambda: setattr(self, 'llm', True), self.event]})
+        self.assertFalse(FakeRenderer.instances[0].running)
+        self.assertEqual((self.statuses[-1]['state'], self.statuses[-1]['reason']), ('paused', 'covered'))
+
     def test_missing_frame_start_is_bounded_and_scene_only(self):
-        with patch.object(livewall, 'frame_ready', return_value=False):
+        with patch.object(wall_frames, 'frame_ready', return_value=False):
             self.drive(2, {2: [self.unload_at_tick_2(frame=Path('/cache/frame.png'), frame_play=15.0),
                                lambda: setattr(self, 'reason', 'covered'), self.event]})
         self.assertFalse(FakeRenderer.instances[0].running)
         FakeRenderer.instances.clear()
         web = lambda: setattr(FakeRenderer.instances[0], 'item', dict(ITEM, type='web', file=''))
-        with patch.object(livewall, 'frame_ready', return_value=False):
+        with patch.object(wall_frames, 'frame_ready', return_value=False):
             self.drive(2, {2: [self.unload_at_tick_2(frame=Path('/cache/frame.png')), web,
                                lambda: setattr(self, 'reason', 'covered'), self.event]})
         self.assertFalse(FakeRenderer.instances[0].running)
@@ -368,7 +451,7 @@ class Daemon(unittest.TestCase):
     def test_video_is_never_unloaded_for_a_long_pause(self):
         self.reason = 'locked'
         clock = {'now': 100.0}
-        with patch.object(livewall.time, 'monotonic', side_effect=lambda: clock['now']):
+        with patch.object(time, 'monotonic', side_effect=lambda: clock['now']):
             self.drive(3, {2: [lambda: clock.update(now=1000.0), self.event]})
         self.assertEqual(getattr(FakeRenderer.instances[0], 'unloads', 0), 0)
 
@@ -377,12 +460,12 @@ class Daemon(unittest.TestCase):
         clock = {'now': 100.0}
         tick = lambda: clock.update(now=clock['now'] + 2.0)
         done = []
-        with patch.object(livewall, 'find_item', side_effect=lambda i: dict(scene)), \
-                patch.object(livewall, 'frame_path', return_value=Path('/cache/frame-x.png')), \
-                patch.object(livewall, 'frame_failed', side_effect=lambda p: not done), \
-                patch.object(livewall, 'overlay_capture', side_effect=lambda *a: done.append(1) or 'saved') as capture, \
-                patch.object(livewall.time, 'monotonic', side_effect=lambda: clock['now']):
-            livewall.CAPTURE_TRIED.clear()
+        with patch.object(wall_library, 'find_item', side_effect=lambda i: dict(scene)), \
+                patch.object(wall_frames, 'frame_path', return_value=Path('/cache/frame-x.png')), \
+                patch.object(wall_frames, 'frame_failed', side_effect=lambda p: not done), \
+                patch.object(wall_overlay, 'overlay_capture', side_effect=lambda *a: done.append(1) or 'saved') as capture, \
+                patch.object(time, 'monotonic', side_effect=lambda: clock['now']):
+            wall_daemon.CAPTURE_TRIED.clear()
             self.drive(5, {n: [tick] for n in range(2, 6)})
         self.assertEqual(capture.call_count, 1)
         self.assertTrue(FakeRenderer.instances[0].stopped)
@@ -394,15 +477,15 @@ class Daemon(unittest.TestCase):
         self.assertEqual(FakeRenderer.instances[0].pauses, [True])
 
     def test_covering_windows_pause_on_an_event(self):
-        livewall.START_GRACE = 0
-        self.addCleanup(setattr, livewall, 'START_GRACE', 1.0)
+        wall_daemon.START_GRACE = 0
+        self.addCleanup(setattr, wall_daemon, 'START_GRACE', 1.0)
         self.drive(3, {2: [lambda: setattr(self, 'reason', 'covered'), self.event]})
         self.assertEqual(self.statuses[-1]['state'], 'paused')
         self.assertEqual(FakeRenderer.instances[0].pauses[-1], True)
 
     def test_pause_not_confirmed_is_retried(self):
-        livewall.START_GRACE = 0
-        self.addCleanup(setattr, livewall, 'START_GRACE', 1.0)
+        wall_daemon.START_GRACE = 0
+        self.addCleanup(setattr, wall_daemon, 'START_GRACE', 1.0)
         self.reason = 'covered'
         FakeRenderer.pause_ok = False
         states = []
@@ -420,21 +503,21 @@ class Daemon(unittest.TestCase):
     def test_hyprpaper_is_never_changed_under_a_running_renderer(self):
         scene = dict(ITEM, type='scene', file='')
         ready = {'now': False}
-        with patch.object(livewall, 'find_item', side_effect=lambda i: dict(scene)), \
-                patch.object(livewall, 'frame_path', return_value=Path('/cache/frame.png')), \
-                patch.object(livewall, 'frame_ready', side_effect=lambda p: ready['now']):
+        with patch.object(wall_library, 'find_item', side_effect=lambda i: dict(scene)), \
+                patch.object(wall_frames, 'frame_path', return_value=Path('/cache/frame.png')), \
+                patch.object(wall_frames, 'frame_ready', side_effect=lambda p: ready['now']):
             self.drive(5, {3: [lambda: ready.update(now=True), self.event], 4: [self.event]})
         self.assertEqual(self.wallpapers, ['/static.png'])
         self.assertEqual(len(FakeRenderer.instances), 1)
 
     def test_underlay_that_cannot_be_set_does_not_loop_restarts(self):
-        with patch.object(livewall, 'set_hyprpaper', return_value=False):
+        with patch.object(wall_frames, 'set_hyprpaper', return_value=False):
             self.drive(5, {3: [self.event]})
         self.assertEqual(len(FakeRenderer.instances), 1)
 
     def test_switching_items_stops_the_old_renderer(self):
         other = dict(ITEM, id='8', file='/w/8/b.mp4')
-        with patch.object(livewall, 'find_item', side_effect=lambda i: {'7': dict(ITEM), '8': other}.get(i)):
+        with patch.object(wall_library, 'find_item', side_effect=lambda i: {'7': dict(ITEM), '8': other}.get(i)):
             self.drive(2, {2: [lambda: self.change(item='8')]})
         self.assertTrue(FakeRenderer.instances[0].stopped)
         self.assertEqual(FakeRenderer.instances[1].item['id'], '8')
@@ -442,19 +525,37 @@ class Daemon(unittest.TestCase):
     def test_new_static_choice_reaches_the_main_screen(self):
         self.config['mode'] = 'static'
         choice = {'path': '/static.png'}
-        clock = iter(range(0, 1000, 40))
-        with patch.object(livewall, 'static_wallpaper', side_effect=lambda: choice['path']), \
-                patch.object(livewall.time, 'monotonic', side_effect=lambda: next(clock)):
+        with patch.object(wall_frames, 'static_wallpaper', side_effect=lambda: choice['path']) as resolve, \
+                patch.object(wall_daemon, 'wallpaper_stamp', side_effect=lambda: (choice['path'],)):
             self.drive(3, {2: [lambda: choice.update(path='/new.png')]})
         self.assertEqual(self.wallpapers, ['/static.png', '/new.png'])
+        self.assertEqual(resolve.call_count, 2)
+
+    def test_static_window_events_do_not_refresh_the_output_or_wallpaper(self):
+        self.config['mode'] = 'static'
+        self.event_line = b'activewindow>>kitty,test\n'
+        with patch.object(wall_frames, 'static_wallpaper', return_value='/static.png') as resolve, \
+                patch.object(wall_config, 'read_config', side_effect=lambda: dict(self.config)) as config, \
+                patch.object(wall_status, 'main_output', return_value='DP-3') as output:
+            self.drive(4, {2: [self.event], 3: [self.event], 4: [self.event]})
+        resolve.assert_called_once_with()
+        config.assert_called_once_with()
+        self.assertEqual(output.call_count, 2)
+        self.assertEqual(self.wallpapers, ['/static.png'])
+
+    def test_event_batches_and_split_messages_filter_by_event_name(self):
+        events, tail = wall_daemon.event_types(b'', b'workspace>>1\nmonit')
+        self.assertEqual((events, tail), ({b'workspace'}, b'monit'))
+        events, tail = wall_daemon.event_types(tail, b'oraddedv2>>1,DP-3,LG\n')
+        self.assertEqual((events, tail), ({b'monitoraddedv2'}, b''))
 
     def test_switching_to_static_reads_the_new_choice_at_once(self):
         scene = dict(ITEM, type='scene', file='')
         choice = {'path': '/static.png'}
-        with patch.object(livewall, 'find_item', side_effect=lambda i: dict(scene)), \
-                patch.object(livewall, 'frame_path', return_value=Path('/cache/frame.png')), \
-                patch.object(livewall, 'frame_ready', return_value=False), \
-                patch.object(livewall, 'static_wallpaper', side_effect=lambda: choice['path']):
+        with patch.object(wall_library, 'find_item', side_effect=lambda i: dict(scene)), \
+                patch.object(wall_frames, 'frame_path', return_value=Path('/cache/frame.png')), \
+                patch.object(wall_frames, 'frame_ready', return_value=False), \
+                patch.object(wall_frames, 'static_wallpaper', side_effect=lambda: choice['path']):
             self.drive(2, {2: [lambda: choice.update(path='/new.png'), lambda: self.change(mode='static')]})
         self.assertEqual(self.wallpapers, ['/static.png', '/new.png'])
 
@@ -466,9 +567,9 @@ class Daemon(unittest.TestCase):
             renderer = FakeRenderer.instances[-1]
             renderer.unloaded = True
             ready['now'] = True
-        with patch.object(livewall, 'find_item', side_effect=lambda i: dict(web)), \
-                patch.object(livewall, 'frame_path', return_value=Path('/cache/frame.png')), \
-                patch.object(livewall, 'frame_ready', side_effect=lambda p: ready['now']):
+        with patch.object(wall_library, 'find_item', side_effect=lambda i: dict(web)), \
+                patch.object(wall_frames, 'frame_path', return_value=Path('/cache/frame.png')), \
+                patch.object(wall_frames, 'frame_ready', side_effect=lambda p: ready['now']):
             self.drive(3, {2: [unload]})
         self.assertEqual(self.wallpapers, ['/static.png', '/cache/frame.png'])
 

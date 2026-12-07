@@ -1,17 +1,26 @@
-import importlib.machinery
-import importlib.util
+import argparse
 import json
 from pathlib import Path
+import os
+import subprocess
+import sys
+import time
 import tempfile
 import types
 import unittest
 from unittest.mock import patch
 
-loader = importlib.machinery.SourceFileLoader(
-    'livewall', str(Path(__file__).resolve().parents[1] / 'desktop/bin/oninix-livewall'))
-spec = importlib.util.spec_from_loader(loader.name, loader)
-livewall = importlib.util.module_from_spec(spec)
-loader.exec_module(livewall)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'desktop/lib'))
+from oninix_livewall import cli as wall_cli
+from oninix_livewall import config as wall_config
+from oninix_livewall import frames as wall_frames
+from oninix_livewall import gpu as wall_gpu
+from oninix_livewall import library as wall_library
+from oninix_livewall import overlay as wall_overlay
+from oninix_livewall import renderer as wall_renderer
+from oninix_livewall import session as wall_session
+from oninix_livewall import state as wall_state
+from oninix_livewall import workshop as wall_workshop
 
 MONITORS = [
     {'id': 1, 'name': 'DP-3', 'dpmsStatus': True, 'x': 0, 'y': 0, 'width': 5120, 'height': 2160,
@@ -27,44 +36,44 @@ def client(ws, fullscreen=0, monitor=1, at=(100, 100), size=(800, 600), **extra)
 
 class PauseReason(unittest.TestCase):
     def test_plays_without_covering_windows(self):
-        self.assertEqual(livewall.pause_reason(MONITORS, [client('3')], 'DP-3'), '')
+        self.assertEqual(wall_session.pause_reason(MONITORS, [client('3')], 'DP-3'), '')
 
     def test_maximized_on_visible_workspace(self):
-        self.assertEqual(livewall.pause_reason(MONITORS, [client('3', 1)], 'DP-3'), 'maximized')
+        self.assertEqual(wall_session.pause_reason(MONITORS, [client('3', 1)], 'DP-3'), 'maximized')
 
     def test_fullscreen_wins(self):
         clients = [client('3', 1), client('3', 2)]
-        self.assertEqual(livewall.pause_reason(MONITORS, clients, 'DP-3'), 'fullscreen')
-        self.assertEqual(livewall.pause_reason(MONITORS, [client('3', 3)], 'DP-3'), 'fullscreen')
+        self.assertEqual(wall_session.pause_reason(MONITORS, clients, 'DP-3'), 'fullscreen')
+        self.assertEqual(wall_session.pause_reason(MONITORS, [client('3', 3)], 'DP-3'), 'fullscreen')
 
     def test_ignores_other_workspaces_monitors_and_hidden(self):
         clients = [client('5', 2), client('edge', 2, monitor=2), client('3', 2, hidden=True),
                    client('3', 1, mapped=False)]
-        self.assertEqual(livewall.pause_reason(MONITORS, clients, 'DP-3'), '')
+        self.assertEqual(wall_session.pause_reason(MONITORS, clients, 'DP-3'), '')
 
     def test_special_workspace_counts(self):
         monitors = json.loads(json.dumps(MONITORS))
         monitors[0]['specialWorkspace'] = {'name': 'special:term'}
-        self.assertEqual(livewall.pause_reason(monitors, [client('special:term', 1)], 'DP-3'), 'maximized')
+        self.assertEqual(wall_session.pause_reason(monitors, [client('special:term', 1)], 'DP-3'), 'maximized')
 
     def test_tiled_windows_covering_the_desk(self):
         halves = [client('3', at=(3, 35), size=(2042, 1658)), client('3', at=(2051, 35), size=(2042, 1658))]
-        self.assertEqual(livewall.pause_reason(MONITORS, halves, 'DP-3'), 'covered')
-        self.assertEqual(livewall.pause_reason(MONITORS, halves[:1], 'DP-3'), '')
+        self.assertEqual(wall_session.pause_reason(MONITORS, halves, 'DP-3'), 'covered')
+        self.assertEqual(wall_session.pause_reason(MONITORS, halves[:1], 'DP-3'), '')
 
     def test_overlapping_windows_counted_once(self):
         same = [client('3', at=(0, 32), size=(2048, 1664))] * 3
-        self.assertEqual(livewall.pause_reason(MONITORS, same, 'DP-3'), '')
+        self.assertEqual(wall_session.pause_reason(MONITORS, same, 'DP-3'), '')
 
     def test_work_area_rotated_and_reserved(self):
         monitor = {'x': 10, 'y': 0, 'width': 2560, 'height': 720, 'scale': 1, 'transform': 1, 'reserved': [0, 30, 0, 0]}
-        self.assertEqual(livewall.work_area(monitor), (10, 30, 730, 2560))
+        self.assertEqual(wall_session.work_area(monitor), (10, 30, 730, 2560))
 
     def test_dpms_off_or_missing_output(self):
         monitors = json.loads(json.dumps(MONITORS))
         monitors[0]['dpmsStatus'] = False
-        self.assertEqual(livewall.pause_reason(monitors, [], 'DP-3'), 'dpms')
-        self.assertEqual(livewall.pause_reason(MONITORS, [], 'DP-9'), 'dpms')
+        self.assertEqual(wall_session.pause_reason(monitors, [], 'DP-3'), 'dpms')
+        self.assertEqual(wall_session.pause_reason(MONITORS, [], 'DP-9'), 'dpms')
 
 class Library(unittest.TestCase):
     def item(self, project, files=()):
@@ -75,7 +84,7 @@ class Library(unittest.TestCase):
         for name in files:
             (folder / name).write_bytes(b'x')
         (folder / 'project.json').write_text(json.dumps(project), encoding='utf-8-sig')
-        return livewall.project_item(folder)
+        return wall_library.project_item(folder)
 
     def test_video_item(self):
         item = self.item({'title': 'Rain', 'type': 'Video', 'file': 'rain.mp4', 'preview': 'p.gif',
@@ -97,46 +106,81 @@ class Library(unittest.TestCase):
 
     def test_bad_properties_do_not_break_status(self):
         item = self.item({'type': 'scene', 'general': {'properties': ['x']}})
-        self.assertEqual(livewall.item_properties(item, {'properties': {}}), [])
+        self.assertEqual(wall_config.item_properties(item, {'properties': {}}), [])
 
     def test_broken_project(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         folder = Path(tmp.name)
         (folder / 'project.json').write_text('{')
-        self.assertIsNone(livewall.project_item(folder))
+        self.assertIsNone(wall_library.project_item(folder))
 
     def test_vdf_paths(self):
-        text = '"libraryfolders"\n{\n "0"\n {\n  "path"  "/home/u/.local/share/Steam"\n }\n "1" { "path" "/games/SteamLibrary" }\n}'
-        self.assertEqual([str(p) for p in livewall.vdf_paths(text)], ['/home/u/.local/share/Steam', '/games/SteamLibrary'])
+        text = '"libraryfolders"\n{\n "0"\n {\n  "path"  "/games/Steam"\n }\n "1" { "path" "/games/SteamLibrary" }\n}'
+        self.assertEqual([str(p) for p in wall_library.vdf_paths(text)], ['/games/Steam', '/games/SteamLibrary'])
 
 class Placement(unittest.TestCase):
     def test_defaults_and_clamping(self):
-        self.assertEqual(livewall.placement_of({'placement': {}}, '1'), {'fit': 'fill', 'x': 0.5, 'y': 0.5})
+        self.assertEqual(wall_config.placement_of({'placement': {}}, '1'), {'fit': 'fill', 'x': 0.5, 'y': 0.5})
         config = {'placement': {'1': {'fit': 'fit', 'x': 2, 'y': 'bad'}, '2': {'fit': 'zoom'}}}
-        self.assertEqual(livewall.placement_of(config, '1'), {'fit': 'fit', 'x': 1.0, 'y': 0.5})
-        self.assertEqual(livewall.placement_of(config, '2')['fit'], 'fill')
+        self.assertEqual(wall_config.placement_of(config, '1'), {'fit': 'fit', 'x': 1.0, 'y': 0.5})
+        self.assertEqual(wall_config.placement_of(config, '2')['fit'], 'fill')
 
 class Still(unittest.TestCase):
     def test_fill_crops_like_the_renderer(self):
-        f = livewall.still_filter((5120, 2160), {'fit': 'fill', 'x': 0.5, 'y': 0.0})
+        f = wall_frames.still_filter((5120, 2160), {'fit': 'fill', 'x': 0.5, 'y': 0.0})
         self.assertIn('force_original_aspect_ratio=increase', f)
         self.assertTrue(f.endswith('crop=5120:2160:(iw-5120)*0.500:(ih-2160)*0.000'))
 
     def test_fit_pads(self):
-        self.assertIn('pad=5120:2160', livewall.still_filter((5120, 2160), {'fit': 'fit', 'x': 0.5, 'y': 0.5}))
+        self.assertIn('pad=5120:2160', wall_frames.still_filter((5120, 2160), {'fit': 'fit', 'x': 0.5, 'y': 0.5}))
 
 class Stop(unittest.TestCase):
     def test_stop_waits_for_the_whole_group(self):
         import subprocess as sp
         proc = sp.Popen(['sh', '-c', 'sh -c "trap : TERM; while :; do sleep 0.1; done" & wait'],
                         start_new_session=True)
-        renderer = livewall.Renderer(dict(id='1', type='scene', path='/x', file='', preview=''), 'DP-3')
+        renderer = wall_renderer.Renderer(dict(id='1', type='scene', path='/x', file='', preview=''), 'DP-3')
         renderer.proc = proc
         import time as _t
         _t.sleep(0.3)
         renderer.stop()
-        self.assertFalse(livewall.group_alive(proc.pid))
+        self.assertFalse(wall_renderer.group_alive(proc.pid))
+
+class LocalLlm(unittest.TestCase):
+
+    def setUp(self):
+        patcher = patch.dict(wall_gpu.LLM, {'at': -1e9, 'active': False, 'answered': -1e9})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_unloaded_video_restarts_through_start(self):
+        renderer = wall_renderer.Renderer(dict(id='1', type='video', path='/x', file='/x/a.mp4', preview=''), 'DP-3')
+        renderer.unloaded, renderer.paused = True, True
+        with patch.object(wall_renderer.Renderer, 'start') as start, \
+                patch.object(wall_renderer.Renderer, 'mpv', side_effect=AssertionError('closed socket')):
+            self.assertTrue(renderer.pause(False))
+        start.assert_called_once()
+        self.assertFalse(renderer.paused)
+
+    def test_start_waits_while_a_model_is_loaded(self):
+        renderer = wall_renderer.Renderer(dict(id='1', type='video', path='/x', file='/x/a.mp4', preview=''), 'DP-3')
+        with patch.object(wall_gpu, 'llm_active', return_value=True):
+            with self.assertRaises(wall_state.NoVram):
+                renderer.start()
+
+    def test_ollama_reports_only_gpu_resident_models(self):
+        for rows, expected in (([], False), ([{'size_vram': 0}], False), ([{'size_vram': 100}], True)):
+            wall_gpu.LLM.update(at=-1e9, active=False, answered=-1e9)
+            with self.subTest(rows=rows), patch.object(wall_gpu, 'models', return_value=rows) as probe:
+                self.assertEqual(wall_gpu.llm_active(), expected)
+                probe.assert_called_once_with(running=True)
+
+    def test_transient_error_keeps_recent_answer_and_ages_out(self):
+        for age, expected in ((1, True), (60, False)):
+            wall_gpu.LLM.update(at=-1e9, active=True, answered=time.monotonic() - age)
+            with patch.object(wall_gpu, 'models', return_value=None):
+                self.assertEqual(wall_gpu.llm_active(), expected)
 
 class Capture(unittest.TestCase):
     def setUp(self):
@@ -157,17 +201,17 @@ class Capture(unittest.TestCase):
 
         def grim(argv, **kwargs):
             Path(argv[-1]).write_bytes(b'png')
-            return livewall.subprocess.CompletedProcess(argv, 0)
+            return subprocess.CompletedProcess(argv, 0)
         layers = iter([ours, layers_after])
         groups = {4242: 4242, 5555: 5555}
-        with patch.object(livewall, 'Renderer', FakeRenderer), patch.object(livewall, 'CAPTURE_STAGING', self.dir / 'stage'), \
-                patch.object(livewall, 'RUNTIME', self.dir / 'rt'), \
-                patch.object(livewall.os, 'getpgid', side_effect=lambda pid: groups[pid]), \
-                patch.object(livewall, 'CACHE', self.dir), patch.object(livewall, 'renderer_mapped', return_value=True), \
-                patch.object(livewall, 'overlay_layers', side_effect=lambda o: next(layers)), \
-                patch.object(livewall, 'screen_locked', return_value=False), patch.object(livewall, 'is_flat', return_value=False), \
-                patch.object(livewall.subprocess, 'run', side_effect=grim), patch.object(livewall.time, 'sleep'):
-            result = livewall.overlay_capture({'id': '1', 'type': 'scene'}, 'DP-3', {}, [], target, lambda: cancel)
+        with patch.object(wall_renderer, 'Renderer', FakeRenderer), patch.object(wall_overlay, 'CAPTURE_STAGING', self.dir / 'stage'), \
+                patch.object(wall_state, 'RUNTIME', self.dir / 'rt'), \
+                patch.object(os, 'getpgid', side_effect=lambda pid: groups[pid]), \
+                patch.object(wall_state, 'CACHE', self.dir), patch.object(wall_session, 'renderer_mapped', return_value=True), \
+                patch.object(wall_overlay, 'overlay_layers', side_effect=lambda o: next(layers)), \
+                patch.object(wall_session, 'screen_locked', return_value=False), patch.object(wall_frames, 'is_flat', return_value=False), \
+                patch.object(subprocess, 'run', side_effect=grim), patch.object(time, 'sleep'):
+            result = wall_overlay.overlay_capture({'id': '1', 'type': 'scene'}, 'DP-3', {}, [], target, lambda: cancel)
         return result, target
 
     def test_clean_capture_becomes_the_frame(self):
@@ -201,9 +245,9 @@ class Flatness(unittest.TestCase):
     def stats(self, text):
         tmp = tempfile.NamedTemporaryFile(suffix='.png')
         self.addCleanup(tmp.close)
-        done = livewall.subprocess.CompletedProcess([], 0, stdout=text)
-        with patch.object(livewall.subprocess, 'run', return_value=done):
-            return livewall.is_flat(Path(tmp.name))
+        done = subprocess.CompletedProcess([], 0, stdout=text)
+        with patch.object(subprocess, 'run', return_value=done):
+            return wall_frames.is_flat(Path(tmp.name))
 
     def test_equal_luma_different_colours_is_a_picture(self):
         text = ('lavfi.signalstats.YMIN=81\nlavfi.signalstats.YMAX=82\nlavfi.signalstats.UMIN=54\n'
@@ -219,8 +263,8 @@ class Flatness(unittest.TestCase):
 class Validation(unittest.TestCase):
     def test_order_must_be_finite(self):
         for value in ('NaN', 'inf', None, 'x', [1], 10 ** 400):
-            self.assertEqual(livewall.order_of(value), 0.0)
-        self.assertEqual(livewall.order_of('3'), 3.0)
+            self.assertEqual(wall_config.order_of(value), 0.0)
+        self.assertEqual(wall_config.order_of('3'), 3.0)
 
     def test_frame_needs_a_complete_png_of_the_right_shape(self):
         import struct, zlib, os, time as _t
@@ -252,8 +296,8 @@ class Validation(unittest.TestCase):
         data[26] = 1
         bad_header.write_bytes(bytes(data))
         os.utime(bad_header, (_t.time() - 60, _t.time() - 60))
-        self.assertFalse(livewall.frame_ready(bad_header))
-        self.assertEqual([livewall.frame_ready(p) for p in (good, square, cut, empty, short, filt, crc)],
+        self.assertFalse(wall_frames.frame_ready(bad_header))
+        self.assertEqual([wall_frames.frame_ready(p) for p in (good, square, cut, empty, short, filt, crc)],
                          [True, False, False, False, False, False, False])
         black = Path(tmp.name) / 'frame-9-5120x2160-fill-0.5-0.5-x.png'
         ihdr = struct.pack('>IIBBBBB', 237, 100, 8, 2, 0, 0, 0)
@@ -263,8 +307,8 @@ class Validation(unittest.TestCase):
         black.write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr)
                           + chunk(b'IDAT', zlib.compress(b'\0' * (100 * (1 + 237 * 3)))) + chunk(b'IEND', b''))
         os.utime(black, (_t.time() - 60, _t.time() - 60))
-        self.assertFalse(livewall.frame_ready(black))
-        self.assertTrue(livewall.frame_failed(black))
+        self.assertFalse(wall_frames.frame_ready(black))
+        self.assertTrue(wall_frames.frame_failed(black))
         self.assertFalse(black.exists())
 
     def test_dark_but_real_frame_is_kept(self):
@@ -274,25 +318,25 @@ class Validation(unittest.TestCase):
         dark = Path(tmp.name) / 'frame-1-5120x2160-fill-0.5-0.5-x.png'
         sp.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'gradients=s=474x200:c0=0x050505:c1=0x303030:n=2',
                 '-frames:v', '1', '-pix_fmt', 'rgb24', str(dark)], check=True)
-        self.assertFalse(livewall.is_flat(dark))
+        self.assertFalse(wall_frames.is_flat(dark))
 
     def test_colors(self):
-        self.assertTrue(livewall.valid_color('1 0.47 0'))
+        self.assertTrue(wall_cli.valid_color('1 0.47 0'))
         for bad in ('2 . 9', '1 1', '1.5 0 0', '-1 0 0', 'a b c'):
             with self.subTest(bad=bad):
-                self.assertFalse(livewall.valid_color(bad))
+                self.assertFalse(wall_cli.valid_color(bad))
 
     def test_fit_ignores_offsets(self):
-        self.assertEqual(livewall.effective({'fit': 'fit', 'x': 0.1, 'y': 0.9}), {'fit': 'fit', 'x': 0.5, 'y': 0.5})
-        self.assertEqual(livewall.effective({'fit': 'fill', 'x': 0.1, 'y': 0.9})['y'], 0.9)
+        self.assertEqual(wall_config.effective({'fit': 'fit', 'x': 0.1, 'y': 0.9}), {'fit': 'fit', 'x': 0.5, 'y': 0.5})
+        self.assertEqual(wall_config.effective({'fit': 'fill', 'x': 0.1, 'y': 0.9})['y'], 0.9)
 
     def test_web_sandbox_cuts_network_home_runtime_and_bus(self):
-        with patch.dict(livewall.os.environ, {'XDG_RUNTIME_DIR': '/run/user/7', 'WAYLAND_DISPLAY': 'wayland-1'}):
-            argv = livewall.web_sandbox(['/games/a'], ['/cache'])
+        with patch.dict(os.environ, {'XDG_RUNTIME_DIR': '/run/user/7', 'WAYLAND_DISPLAY': 'wayland-1'}):
+            argv = wall_renderer.web_sandbox(['/games/a'], ['/cache'])
         for flag in ('--unshare-net', '--unshare-pid', '--unsetenv', 'dbus-run-session'):
             self.assertIn(flag, argv)
         tmpfs = [argv[i + 1] for i, a in enumerate(argv) if a == '--tmpfs']
-        self.assertIn(str(livewall.HOME), tmpfs)
+        self.assertIn(str(wall_state.HOME), tmpfs)
         self.assertIn('/run/user/7', tmpfs)
         self.assertEqual(argv[2:4], ['/', '/'])
         self.assertEqual(argv[0:2], ['bwrap', '--ro-bind'])
@@ -300,7 +344,7 @@ class Validation(unittest.TestCase):
         self.assertEqual(argv[argv.index('/cache') - 1], '--bind')
 
     def test_no_redirect_for_the_key(self):
-        self.assertIsNone(livewall.NoRedirect().redirect_request(None, None, 302, 'Found', {}, 'https://evil.example/'))
+        self.assertIsNone(wall_workshop.NoRedirect().redirect_request(None, None, 302, 'Found', {}, 'https://evil.example/'))
 
 class Query(unittest.TestCase):
     def args(self, **kw):
@@ -310,7 +354,7 @@ class Query(unittest.TestCase):
         return types.SimpleNamespace(**base)
 
     def test_defaults_exclude_applications_and_adult(self):
-        req = livewall.query_request(self.args())
+        req = wall_workshop.query_request(self.args())
         self.assertEqual(req['query_type'], 3)
         self.assertEqual(req['cursor'], '*')
         self.assertEqual(req['days'], 7)
@@ -318,7 +362,7 @@ class Query(unittest.TestCase):
         self.assertTrue(req['match_all_tags'])
 
     def test_types_by_exclusion_and_tags_required(self):
-        req = livewall.query_request(self.args(sort='newest', type=['video', 'scene'], rating=['everyone', 'questionable'],
+        req = wall_workshop.query_request(self.args(sort='newest', type=['video', 'scene'], rating=['everyone', 'questionable'],
                                                tag=['Nature'], resolution='3840 x 2160'))
         self.assertEqual(req['query_type'], 1)
         self.assertEqual(set(req['excludedtags']), {'Web', 'Application', 'Mature'})
@@ -326,22 +370,19 @@ class Query(unittest.TestCase):
         self.assertNotIn('days', req)
 
     def test_search_ranks_by_text(self):
-        self.assertEqual(livewall.query_request(self.args(search='rain'))['query_type'], 12)
-        self.assertEqual(livewall.query_request(self.args(sort='subscribed', search='rain'))['query_type'], 9)
+        self.assertEqual(wall_workshop.query_request(self.args(search='rain'))['query_type'], 12)
+        self.assertEqual(wall_workshop.query_request(self.args(sort='subscribed', search='rain'))['query_type'], 9)
 
     def test_unknown_sort(self):
-        with self.assertRaises(livewall.Fail):
-            livewall.query_request(self.args(sort='random'))
-
+        with self.assertRaises(wall_state.Fail):
+            wall_workshop.query_request(self.args(sort='random'))
 
 class LiveNeedsTheService(unittest.TestCase):
     def test_live_is_refused_without_the_service(self):
-        args = livewall.argparse.Namespace(cmd='set', mode='live', item='7')
-        with patch.object(livewall, 'service_installed', return_value=False), \
-                patch.object(livewall, 'write_json') as write:
-            with self.assertRaises(livewall.Fail):
-                livewall.edit_config(args)
-        write.assert_not_called()
+        args = argparse.Namespace(cmd='set', mode='live', item='7')
+        with patch.object(wall_cli, 'service_installed', return_value=False):
+            with self.assertRaisesRegex(wall_state.Fail, 'not enabled'):
+                wall_cli.edit_config(args)
 
 if __name__ == '__main__':
     unittest.main()
