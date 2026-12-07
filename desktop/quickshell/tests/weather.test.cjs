@@ -34,3 +34,7 @@ assert.deepEqual(plain(weather.nextDays(daily.slice(0, 3), '2026-12-06')), []);
 assert.deepEqual(plain(weather.nextDays(null, '2026-12-05')), []);
 
 console.log('weather: ok');
+const feed = fs.readFileSync(__dirname + '/../shared/WeatherData.qml', 'utf8');
+assert.match(feed, /command: \["oninix-weather", forced \? "--weather-refresh" : "--weather"\]/);
+assert.match(feed, /data.location !== request/);
+assert.match(feed, /request !== root.location/);

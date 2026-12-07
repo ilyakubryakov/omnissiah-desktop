@@ -22,7 +22,9 @@ ColumnLayout {
         ]},
         {title: "System", tiles: [
             {label: "System monitor", glyph: "\u{F029A}", command: ["oninix-app", "kitty", "-e", "btop"]},
-            {label: "Diagnostics", glyph: "\u{F1663}", command: ["oninix-shell", "ipc", "call", "desktop", "control", "system"]}
+            {label: "Diagnostics", glyph: "\u{F1663}", command: ["oninix-shell", "ipc", "call", "desktop", "control", "system"]},
+            {label: "Soundcheck", glyph: "\u{F147D}", command: ["oninix-app", "kitty", "--hold", "-e", "oninix-soundcheck"]},
+            {label: "Frame time logs", glyph: "\u{F012A}", command: ["oninix-app", "kitty", "--hold", "-e", "oninix-frametimes", "list"]}
         ]}
     ]
     readonly property bool wide: width >= Shared.DesktopStyle.px(440)

@@ -36,7 +36,7 @@ Singleton {
     readonly property string sun: nextSun?.time.slice(11, 16) || ""
     readonly property bool sunrise: nextSun?.up || false
 
-    function refresh() { Shared.WeatherData.refresh() }
+    function refresh(force) { Shared.WeatherData.refresh(force) }
     function description(c) {
         if (c === null || c < 0) return "Unknown conditions"
         if (c === 0) return "Clear sky"

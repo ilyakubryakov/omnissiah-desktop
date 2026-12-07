@@ -33,7 +33,7 @@ ColumnLayout {
                 locationField.forceActiveFocus()
             }
         }
-        UiButton { visible: Weather.configured && !root.editing; glyph: "\u{F0450}"; Accessible.name: "Refresh weather"; enabled: !Weather.loading; onClicked: Weather.refresh() }
+        UiButton { visible: Weather.configured && !root.editing; glyph: "\u{F0450}"; Accessible.name: "Refresh weather"; enabled: !Weather.loading; onClicked: Weather.refresh(true) }
     }
     RowLayout {
         visible: root.editing || !Weather.configured
