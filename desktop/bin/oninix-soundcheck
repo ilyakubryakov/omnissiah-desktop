@@ -1,0 +1,26 @@
+#!/usr/bin/env python3
+import shutil
+import subprocess
+
+CHECKS = (
+    ('Audio devices', ('wpctl', 'status', '-n')),
+    ('Default output', ('wpctl', 'get-volume', '@DEFAULT_AUDIO_SINK@')),
+    ('Default input', ('wpctl', 'get-volume', '@DEFAULT_AUDIO_SOURCE@')),
+    ('Buffer settings', ('oninix-audio', 'status')),
+    ('System sounds', ('oninix-audio', 'system-sounds', 'status')),
+)
+
+def main():
+    for label, command in CHECKS:
+        print(f'\n{label}', flush=True)
+        if not shutil.which(command[0]):
+            print('Unavailable')
+            continue
+        try:
+            if subprocess.run(command, timeout=6, stdin=subprocess.DEVNULL).returncode:
+                print('Unavailable')
+        except (OSError, subprocess.SubprocessError):
+            print('Unavailable')
+
+if __name__ == '__main__':
+    main()

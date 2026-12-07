@@ -1,0 +1,468 @@
+#!/usr/bin/env python3
+import ctypes
+import ctypes.util
+import json
+import os
+from pathlib import Path
+import select
+import signal
+import struct
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'lib'))
+import oninix_hypr
+import oninix_power as sp
+import oninix_charge as sc
+
+RETRY_PREFIX = 'oninix-idle-suspend-retry'
+RETRY_AFTER_S = 300
+
+def dumps(value):
+    return json.dumps(value, separators=(',', ':'))
+
+def fmt_duration(seconds):
+    if not seconds:
+        return '-'
+    h, m = divmod(int(seconds) // 60, 60)
+    return f'{h} h {m:02d} min' if h else f'{m} min'
+
+def status(paths, now=None):
+    now = time.time() if now is None else now
+    battery = sp.read_battery(paths) or {}
+    live = sp.read_json(paths.live, {})
+    result = {k: battery.get(k) for k in (
+        'percent', 'state', 'energy_wh', 'full_wh', 'design_wh', 'health_pct', 'cycles', 'rate_w',
+        'time_to_empty_s', 'time_to_full_s', 'on_battery')}
+    result['present'] = bool(battery)
+    result['profile'] = sp.get_profile()
+    result['policy_active'] = bool(live.get('policy_active')) and bool(battery.get('on_battery'))
+    result['manual_profile'] = bool(live.get('manual_profile'))
+    result['call'] = bool(live.get('call'))
+    result['charge_limit'] = sp.charge_limit()
+    result.update(sp.history(sp.load_samples(paths.samples, now), now))
+    return result
+
+def print_status(s):
+    if not s['present']:
+        print('No battery')
+        return
+    print(f"{s['percent']:.0f}% {s['state']}, {s['energy_wh']} / {s['full_wh']} Wh, "
+          f"health {s['health_pct']}%, {s['cycles']} cycles")
+    if s['on_battery']:
+        print(f"Discharging {s['rate_w']} W, {fmt_duration(s['time_to_empty_s'])} left")
+    elif s['time_to_full_s']:
+        print(f"Charging {s['rate_w']} W, full in {fmt_duration(s['time_to_full_s'])}")
+    policy = 'battery policy on' if s['policy_active'] else 'battery policy off'
+    print(f"Profile {s['profile']}, {policy}" + (' (manual profile)' if s['manual_profile'] else ''))
+    print(f"24 h: used {s['used_24h_pct']}%, screen on {fmt_duration(s['screen_on_24h_s'])}")
+
+def print_sleep(report):
+    summary = report['summary']
+    if not summary['sleeps']:
+        print('No sleep on battery recorded yet')
+    else:
+        print(f"{summary['sleeps']} sleeps on battery, {summary['hours']} h: "
+              f"{summary['wh_per_h']} Wh/h, {summary['pct_per_h']} %/h")
+    for r in report['records']:
+        start = time.strftime('%m-%d %H:%M', time.localtime(r['start']))
+        note = ' (on AC)' if r.get('ac') else ''
+        print(f"  {start}  {r['hours']:.2f} h  {r.get('used_wh')} Wh  {r.get('used_pct')} %  "
+              f"{r.get('wh_per_h')} Wh/h{note}")
+
+def dpms(action):
+    return sp.run(oninix_hypr.argv('eval', 'hl.dispatch(hl.dsp.dpms({ action = "%s" }))' % action)) is not None
+
+def note_screen(paths, value):
+    paths.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = paths.screen.with_name('.screen')
+    tmp.write_text(value)
+    os.replace(tmp, paths.screen)
+
+def stop_retries():
+    sp.run(['systemctl', '--user', 'stop', f'{RETRY_PREFIX}-*.timer'], 10)
+
+def idle_generation(paths):
+    try:
+        return int(sp._read(paths.runtime / 'idle-gen') or 0)
+    except ValueError:
+        return 0
+
+def bump_idle_generation(paths):
+    paths.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = paths.runtime / '.idle-gen'
+    tmp.write_text(str(idle_generation(paths) + 1))
+    os.replace(tmp, paths.runtime / 'idle-gen')
+
+def idle(paths, action, gen=None, screen_was_off=False):
+    if action == 'screen-off':
+        if not sp.on_ac_now(paths) and dpms('disable'):
+            note_screen(paths, 'off')
+    elif action == 'screen-on':
+        if sp._read(paths.screen) == 'off':
+            dpms('enable')
+            note_screen(paths, 'on')
+    elif action == 'resume':
+        bump_idle_generation(paths)
+        stop_retries()
+    elif action == 'suspend':
+        current = idle_generation(paths)
+        if gen is None:
+            gen = current
+            screen_was_off = sp._read(paths.screen) == 'off'
+
+        def owner_back():
+            return idle_generation(paths) != gen or (screen_was_off and sp._read(paths.screen) != 'off')
+        if owner_back():
+            return 0
+        on_battery = not sp.on_ac_now(paths)
+        if not on_battery:
+            return 0
+        reasons = sp.suspend_blockers(paths, on_battery, sp.desktop_mode(paths), sp.audio_streams_running())
+        if reasons:
+            print('Idle suspend postponed: ' + ', '.join(reasons), file=sys.stderr)
+            me = str(Path(__file__).resolve())
+            unit = f'{RETRY_PREFIX}-{int(time.time() * 1000)}'
+            args = [me, 'idle', 'suspend', '--gen', str(gen)]
+            if screen_was_off:
+                args.append('--screen-off')
+            sp.run(['systemd-run', '--user', '--quiet', f'--unit={unit}',
+                    f'--on-active={RETRY_AFTER_S}', '--timer-property=AccuracySec=30s',
+                    '--timer-property=RemainAfterElapse=no',
+                    '--setenv=PATH=' + os.environ.get('PATH', '/run/current-system/sw/bin'), *args], 10)
+            if idle_generation(paths) != gen:
+                sp.run(['systemctl', '--user', 'stop', f'{unit}.timer'], 10)
+            return 0
+        if owner_back():
+            return 0
+        sp.run(['systemctl', 'suspend'], 10)
+    else:
+        print('Unknown idle action', file=sys.stderr)
+        return 2
+    return 0
+
+def limit(args):
+    actions = {'on': lambda: sc.set_limit(True), 'off': lambda: sc.set_limit(False),
+               'once': sc.top_up_start, 'cancel': sc.top_up_cancel, 'status': sc.read}
+    if len(args) != 1 or args[0] not in actions:
+        print(dumps({'error': 'Usage: oninix-battery limit on|off|once|cancel|status'}))
+        return 2
+    try:
+        result = actions[args[0]]()
+    except sc.ChargeError as error:
+        print(dumps({'error': str(error)}))
+        return 2
+    print(dumps(result))
+    return 2 if isinstance(result, dict) and result.get('ok') is False else 0
+
+def option(args, name, default, kind=str):
+    if name in args:
+        i = args.index(name)
+        if i + 1 < len(args):
+            return kind(args[i + 1])
+        raise ValueError(f'{name} needs a value')
+    return default
+
+def measure(args):
+    try:
+        minutes = option(args, '--minutes', 10, float)
+        record = sc.measure(minutes, option(args, '--scenario', ''), option(args, '--note', ''))
+    except (ValueError, sc.ChargeError) as error:
+        print(dumps({'error': str(error)}))
+        return 2
+    print(dumps(record))
+    return 0
+
+IN_CLOSE_WRITE, IN_MOVED_TO, IN_DELETE, IN_CREATE = 0x8, 0x80, 0x200, 0x100
+
+class Inotify:
+    def __init__(self):
+        libc = ctypes.CDLL(ctypes.util.find_library('c') or 'libc.so.6', use_errno=True)
+        self.libc = libc
+        self.fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+        if self.fd < 0:
+            raise OSError(ctypes.get_errno(), 'inotify_init1')
+        self.watches = {}
+
+    def watch(self, directory):
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        wd = self.libc.inotify_add_watch(self.fd, str(directory).encode(),
+                                         IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE | IN_CREATE)
+        if wd >= 0:
+            self.watches[wd] = directory
+
+    def read(self):
+        try:
+            data = os.read(self.fd, 65536)
+        except BlockingIOError:
+            return []
+        events, i = [], 0
+        while i + 16 <= len(data):
+            wd, _mask, _cookie, size = struct.unpack_from('iIII', data, i)
+            name = data[i + 16:i + 16 + size].split(b'\0', 1)[0].decode(errors='replace')
+            events.append((self.watches.get(wd), name))
+            i += 16 + size
+        return events
+
+class Monitor:
+
+    def __init__(self, kind, args):
+        self.kind, self.args, self.proc, self.buf, self.retry_at = kind, args, None, b'', 0.0
+
+    def start(self):
+        try:
+            self.proc = subprocess.Popen(self.args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                         stdin=subprocess.DEVNULL)
+            os.set_blocking(self.proc.stdout.fileno(), False)
+        except OSError:
+            self.proc = None
+            self.retry_at = time.monotonic() + 30
+
+    def lines(self):
+        try:
+            chunk = os.read(self.proc.stdout.fileno(), 65536)
+        except BlockingIOError:
+            return []
+        if not chunk:
+            self.stop()
+            self.retry_at = time.monotonic() + 5
+            return []
+        self.buf += chunk
+        *done, self.buf = self.buf.split(b'\n')
+        return [line.decode(errors='replace') for line in done]
+
+    def stop(self):
+        if self.proc:
+            self.proc.kill()
+            self.proc.wait()
+            self.proc = None
+
+class Daemon:
+    def __init__(self, paths):
+        self.paths = paths
+        self.policy = sp.Policy(paths)
+        self.monitors = [
+            Monitor('upower', ['gdbus', 'monitor', '--system', '--dest', 'org.freedesktop.UPower']),
+            Monitor('login1', ['gdbus', 'monitor', '--system', '--dest', 'org.freedesktop.login1',
+                               '--object-path', '/org/freedesktop/login1']),
+            Monitor('ppd', ['gdbus', 'monitor', '--system', '--dest', 'net.hadess.PowerProfiles']),
+        ]
+        self.inhibitor = None
+        self.live = None
+        self.mode = None
+        self.next_sample = 0.0
+
+    def hold_delay_lock(self):
+        if self.inhibitor is None or self.inhibitor.poll() is not None:
+            try:
+                self.inhibitor = subprocess.Popen(
+                    ['systemd-inhibit', '--what=sleep', '--mode=delay', '--who=Station battery',
+                     '--why=Record battery energy before sleep', 'sleep', 'infinity'],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError:
+                self.inhibitor = None
+
+    def release_delay_lock(self):
+        if self.inhibitor is not None:
+            self.inhibitor.terminate()
+            try:
+                self.inhibitor.wait(2)
+            except subprocess.TimeoutExpired:
+                self.inhibitor.kill()
+            self.inhibitor = None
+
+    def publish(self, live):
+        if live != self.live:
+            sp.write_json(self.paths.live, live)
+            self.live = live
+
+    def sample(self, battery=None, event=None, screen=None):
+        battery = battery or sp.read_battery(self.paths)
+        self.next_sample = time.time() + sp.SAMPLE_EVERY_S
+        if not battery or battery.get('percent') is None:
+            return battery
+        if screen is None:
+            screen = sp.screen_on(self.paths)
+        sp.append_sample(self.paths.samples, sp.make_sample(battery, screen, time.time(), event))
+        self.next_sample = time.time() + sp.SAMPLE_EVERY_S
+        if self.live is not None and self.live.get('screen_on') != screen:
+            self.publish({**self.live, 'screen_on': screen})
+        return battery
+
+    def reconcile(self, battery, reason):
+        if battery is None:
+            return
+        was_call = (self.live or {}).get('call')
+        self.mode = sp.desktop_mode(self.paths)
+        live = self.policy.reconcile(bool(battery.get('on_battery')), self.mode, reason)
+        live['screen_on'] = self.live.get('screen_on', True) if self.live else sp.screen_on(self.paths)
+        self.publish(live)
+        if reason in ('start', 'plug', 'resume') or live.get('call') != was_call:
+            self.wifi()
+
+    def wifi(self):
+        if not self.live:
+            return
+        want = sp.wifi_powersave_wanted(self.live.get('on_battery'), self.live.get('mode'))
+        try:
+            states = sc.wifi_powersave_state()
+            if not states or all(v == want for v in states.values()):
+                return
+            result = sc.wifi_powersave(want)
+            if isinstance(result, dict) and result.get('ok') is False:
+                print(f"Wi-Fi power save: {result.get('error')}", file=sys.stderr, flush=True)
+        except Exception as error:
+            print(f'Wi-Fi power save: {error}', file=sys.stderr, flush=True)
+
+    def top_up(self):
+        try:
+            result = sc.top_up_tick()
+        except Exception as error:
+            print(f'Top-up: {error}', file=sys.stderr, flush=True)
+            return
+        if result and result.get('restored') is not None:
+            print(f"Top-up ended ({result.get('reason')}): limit restored", flush=True)
+        elif result and result.get('ok') is False:
+            print(f"Top-up: {result.get('error')}", file=sys.stderr, flush=True)
+
+    def on_signal(self, kind, line):
+        if kind == 'upower' and 'PropertiesChanged' in line:
+            self.top_up()
+        if kind == 'upower' and ('OnBattery' in line or "'Online'" in line):
+            battery = sp.read_battery(self.paths)
+            if battery and bool(battery.get('on_battery')) != bool((self.live or {}).get('on_battery')):
+                self.reconcile(battery, 'plug')
+                self.sample(battery, 'plug')
+        elif kind == 'login1' and 'PrepareForSleep' in line:
+            if '(true' in line:
+                battery = self.sample(event='suspend', screen=False)
+                if battery:
+                    sp.sleep_begin(self.paths, battery, time.time())
+                self.release_delay_lock()
+            elif '(false' in line:
+                battery = sp.read_battery(self.paths)
+                if battery:
+                    record = sp.sleep_end(self.paths, battery, time.time())
+                    if record:
+                        print(f"Sleep {record['hours']} h: {record['used_wh']} Wh, {record['used_pct']} %",
+                              flush=True)
+                    self.reconcile(battery, 'resume')
+                    self.sample(battery, 'resume')
+                self.top_up()
+                self.hold_delay_lock()
+        elif kind == 'ppd' and 'ActiveProfile' in line:
+            live = self.policy.profile_changed(self.mode or sp.desktop_mode(self.paths))
+            self.publish({**(self.live or {}), **live})
+
+    def tick(self):
+        battery = sp.read_battery(self.paths)
+        if battery and self.live is None:
+            self.reconcile(battery, 'start')
+            self.sample(battery, 'start')
+        elif battery and self.live is not None \
+                and bool(battery.get('on_battery')) != bool(self.live.get('on_battery')):
+            self.reconcile(battery, 'plug')
+            self.sample(battery, 'plug')
+        else:
+            self.sample(battery)
+        self.top_up()
+
+    def on_files(self, events):
+        names = {(str(d), n) for d, n in events if d is not None}
+        if any(n == 'mode.json' for _, n in names):
+            mode = sp.desktop_mode(self.paths)
+            if mode != self.mode:
+                self.reconcile(sp.read_battery(self.paths), 'mode')
+        if any(n == 'screen' for _, n in names):
+            screen = sp._read(self.paths.screen) != 'off'
+            if self.live is not None:
+                self.publish({**self.live, 'screen_on': screen})
+            self.sample(event='screen-on' if screen else 'screen-off', screen=screen)
+
+    def run(self):
+        ino = Inotify()
+        ino.watch(self.paths.runtime)
+        ino.watch(self.paths.mode.parent)
+        for m in self.monitors:
+            m.start()
+        self.hold_delay_lock()
+        try:
+            self.paths.sleep_pending.unlink()
+        except OSError:
+            pass
+        battery = sp.read_battery(self.paths)
+        self.reconcile(battery, 'start')
+        self.sample(battery, 'start')
+        self.top_up()
+        try:
+            while True:
+                fds = {ino.fd: None}
+                for m in self.monitors:
+                    if m.proc is None and time.monotonic() >= m.retry_at:
+                        m.start()
+                    if m.proc is not None:
+                        fds[m.proc.stdout.fileno()] = m
+                timeout = max(1.0, min(self.next_sample - time.time(), 30.0))
+                ready, _, _ = select.select(list(fds), [], [], timeout)
+                for fd in ready:
+                    if fd == ino.fd:
+                        self.on_files(ino.read())
+                    else:
+                        m = fds[fd]
+                        for line in m.lines():
+                            self.on_signal(m.kind, line)
+                if time.time() >= self.next_sample:
+                    self.tick()
+                if self.inhibitor is not None and self.inhibitor.poll() is not None:
+                    self.inhibitor = None
+                    self.hold_delay_lock()
+        finally:
+            for m in self.monitors:
+                m.stop()
+            self.release_delay_lock()
+
+def main(argv):
+    paths = sp.Paths()
+    if not argv:
+        print(__doc__)
+        return 2
+    cmd, rest = argv[0], argv[1:]
+    as_json = '--json' in rest
+    if cmd == 'status':
+        s = status(paths)
+        print(dumps(s)) if as_json else print_status(s)
+    elif cmd == 'history':
+        now = time.time()
+        h = sp.history(sp.load_samples(paths.samples, now), now)
+        print(dumps(h) if as_json else '\n'.join(
+            f"{b['label']}  {b['percent_end']}%  -{b['used_pct']}%  screen {b['screen_on_s'] // 60} min"
+            + ('  charging' if b['charging'] else '') for b in h['history']))
+    elif cmd == 'sleep-report':
+        report = sp.sleep_report(paths)
+        print(dumps(report)) if as_json else print_sleep(report)
+    elif cmd == 'limit':
+        return limit(rest)
+    elif cmd == 'measure':
+        return measure(rest)
+    elif cmd == 'idle' and rest:
+        gen = None
+        if '--gen' in rest:
+            try:
+                gen = int(rest[rest.index('--gen') + 1])
+            except (IndexError, ValueError):
+                print('Bad --gen', file=sys.stderr)
+                return 2
+        return idle(paths, rest[0], gen, '--screen-off' in rest)
+    elif cmd == 'gate':
+        return 0 if sp.on_ac_now(paths) else 1
+    elif cmd == 'daemon':
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        Daemon(paths).run()
+    else:
+        print(__doc__)
+        return 2
+    return 0
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
