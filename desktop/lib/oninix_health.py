@@ -58,10 +58,12 @@ SESSION_UNIT = re.compile(r'^wayland-wm@[^/]+\.service$')
 COMPOSITOR = re.compile(r'\.?hyprland(?:-wrapped)?$', re.I)
 
 LAYER_CONFIG = re.compile(r'/nix/store/[0-9a-z]{32}-oninix-share-[^/]+/share/oninix/hypr/hyprland\.lua')
+LAYER_SESSION = re.compile(r'/user\.slice/(?:user-[0-9]+\.slice/)?(?:session-[^/]+\.scope|user@[0-9]+\.service)')
 
 def layer_compositor(entry):
     line = entry.get('COREDUMP_CMDLINE')
-    if not isinstance(line, str):
+    cgroup = entry.get('COREDUMP_CGROUP')
+    if not isinstance(line, str) or not isinstance(cgroup, str) or not LAYER_SESSION.fullmatch(cgroup):
         return False
     try:
         args = shlex.split(line)[1:]
@@ -69,7 +71,10 @@ def layer_compositor(entry):
         return False
     if '--verify-config' in args:
         return False
-    return any(flag == '--config' and LAYER_CONFIG.fullmatch(path) for flag, path in zip(args, args[1:]))
+    return (
+        any(flag in ('--config', '-c') and LAYER_CONFIG.fullmatch(path) for flag, path in zip(args, args[1:]))
+        or any(arg.startswith('--config=') and LAYER_CONFIG.fullmatch(arg[len('--config='):]) for arg in args)
+    )
 
 def session_compositor(entry):
     return bool(COMPOSITOR.fullmatch(crash_name(entry)) and (

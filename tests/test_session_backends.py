@@ -168,7 +168,7 @@ class CrashAndOom(IsolatedState):
 
     def test_layer_session_compositor_is_reported_without_uwsm(self):
         config = '/nix/store/' + 'a' * 32 + '-oninix-share-0.1/share/oninix/hypr/hyprland.lua'
-        dump = {'COREDUMP_EXE': '/usr/bin/Hyprland', 'COREDUMP_CGROUP': '/user.slice/session-4.scope',
+        dump = {'COREDUMP_EXE': '/usr/bin/Hyprland', 'COREDUMP_CGROUP': '/user.slice/user-1000.slice/session-4.scope',
                 'COREDUMP_CMDLINE': f'/usr/bin/Hyprland --config {config}', 'COREDUMP_UID': str(os.getuid()),
                 '__REALTIME_TIMESTAMP': '999000000'}
         self.assertTrue(watcher.session_compositor(dump))
@@ -183,6 +183,21 @@ class CrashAndOom(IsolatedState):
                 patch.object(watcher, 'notify', return_value=True) as notice:
             watcher.check(self.base / 'cursor')
             notice.assert_called_once_with('Hyprland crashed', 'See OniNix Doctor for the session crash.')
+
+    def test_layer_session_requires_a_session_cgroup_and_accepts_config_aliases(self):
+        config = '/nix/store/' + 'a' * 32 + '-oninix-share-0.1/share/oninix/hypr/hyprland.lua'
+        login = '/user.slice/user-1000.slice/session-4.scope'
+        manager = '/user.slice/user-1000.slice/user@1000.service'
+        for flag in ('--config ', '--config=', '-c '):
+            dump = {'COREDUMP_EXE': '/usr/bin/Hyprland', 'COREDUMP_CMDLINE': f'Hyprland {flag}{config}'}
+            for cgroup in (login, manager):
+                with self.subTest(flag=flag, cgroup=cgroup):
+                    self.assertTrue(watcher.session_compositor({**dump, 'COREDUMP_CGROUP': cgroup}))
+            for cgroup in (None, '/system.slice/test.service', login + '/nested.scope',
+                           manager + '/app.slice/app-hyprland.scope'):
+                with self.subTest(flag=flag, cgroup=cgroup):
+                    self.assertEqual(watcher.tooling_crash({**dump, 'COREDUMP_CGROUP': cgroup}),
+                                     'outside the desktop session')
 
     def test_oom_dedupes_a_matching_dump_but_leaves_other_processes(self):
         uid = os.getuid()
