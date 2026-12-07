@@ -36,3 +36,12 @@ ONINIX_TITLEBAR = {
 	text = "rgb({{foreground:hex}})",
 	shadow = "rgba({{shadow:hex}}59)",
 }
+ONINIX_PALETTE = {
+	accent = "{{accent:hex}}",
+	cyan = "{{cyan:hex}}",
+	blue = "{{blue:hex}}",
+	light_background = "{{light_background:hex}}",
+	dark_background = "{{dark_background:hex}}",
+	background = "{{background:hex}}",
+	shadow = "{{shadow:hex}}",
+}

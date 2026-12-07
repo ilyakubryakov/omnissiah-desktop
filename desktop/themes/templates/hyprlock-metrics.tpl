@@ -1,0 +1,9 @@
+# theme:scope=config
+# theme:out=hyprlock-metrics.conf
+$th_lock_card_radius = {{ui:lock_card_radius}}
+$th_lock_field_radius = {{ui:lock_field_radius}}
+$th_lock_caption_size = {{ui:lock_caption_size}}
+$th_lock_clock_size = {{ui:lock_clock_size}}
+$th_lock_date_size = {{ui:lock_date_size}}
+$th_lock_label_size = {{ui:lock_label_size}}
+$th_lock_summary_size = {{ui:lock_summary_size}}
