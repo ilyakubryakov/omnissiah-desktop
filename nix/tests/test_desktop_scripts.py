@@ -4,6 +4,7 @@ from datetime import timezone
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -30,6 +31,27 @@ def load(name):
 from oninix_desktop import modes as desktop, network
 
 doctor, keywatch = map(load, ('doctor', 'keywatch'))
+
+class DictationLaunchTests(unittest.TestCase):
+    def test_transient_service_has_the_same_memory_limits(self):
+        script = DESKTOP / 'bin/oninix-dictation'
+        with (
+            patch.object(sys, 'argv', [str(script), 'status']),
+            patch.object(sys, 'path', sys.path.copy()),
+            patch.object(os, 'umask'),
+            patch.object(dictation, 'rpc', side_effect=[OSError, {'ok': True}, {'ok': True}]),
+            patch.object(subprocess, 'run', side_effect=[
+                subprocess.CompletedProcess([], 1), subprocess.CompletedProcess([], 0),
+            ]) as run,
+            self.assertRaises(SystemExit) as stopped,
+        ):
+            runpy.run_path(str(script), run_name='__main__')
+        self.assertEqual(stopped.exception.code, 0)
+        start, transient = (call.args[0] for call in run.call_args_list)
+        self.assertEqual(start, ['systemctl', '--user', 'start', 'oninix-dictation.service'])
+        self.assertEqual(transient[:3], ['systemd-run', '--user', '--unit=oninix-dictation'])
+        self.assertIn('--property=MemoryHigh=2G', transient)
+        self.assertIn('--property=MemoryMax=4G', transient)
 
 class GameModeTests(unittest.TestCase):
     def setUp(self):
