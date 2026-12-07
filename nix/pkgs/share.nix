@@ -26,6 +26,7 @@ stdenvNoCC.mkDerivation {
   src = lib.cleanSource ../../desktop;
   nativeBuildInputs = [ makeWrapper qt6.qtshadertools ];
   buildInputs = [ python bash ];
+  dontWrapQtApps = true;
   dontConfigure = true;
   dontBuild = true;
   installPhase = ''
