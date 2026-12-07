@@ -57,6 +57,7 @@ Singleton {
         return mono[monoKey(cls, appId)] || null
     }
     function want(cls, appId) {
+        if (Quickshell.env("ONINIX_MONO_ICONS") === "0") return
         const key = monoKey(cls, appId)
         if (!key || wanted[key]) return
         wanted[key] = true

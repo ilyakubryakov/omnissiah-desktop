@@ -414,7 +414,11 @@ icons-resolve)
     ;;
 icons-mono)
     mono_python=${ONINIX_MONO_ICONS_PYTHON:-/etc/oninix/mono-icons-python}
-    [ -x "$mono_python" ] || mono_python=python3
+    mono_magick=${ONINIX_MONO_ICONS_MAGICK:-/etc/oninix/mono-icons-magick}
+    if [ "${ONINIX_MONO_ICONS:-1}" = 0 ] || [ ! -x "$mono_python" ] || [ ! -x "$mono_magick" ]; then
+        printf '{}\n'
+        exit 0
+    fi
     "$mono_python" "$REPO/themes/mono_icons.py" resolve
     exit 0
     ;;

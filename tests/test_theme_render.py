@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -11,6 +12,22 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'desktop/themes'))
 import render
 import ui_metrics
+
+class MonoCommandTests(unittest.TestCase):
+    def test_disabled_or_unavailable_mono_icons_return_an_empty_catalog(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tool = Path(folder) / 'resolver'
+            tool.write_text('#!/bin/sh\nexit 17\n')
+            tool.chmod(0o700)
+            for enabled, python, magick in (('0', tool, tool), ('1', tool, Path(folder) / 'missing'),
+                                            ('1', Path(folder) / 'missing', tool)):
+                with self.subTest(enabled=enabled, python=python, magick=magick):
+                    env = dict(os.environ, HOME=folder, ONINIX_THEME_ROOT=str(render.ROOT),
+                               ONINIX_MONO_ICONS=enabled, ONINIX_MONO_ICONS_PYTHON=str(python),
+                               ONINIX_MONO_ICONS_MAGICK=str(magick))
+                    result = subprocess.run(['bash', render.ROOT / 'bin/oninix-theme', 'icons-mono'],
+                                            input='[{"key":"sample"}]', env=env, text=True, capture_output=True)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (0, '{}\n', ''))
 
 class RenderTests(unittest.TestCase):
     @contextlib.contextmanager
