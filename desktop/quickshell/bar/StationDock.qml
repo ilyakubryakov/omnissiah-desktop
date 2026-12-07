@@ -290,7 +290,7 @@ PanelWindow {
             }
 
             component DockLine: Grid {
-                columns: dockWindow.vertical ? 1 : Math.max(1, children.length)
+                columns: dockWindow.vertical ? 1 : Math.max(1, visibleChildren.filter(item => item.width > 0 && item.height > 0).length)
                 spacing: dockWindow.slotGap
                 readonly property real length: dockWindow.main(implicitWidth, implicitHeight)
             }
