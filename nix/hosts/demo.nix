@@ -28,6 +28,7 @@
     memorySize = 8192;
     cores = 4;
     diskSize = 20480;
+    writableStoreUseTmpfs = false;
     resolution = { x = 1920; y = 1080; };
   };
 }
