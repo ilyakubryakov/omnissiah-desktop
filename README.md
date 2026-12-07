@@ -165,6 +165,7 @@ The installer asks for the disk, encryption, your name, login, password, compute
 - **Coding:** editors, toolchains, developer tools
 - **Music:** low-latency audio and a DAW
 - **AI:** Claude Code and Codex (the machine spirit needs one of them) and local models through Ollama
+- **Unity:** Unity Hub and the editor launcher
 
 It erases the disk you picked, and it asks before it does. Read the summary.
 
