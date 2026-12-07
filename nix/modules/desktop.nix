@@ -212,22 +212,6 @@ lib.mkIf cfg.enable {
       oninix-theme-schedule
     '';
   };
-  systemd.user.services.oninix-callwatch = lib.mkIf cfg.desktop.automaticCall {
-    description = "Switch to Call mode when a call application uses the microphone";
-    wantedBy = [ "graphical-session.target" ];
-    partOf = [ "graphical-session.target" ];
-    after = [ "pipewire.service" "wayland-session-waitenv.service" ];
-    path = [ "/run/current-system/sw" ];
-    serviceConfig = {
-      ExecStart = "${share}/bin/oninix-callwatch";
-      UMask = "0077";
-      NoNewPrivileges = true;
-      Restart = "on-failure";
-      RestartSec = "5s";
-      Nice = 5;
-      MemoryMax = "128M";
-    };
-  };
   systemd.user.services.oninix-notebook-reminders = {
     description = "Deliver OniNix Notebook reminders and timers";
     wantedBy = [ "graphical-session.target" ];

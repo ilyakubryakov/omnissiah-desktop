@@ -68,7 +68,6 @@ in
         description = "Build automatic monochrome application icons.";
       };
       gpuRecording = lib.mkEnableOption "hardware-accelerated recording with GPU Screen Recorder";
-      automaticCall = lib.mkEnableOption "automatic Call mode based on PipeWire capture streams";
     };
 
     features = {

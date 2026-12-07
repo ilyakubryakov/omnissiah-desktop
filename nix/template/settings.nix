@@ -15,7 +15,6 @@
       musicVisualizer = true;
       monoIcons = true;
       gpuRecording = false;
-      automaticCall = false;
     };
     laptopPower.runtimePM = false;
     features = {
