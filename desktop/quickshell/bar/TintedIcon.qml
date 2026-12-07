@@ -15,25 +15,17 @@ Item {
     Image {
         id: image
         anchors.fill: parent
-        visible: !effect.active
         source: root.source
         sourceSize: root.sourceSize
         fillMode: Image.PreserveAspectFit
         asynchronous: root.asynchronous
         smooth: true
         mipmap: root.mipmap
-    }
-    Loader {
-        id: effect
-        anchors.centerIn: parent
-        active: root.tintable && image.status === Image.Ready
-        sourceComponent: ShaderEffect {
-            width: image.paintedWidth
-            height: image.paintedHeight
-            property var source: image
+        layer.enabled: root.tintable && root.ready
+        layer.smooth: true
+        layer.effect: ShaderEffect {
             property color low: root.low
             property color high: root.high
-            supportsAtlasTextures: true
             fragmentShader: Qt.resolvedUrl("shaders/icon_tint.frag.qsb")
         }
     }

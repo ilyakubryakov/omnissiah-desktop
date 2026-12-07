@@ -138,7 +138,9 @@ const layout = fs.readFileSync(__dirname + '/../bar/ShellLayout.qml', 'utf8');
 assert.match(layout, /return blend\(panelSurface, toneColor\(name\), name === "none" \? 0 : groupStrength\)/);
 assert.match(fs.readFileSync(__dirname + '/../bar/PanelBackdrop.qml', 'utf8'),
     /property color desktopBase: ShellLayout\.panelSurface[\s\S]*ShellLayout\.blend\(root\.desktopBase, modelData\.tone,\s+modelData\.strength \+ modelData\.hoverTint\)/);
-assert.match(fs.readFileSync(__dirname + '/../bar/TintedIcon.qml', 'utf8'), /supportsAtlasTextures: true/);
+const tintedIcon = fs.readFileSync(__dirname + '/../bar/TintedIcon.qml', 'utf8');
+assert.match(tintedIcon, /layer\.enabled: root\.tintable && root\.ready/);
+assert.match(tintedIcon, /layer\.effect: ShaderEffect/);
 assert.match(launchpad, /if \(!Logic\.inside\(v\.x, v\.y, grid\.width, grid\.height\)\) return \{ where: "cancel", target: null \}\s+const c = grid\.contentItem/);
 assert.match(launchpad, /if \(!Logic\.inside\(p\.x, p\.y, folderGrid\.width, folderGrid\.height\)\)\s+return \{ where: "out" \}/);
 assert.match(launchpad, /if \(!key \|\| t\.where === "cancel"/);
