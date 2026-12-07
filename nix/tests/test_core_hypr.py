@@ -107,10 +107,11 @@ for _, file in ipairs({"binds", "dictation", "spirit"}) do dofile(file .. ".lua"
                 else:
                     self.assertIn(description, bindings)
         cheat = ast.parse((HYPR.parent / 'bin/oninix-cheatsheet-helper').read_text())
-        labels = ast.literal_eval(next(node.value for node in cheat.body if isinstance(node, ast.Assign)
-                                       and any(isinstance(target, ast.Name) and target.id == 'HYPR_LABELS'
-                                               for target in node.targets)))
-        self.assertEqual(set(labels) - bindings, set())
+        tables = {target.id: node.value for node in cheat.body if isinstance(node, ast.Assign)
+                  for target in node.targets if isinstance(target, ast.Name)}
+        for name in ('HYPR_LABELS', 'HYPR_APP_LABELS'):
+            with self.subTest(table=name):
+                self.assertEqual(set(ast.literal_eval(tables[name])) - bindings, set())
 
 
 if __name__ == '__main__':

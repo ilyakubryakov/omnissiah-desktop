@@ -72,6 +72,8 @@ HYPR_MODS = [(64, "Meta"), (4, "Ctrl"), (8, "Alt"), (1, "Shift")]
 HYPR_KEYS = {"return": "Return", "space": "Space", "tab": "Tab", "print": "Print",
              "mouse:272": "LMB", "mouse:273": "RMB"}
 
+HYPR_APP_LABELS = {'Slack', 'Telegram', 'Thunderbird', 'Obsidian'}
+
 HYPR_LABELS = {
     'retype the last word in the other layout': ('Launch & tools', 'Retype last word in the other layout', 'layout раскладка punto ghbdtn Перенабрать последнее слово в другой раскладке Запуск'),
     'terminal': ('Launch & tools', 'Open terminal', 'kitty shell консоль Терминал Запуск'),
@@ -148,7 +150,7 @@ def hypr_rows(binds):
             key = '1…0'
         else:
             key = ' / '.join(HYPR_KEYS.get(k.lower(), k.capitalize() if len(k) > 1 else k.upper()) for k in keys)
-        group, title, aliases = HYPR_LABELS.get(desc, ('Launch & tools' if 'focus or start' in desc or desc in {'Slack','Telegram','Thunderbird','Obsidian'} else 'Other shortcuts', desc, ''))
+        group, title, aliases = HYPR_LABELS.get(desc, ('Launch & tools' if 'focus or start' in desc or desc in HYPR_APP_LABELS else 'Other shortcuts', desc, ''))
         rows.append({'keys': '+'.join(mods + [key]), 'desc': title, 'group': group,
                      'action': desc, 'keywords': desc + ' ' + aliases,
                      'detail': 'Submap: ' + submap if submap else ''})
