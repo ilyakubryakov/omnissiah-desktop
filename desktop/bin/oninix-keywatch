@@ -18,6 +18,9 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+import oninix_hypr
+
 STATE = Path.home() / '.local/state/oninix/keywatch'
 SESSION_RUNTIME = Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
 RUNTIME = SESSION_RUNTIME / 'oninix-keywatch'
@@ -27,6 +30,17 @@ KEEP_SECONDS = 600
 KEEP_BUCKETS = 4000
 KEEP_FILES = 30
 BUCKET_SECONDS = 10
+KEY_RIGHTALT = 100
+DICTATION_AUDIO = (Path(os.environ.get('ONINIX_DICTATION_RUNTIME') or
+                        (Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}') /
+                         f'oninix-dictation-{os.getuid()}')) / 'voice.wav')
+
+def dictating():
+    try:
+        return time.time() - DICTATION_AUDIO.stat().st_mtime < 3
+    except OSError:
+        return False
+
 LOCK_CHECK_SECONDS = 1
 STUCK_SECONDS = 20
 RESCAN_SECONDS = 1
@@ -277,7 +291,7 @@ class Recorder:
             except OSError:
                 continue
         try:
-            window = json.loads(run(['hyprctl', '-j', 'activewindow']) or '{}')
+            window = json.loads(run(oninix_hypr.argv('-j', 'activewindow')) or '{}')
             focus = focus_category(str(window.get('class') or '')) if isinstance(window, dict) else 'none'
         except ValueError:
             focus = 'none'
@@ -413,7 +427,7 @@ def daemon():
                 recorder.read(fd)
         if time.monotonic() - recorder.last_scan > RESCAN_SECONDS:
             recorder.scan()
-        holds = recorder.new_stuck()
+        holds = [hold for hold in recorder.new_stuck() if not (hold[1] == KEY_RIGHTALT and dictating())]
         if holds and time.monotonic() - last_try > STUCK_RETRY:
             last_try = time.monotonic()
             try:

@@ -22,6 +22,7 @@ import uuid
 import wave
 
 from oninix_notebook import atomic, vault
+from oninix_notify import send, spawn
 
 STATE = Path(os.environ.get('ONINIX_MEETINGS_STATE', str(Path.home() / '.local/state/oninix/meetings')))
 CONFIG = Path(os.environ.get('ONINIX_MEETINGS_CONFIG', str(Path.home() / '.config/oninix/meetings.json')))
@@ -360,8 +361,8 @@ class Meetings:
                 if previous[1]:
                     body += f' Last time: {previous[1]} open task' + ('' if previous[1] == 1 else 's') + '.'
                 actions.append('--action=last=Last notes')
-            p = subprocess.Popen(['notify-send', '--app-name=OniNix Meetings', '--urgency=critical', '--icon=media-record', '--print-id',
-                                  *actions, '--action=dismiss=Dismiss', '--', event['title'], body],
+            p = spawn('--app-name=OniNix Meetings', '--urgency=critical', '--icon=media-record', '--print-id',
+                                  *actions, '--action=dismiss=Dismiss', '--', event['title'], body,
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
             try:
                 lines = p.communicate(timeout=wait)[0].split()
@@ -383,7 +384,7 @@ class Meetings:
             pick = lambda kind: next((n['name'] for n in nodes if n['kind'] == kind and n['default']), '')
             self.handle(dict(op='start', title=event['title'], output=pick('output'), mic=pick('mic')), event=event)
         except Exception as exc:
-            subprocess.run(['notify-send', '--app-name=OniNix Meetings', 'Recording did not start', str(exc)[:200]], timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            send('--app-name=OniNix Meetings', 'Recording did not start', str(exc)[:200], timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def jobs(self):
         return sorted([read(p) for p in STATE.glob('*/job.json')], key=lambda j: j['created'], reverse=True)
@@ -692,7 +693,7 @@ class Meetings:
             except Exception:
                 self.patch(job['id'], error='Transcript and summary are ready, but Obsidian export failed. Check the vault and Save to Obsidian again.')
         try:
-            subprocess.run(['notify-send', '--app-name=OniNix Notebook', 'Meeting ready', 'Transcript and notes are ready in Notebook → Meetings.'], timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            send('--app-name=OniNix Notebook', 'Meeting ready', 'Transcript and notes are ready in Notebook → Meetings.', timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except (OSError, subprocess.TimeoutExpired):
             pass
 

@@ -10,6 +10,9 @@ import oninix_dictation as dictation
 os.umask(0o077)
 if '--serve' in sys.argv:
     dictation.serve()
+elif sys.argv[1:] == ['levels']:
+    dictation.levels(sys.stdout)
+    os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
 else:
     try:
         dictation.rpc({'op':'status'})

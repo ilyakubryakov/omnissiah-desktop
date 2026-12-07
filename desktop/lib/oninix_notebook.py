@@ -10,10 +10,12 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import tempfile
 import time
 from urllib.parse import quote
 import uuid
+from oninix_files import atomic_write, write_json as write_state
+
+import oninix_notify
 
 HOME = Path.home()
 STATE = Path(os.environ.get('ONINIX_NOTEBOOK_STATE', str(Path(os.environ.get('XDG_STATE_HOME', HOME / '.local/state')) / 'oninix/notebook')))
@@ -26,28 +28,14 @@ class NotebookError(ValueError):
         self.code = code
 
 def atomic(path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix='.' + path.name + '-', dir=path.parent)
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8', newline='') as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(tmp, path)
-        directory = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
-    finally:
-        Path(tmp).unlink(missing_ok=True)
+    atomic_write(path, data, fsync_parent=True)
 
 def read_json(name, fallback):
     path = STATE / name
     return json.loads(path.read_text()) if path.exists() else fallback
 
 def write_json(name, value):
-    atomic(STATE / name, json.dumps(value, ensure_ascii=False) + '\n')
+    write_state(STATE / name, value, ensure_ascii=False, newline=True, fsync_parent=True)
 
 @contextmanager
 def locked():
@@ -293,9 +281,9 @@ def tick(notify=None, now=None):
     now = time.time() if now is None else now
     if notify is None:
         def notify(job):
-            subprocess.run(['notify-send', '-a', 'OniNix Notebook', '-u', 'critical', '--',
+            oninix_notify.send('-a', 'OniNix Notebook', '-u', 'critical', '--',
                             'Timer finished' if job['kind'] == 'timer' else 'Reminder',
-                            job['label'].replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')],
+                            job['label'].replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;'),
                            check=True, timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     with locked():
         values = jobs()

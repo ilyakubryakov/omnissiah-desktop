@@ -5,10 +5,11 @@ import hashlib
 import hmac
 import html
 import json
+from oninix_files import write_json as write_state
+import locale
 import os
 import re
 import secrets
-import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -42,17 +43,8 @@ def private_dir(path):
     path.chmod(0o700)
 
 def write_json(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp = tempfile.mkstemp(prefix=".calendar-", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w") as f:
-            json.dump(value, f, ensure_ascii=False)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(temp, path)
-    finally:
-        if os.path.exists(temp):
-            os.unlink(temp)
+    write_state(path, value, ensure_ascii=False, fsync=True,
+                encoding=locale.getpreferredencoding(False))
 
 def read_json(path, default=None):
     if not path.exists():

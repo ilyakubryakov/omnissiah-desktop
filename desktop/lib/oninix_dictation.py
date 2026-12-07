@@ -17,12 +17,15 @@ import oninix_meetings as speech
 import oninix_duck
 from oninix_notebook import atomic
 
+import oninix_hypr
+
 STATE = Path(os.environ.get('ONINIX_DICTATION_STATE', str(Path.home() / '.local/state/oninix/dictation')))
 CONFIG = Path(os.environ.get('ONINIX_DICTATION_CONFIG', str(Path.home() / '.config/oninix/dictation.json')))
 SESSION_RUNTIME = Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
 DEFAULT_RUNTIME = SESSION_RUNTIME / f'oninix-dictation-{os.getuid()}'
 RUNTIME = Path(os.environ.get('ONINIX_DICTATION_RUNTIME', DEFAULT_RUNTIME))
 SOCKET = RUNTIME / 'socket'
+LIMIT = 90
 ASSISTANT = Path(shutil.which('oninix-spirit') or '/run/current-system/sw/bin/oninix-spirit')
 TERMINALS = {'kitty', 'foot', 'alacritty', 'org.wezfurlong.wezterm', 'com.mitchellh.ghostty',
              'org.kde.konsole', 'org.gnome.terminal', 'org.gnome.console', 'xfce4-terminal'}
@@ -43,10 +46,10 @@ def settings(values=None):
     return value
 
 def focus(allow_empty=False):
-    locked = json.loads(subprocess.check_output(['hyprctl','-j','locked'], timeout=2))
+    locked = oninix_hypr.query('locked', timeout=2)
     if locked.get('locked', True):
         raise ValueError('Dictation is unavailable on the lock screen.')
-    window = json.loads(subprocess.check_output(['hyprctl','-j','activewindow'], timeout=2))
+    window = oninix_hypr.query('activewindow', timeout=2)
     if not window.get('address') or not window.get('pid'):
         if allow_empty:
             return {}
@@ -135,7 +138,7 @@ def insert_text(text, target, cancelled):
             raise ValueError('Window address is unknown. Your dictation is kept.')
         mods, key = paste_shortcut(target)
         dispatch = f"hl.dsp.send_shortcut({{mods='{mods}', key='{key}', window='address:{address}'}})"
-        speech.run(['hyprctl', 'dispatch', dispatch], cancelled, timeout=3)
+        speech.run(oninix_hypr.argv('dispatch', dispatch), cancelled, timeout=3)
         time.sleep(.6)
     finally:
         try:
@@ -189,7 +192,7 @@ class Dictation:
         with self.lock:
             nodes = self.nodes
             return dict(phase=self.phase, mode=self.mode, message=self.message, text=self.text, level=self.level,
-                        seconds=max(0,time.monotonic()-self.started) if self.phase=='recording' else 0,
+                        seconds=max(0,time.monotonic()-self.started) if self.phase=='recording' else 0, limit=LIMIT,
                         monitor=self.target.get('monitor',-1), settings=settings(), devices=nodes,
                         microphone=speech.read(STATE/'device.json',{}).get('name','default'),
                         ready=speech.model_ready(settings()['model']) and speech.vad_ready(), download=self.download,
@@ -377,7 +380,7 @@ class Dictation:
                 if self.phase!='recording': continue
                 try:
                     if gap>10: raise ValueError('Recording interrupted by sleep. Retry or dismiss it.')
-                    if time.monotonic()-self.started>90:
+                    if time.monotonic()-self.started>LIMIT:
                         self.stop_capture(); self.keys_up.set(); self.launch_recognition(False); continue
                     if self.process.poll() is not None: raise ValueError('Microphone recording stopped. Check the input device.')
                     if self.microphone not in [n['name'] for n in self.devices()]: raise ValueError('The microphone disconnected.')
@@ -432,6 +435,31 @@ def serve():
             raise SystemExit(0)
         signal.signal(signal.SIGTERM,close);signal.signal(signal.SIGINT,close)
         server.serve_forever()
+
+def tail_level(path, position, previous):
+    try: size = path.stat().st_size
+    except OSError: return 0, previous * .7
+    if size < position: position = 0
+    size -= size % 2
+    start = max(position, size - 2048, 44); start += start % 2
+    if size - start < 2: return position, previous * .7
+    try:
+        with path.open('rb') as f:
+            f.seek(start); data = f.read(size - start)
+    except OSError: return 0, previous * .7
+    values = array.array('h', data[:len(data) - len(data) % 2])
+    if not values: return position, previous * .7
+    return size, min(1, (sum(x * x for x in values) / len(values)) ** .5 / 8192)
+
+def levels(output, rate=30, limit=LIMIT + 30):
+    path = RUNTIME / 'voice.wav'; position = 0; level = 0; ends = time.monotonic() + limit
+    try: position = path.stat().st_size
+    except OSError: pass
+    while time.monotonic() < ends:
+        position, level = tail_level(path, position, level)
+        try: output.write(f'{round(level * 100)}\n'); output.flush()
+        except OSError: return
+        time.sleep(1 / rate)
 
 def rpc(request):
     speech.private_directory(RUNTIME)
