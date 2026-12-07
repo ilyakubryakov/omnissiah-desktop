@@ -57,10 +57,25 @@ def crash_name(entry):
 SESSION_UNIT = re.compile(r'^wayland-wm@[^/]+\.service$')
 COMPOSITOR = re.compile(r'\.?hyprland(?:-wrapped)?$', re.I)
 
+LAYER_CONFIG = re.compile(r'/nix/store/[0-9a-z]{32}-oninix-share-[^/]+/share/oninix/hypr/hyprland\.lua')
+
+def layer_compositor(entry):
+    line = entry.get('COREDUMP_CMDLINE')
+    if not isinstance(line, str):
+        return False
+    try:
+        args = shlex.split(line)[1:]
+    except ValueError:
+        return False
+    if '--verify-config' in args:
+        return False
+    return any(flag == '--config' and LAYER_CONFIG.fullmatch(path) for flag, path in zip(args, args[1:]))
+
 def session_compositor(entry):
     return bool(COMPOSITOR.fullmatch(crash_name(entry)) and (
         SESSION_UNIT.fullmatch(str(entry.get('COREDUMP_USER_UNIT') or ''))
-        or any(SESSION_UNIT.fullmatch(part) for part in str(entry.get('COREDUMP_CGROUP') or '').split('/'))))
+        or any(SESSION_UNIT.fullmatch(part) for part in str(entry.get('COREDUMP_CGROUP') or '').split('/'))
+        or layer_compositor(entry)))
 
 def tooling_crash(entry):
     exe = str(entry.get('COREDUMP_EXE') or '')

@@ -166,6 +166,24 @@ class CrashAndOom(IsolatedState):
         self.assertTrue(watcher.session_compositor({**fields, 'COREDUMP_USER_UNIT': unit}))
         self.assertTrue(watcher.session_compositor({**fields, 'COREDUMP_CGROUP': '/session/' + unit}))
 
+    def test_layer_session_compositor_is_reported_without_uwsm(self):
+        config = '/nix/store/' + 'a' * 32 + '-oninix-share-0.1/share/oninix/hypr/hyprland.lua'
+        dump = {'COREDUMP_EXE': '/usr/bin/Hyprland', 'COREDUMP_CGROUP': '/user.slice/session-4.scope',
+                'COREDUMP_CMDLINE': f'/usr/bin/Hyprland --config {config}', 'COREDUMP_UID': str(os.getuid()),
+                '__REALTIME_TIMESTAMP': '999000000'}
+        self.assertTrue(watcher.session_compositor(dump))
+        self.assertIsNone(watcher.tooling_crash(dump))
+        self.assertEqual(watcher.tooling_crash({**dump, 'COREDUMP_CMDLINE': dump['COREDUMP_CMDLINE']
+                                               + ' --verify-config'}), 'outside the desktop session')
+        self.assertEqual(watcher.tooling_crash({**dump, 'COREDUMP_CMDLINE': 'Hyprland --config /tmp/test.lua'}),
+                         'outside the desktop session')
+        with patch.object(watcher, 'CACHE', self.base), patch.object(watcher.time, 'time', return_value=1000), \
+                patch.object(watcher, 'journal', return_value=(True, [])), \
+                patch.object(watcher, 'coredumps', return_value=(True, [dump])), \
+                patch.object(watcher, 'notify', return_value=True) as notice:
+            watcher.check(self.base / 'cursor')
+            notice.assert_called_once_with('Hyprland crashed', 'See OniNix Doctor for the session crash.')
+
     def test_oom_dedupes_a_matching_dump_but_leaves_other_processes(self):
         uid = os.getuid()
         scope = f'/user.slice/user-{uid}.slice/user@{uid}.service/app-viewer-123.scope'
