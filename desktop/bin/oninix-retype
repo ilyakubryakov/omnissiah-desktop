@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+import fcntl
+import os
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+import oninix_retype
+
+os.umask(0o077)
+if len(sys.argv) > 1:
+    print(__doc__.strip())
+    sys.exit(0 if sys.argv[1] in ('-h', '--help') else 2)
+base = os.environ.get('XDG_RUNTIME_DIR')
+if not base:
+    sys.exit('The graphical session runtime directory is unavailable')
+lock = open(Path(base) / 'oninix-retype.lock', 'w')
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit(1)
+try:
+    status = oninix_retype.retype(oninix_retype.Desktop())
+except Exception as exc:
+    print(f'oninix-retype: {type(exc).__name__}', file=sys.stderr)
+    sys.exit(1)
+sys.exit(0 if status == 'retyped' else 1)

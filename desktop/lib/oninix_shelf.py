@@ -1,0 +1,1103 @@
+import fcntl
+import json
+import mimetypes
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+import urllib.parse
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+CREDENTIAL_MARKER = re.compile(
+    r'(?im)-----BEGIN [A-Z ]*PRIVATE KEY-----|\bBearer\s+\S+|'
+    r'\b(?:password|api[_-]?key|secret|access[_-]?token)\s*[:=]\s*\S+'
+)
+from oninix_files import atomic_write
+
+import oninix_notify
+
+VISIBLE_MAX = 12
+PINNED_MAX = 12
+BYTES_MAX = 512 * 1024 * 1024
+PINNED_BYTES_MAX = 1024 * 1024 * 1024
+UNPINNED_TTL = 24 * 3600
+ORPHAN_AGE = 10 * 60
+PENDING_AGE = 2 * 3600
+HISTORY_MAX = 50
+TEXT_MAX = 1024 * 1024
+TEXT_INLINE = 16 * 1024
+DATA_MAX = 64 * 1024 * 1024
+OCR_LANGUAGES = os.environ.get('ONINIX_OCR_LANGUAGES', 'eng+rus')
+IMAGE_MIMES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+               '.gif': 'image/gif'}
+CLIPBOARD_IMAGES = ('.png', '.jpg', '.jpeg', '.webp')
+DATA_SUFFIX = {'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/gif': '.gif'}
+ADOPT = 'adopt'
+SENSITIVE_HINT = 'x-kde-passwordManagerHint'
+PATH_PART = re.compile(r'[\w.@+-]+')
+
+class ShelfError(ValueError):
+    code = 'error'
+    exit_code = 1
+
+class NeedsConfirm(ShelfError):
+    code = 'confirm'
+    exit_code = 3
+
+    def __init__(self, reasons, action):
+        self.reasons = sorted(reasons)
+        what = 'looks like a secret'
+        super().__init__(f'This item {what}; {action} needs --confirm')
+
+def runtime_dir():
+    base = os.environ.get('XDG_RUNTIME_DIR')
+    if not base:
+        raise ShelfError('The graphical session runtime directory is unavailable')
+    path = Path(base) / 'oninix-desktop' / 'shelf'
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return path
+
+def state_dir():
+    base = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state')
+    path = base / 'oninix' / 'shelf'
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.chmod(0o700)
+    return path
+
+def home():
+    return Path(os.environ.get('HOME') or Path.home())
+
+def inside(path, folder):
+    try:
+        return Path(path).resolve().is_relative_to(Path(folder).resolve())
+    except (OSError, ValueError):
+        return False
+
+def shelf_owned_path(path):
+    return inside(path, runtime_dir()) or inside(path, state_dir())
+
+_TOKEN = re.compile(r'^\S{12,200}$')
+
+def looks_secret(text):
+    if CREDENTIAL_MARKER.search(text):
+        return True
+    stripped = text.strip()
+    if _TOKEN.match(stripped) and not stripped.startswith(('http://', 'https://')) and not path_like(stripped):
+        classes = sum(bool(re.search(p, stripped)) for p in (r'[a-z]', r'[A-Z]', r'\d', r'[^A-Za-z0-9]'))
+        return classes >= 3
+    return False
+
+def path_like(text):
+    if not text.startswith(('/', '~')):
+        return False
+    try:
+        if Path(text).expanduser().exists():
+            return True
+    except (OSError, ValueError, RuntimeError):
+        pass
+    rest = text[2:] if text.startswith('~/') else text[1:] if text.startswith('/') else None
+    if not rest:
+        return False
+    parts = rest.rstrip('/').split('/')
+    return len(parts) >= 2 and all(PATH_PART.fullmatch(part) for part in parts)
+
+def now():
+    return time.time()
+
+def new_id(prefix=''):
+    return prefix + secrets.token_hex(4)
+
+def clean_name(name, fallback='Item'):
+    name = re.sub(r'[\x00-\x1f\x7f/]', ' ', str(name)).strip().lstrip('.') or fallback
+    if len(name) > 120:
+        stem, suffix = os.path.splitext(name)
+        name = stem[:120 - len(suffix)] + suffix
+    return name
+
+def kind_of(path):
+    suffix = Path(path).suffix.lower()
+    if suffix in IMAGE_MIMES:
+        return 'image'
+    if suffix == '.txt':
+        return 'text'
+    return 'file'
+
+def mime_of(path):
+    return IMAGE_MIMES.get(Path(path).suffix.lower()) or mimetypes.guess_type(str(path))[0] or 'application/octet-stream'
+
+def tool(name):
+    return shutil.which(name) or name
+
+def run(args, data=None, timeout=10, check=True):
+    return subprocess.run([str(a) for a in args], input=data, capture_output=True, timeout=timeout, check=check)
+
+QUIET = False
+
+def notify(title, body=''):
+    if QUIET or os.environ.get('ONINIX_SHELF_NOTIFY', '1') == '0':
+        return
+    try:
+        oninix_notify.send('-a', 'Shelf', '-i', 'folder-bookmark', title, body, binary=tool('notify-send'),
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+def public_name(item):
+    if item.get('sensitive'):
+        return 'Sensitive item'
+    return item.get('name') or 'Item'
+
+def size_of(path):
+    try:
+        return Path(path).stat().st_size
+    except OSError:
+        return 0
+
+class Shelf:
+
+    def __enter__(self):
+        self.lock = (runtime_dir() / 'shelf.lock').open('w')
+        fcntl.flock(self.lock, fcntl.LOCK_EX)
+        self.path = state_dir() / 'shelf.json'
+        try:
+            data = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            data = None
+        if not isinstance(data, dict):
+            data = {'version': 1, 'session': ADOPT, 'items': [], 'stacks': [], 'retired': []}
+            self.migrate(data)
+        self.data = data
+        for key in ('items', 'stacks', 'retired'):
+            if not isinstance(data.get(key), list):
+                data[key] = []
+        data['items'] = [i for i in data['items'] if isinstance(i, dict) and isinstance(i.get('path'), str) and i.get('id')]
+        self.history = self.load_history()
+        self.history_dirty = False
+        self.begin_session()
+        self.prune()
+        self.settle_private()
+        self.sweep()
+        return self
+
+    def __exit__(self, kind, value, trace):
+        try:
+            if kind is None:
+                self.save()
+        finally:
+            self.lock.close()
+
+    def migrate(self, data):
+        try:
+            old = json.loads((runtime_dir() / 'shelf.json').read_text())
+        except (OSError, ValueError):
+            return
+        if not isinstance(old, list):
+            return
+        for entry in old:
+            if isinstance(entry, dict) and isinstance(entry.get('path'), str) and 'id' not in entry \
+                    and Path(entry['path']).is_file():
+                data['items'].append(self.make_item(entry['path'], owned=bool(entry.get('owned')),
+                                                    origin='screenshot' if entry.get('owned') else 'clipboard'))
+
+    def save(self):
+        def write(path, text, mode=None):
+            try:
+                if path.read_text() == text:
+                    return
+            except OSError:
+                pass
+            atomic_write(path, text)
+            if mode:
+                path.chmod(mode)
+        write(self.path, json.dumps(self.data), 0o600)
+        if self.history_dirty:
+            write(state_dir() / 'history.json', json.dumps(self.history[:HISTORY_MAX]), 0o600)
+        view = self.view()
+        write(runtime_dir() / 'view.json', json.dumps(view))
+        write(runtime_dir() / 'shelf.json', json.dumps(view['items']))
+
+    def load_history(self):
+        try:
+            data = json.loads((state_dir() / 'history.json').read_text())
+            return [h for h in data if isinstance(h, dict) and h.get('id')] if isinstance(data, list) else []
+        except (OSError, ValueError):
+            return []
+
+    def begin_session(self):
+        marker = runtime_dir() / 'session'
+        try:
+            token = marker.read_text().strip()
+        except OSError:
+            token = ''
+        if not token:
+            token = secrets.token_hex(8)
+            atomic_write(marker, token)
+        if self.data.get('session') == token:
+            return
+        if self.data.get('session') == ADOPT:
+            self.data['session'] = token
+            return
+        for item in self.data['items']:
+            if not item.get('pinned'):
+                self.forget(item, removed=True)
+        self.data['items'] = [i for i in self.data['items'] if i.get('pinned')]
+        for kept in self.data['retired']:
+            if isinstance(kept, dict) and isinstance(kept.get('path'), str):
+                self.unlink(kept['path'])
+        self.data['retired'] = []
+        for item in self.data['items']:
+            item['handed'] = False
+        self.data['session'] = token
+        self.clean_stacks()
+
+    def make_item(self, path, owned, origin, device=None, sensitive=False, parent=None, name=None):
+        path = Path(path)
+        kind = kind_of(path)
+        if kind == 'text' and not owned:
+            kind = 'file'
+        return {'id': new_id(), 'name': name or path.name, 'path': str(path), 'owned': owned,
+                'kind': kind, 'mime': mime_of(path), 'size': size_of(path),
+                'added': now(), 'touched': now(), 'pinned': False, 'handed': False, 'origin': origin,
+                'device': device, 'sensitive': bool(sensitive),
+                'stack': None, 'parent': parent}
+
+    def item_dir(self, item_id, pinned=False, private=False):
+        root = runtime_dir() / 'items' if not pinned else state_dir() / ('private' if private else 'items')
+        path = root / item_id
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+        path.mkdir(mode=0o700, exist_ok=True)
+        return path
+
+    def home_of(self, item, pinned):
+        if not pinned:
+            return runtime_dir() / 'items'
+        return state_dir() / ('private' if item.get('sensitive') else 'items')
+
+    def relocate(self, item, pinned):
+        if inside(item['path'], self.home_of(item, pinned)):
+            return
+        old = item['path']
+        target = self.item_dir(item['id'], pinned=pinned,
+                               private=pinned and bool(item.get('sensitive'))) / Path(old).name
+        shutil.copyfile(old, target)
+        target.chmod(0o600)
+        if item.get('handed'):
+            self.data['retired'].append({'path': old, 'size': size_of(old)})
+        else:
+            self.unlink(old)
+        item['path'] = str(target)
+        self.data['retired'] = [r for r in self.data['retired'] if r.get('path') != item['path']]
+
+    def settle_private(self):
+        for item in self.data['items']:
+            if item.get('pinned') and item.get('owned') and (item.get('sensitive')) \
+                    and inside(item['path'], state_dir() / 'items'):
+                try:
+                    self.relocate(item, pinned=True)
+                except OSError:
+                    pass
+
+    def unlink(self, path):
+        path = Path(path)
+        if not shelf_owned_path(path):
+            return
+        path.unlink(missing_ok=True)
+        try:
+            path.parent.rmdir()
+        except OSError:
+            pass
+
+    def drop_file(self, item):
+        if not item.get('owned'):
+            return
+        if item.get('handed'):
+            self.data['retired'].append({'path': item['path'], 'size': size_of(item['path'])})
+        else:
+            self.unlink(item['path'])
+
+    def remove_items(self, items):
+        ids = {i['id'] for i in items}
+        for item in items:
+            self.drop_file(item)
+            self.forget(item, removed=True)
+        self.data['items'] = [i for i in self.data['items'] if i['id'] not in ids]
+        self.clean_stacks()
+
+    def insert(self, item):
+        self.commit([item])
+        return item
+
+    def commit(self, fresh):
+        unique, seen = [], set()
+        for item in fresh:
+            if item['id'] not in seen:
+                seen.add(item['id'])
+                unique.append(item)
+        before = list(self.data['items'])
+        self.data['items'] = list(reversed(unique)) + [i for i in before if i['id'] not in seen]
+        victims, fits = self.plan(keep=seen)
+        if not fits:
+            self.data['items'] = before
+            self.discard(unique)
+            raise ShelfError('The shelf is full: files handed out stay until logout')
+        for item in unique:
+            folder = Path(item['path']).parent
+            if item.get('owned') and folder.name.startswith('pending-'):
+                final = folder.parent / item['id']
+                os.rename(folder, final)
+                item['path'] = str(final / Path(item['path']).name)
+        if victims:
+            self.remove_items(victims)
+        for item in unique:
+            self.remember(item)
+
+    def discard(self, fresh):
+        for item in fresh:
+            folder = Path(item['path']).parent
+            if item.get('owned') and folder.name.startswith('pending-') and inside(folder, runtime_dir()):
+                shutil.rmtree(folder, ignore_errors=True)
+
+    def sticky(self, path):
+        real = str(Path(path).resolve())
+
+        def same(candidate):
+            try:
+                return bool(candidate) and str(Path(candidate).resolve()) == real
+            except (OSError, ValueError):
+                return False
+        return any(same(item['path']) and item.get('sensitive') for item in self.data['items']) or any(
+            entry.get('sensitive') and (same(entry.get('path')) or any(same(p) for p in entry.get('saved_to') or []))
+            for entry in self.history)
+
+    def by_id(self, item_id):
+        return next((i for i in self.data['items'] if i['id'] == item_id), None)
+
+    def resolve(self, selectors_, allow_all=False):
+        if not selectors_:
+            raise ShelfError('No item given')
+        chosen = []
+        for key in selectors_:
+            if key == '*' and allow_all:
+                chosen += [i for i in self.data['items'] if not i.get('pinned')]
+                continue
+            stack = next((s for s in self.data['stacks'] if s['id'] == key), None)
+            if stack:
+                chosen += [i for i in self.data['items'] if i.get('stack') == key]
+                continue
+            found = [i for i in self.data['items'] if key in (i['id'], i['path'])]
+            if not found:
+                raise ShelfError('This item is no longer on the shelf')
+            chosen += found
+        seen, result = set(), []
+        for item in chosen:
+            if item['id'] not in seen:
+                seen.add(item['id'])
+                result.append(item)
+        return result
+
+    def runtime_bytes(self):
+        live = sum(i['size'] for i in self.data['items'] if i.get('owned') and inside(i['path'], runtime_dir()))
+        kept = sum(r.get('size', 0) for r in self.data['retired'] if inside(r.get('path', ''), runtime_dir()))
+        return live + kept
+
+    def pinned_bytes(self):
+        return sum(i['size'] for i in self.data['items'] if i.get('owned') and inside(i['path'], state_dir()))
+
+    def plan(self, keep=()):
+        def in_tmpfs(item):
+            return item.get('owned') and inside(item['path'], runtime_dir())
+        victims, gone = [], set()
+
+        def oldest(predicate=lambda i: True):
+            for item in reversed(self.data['items']):
+                if item['id'] not in gone and not item.get('pinned') and item['id'] not in keep and predicate(item):
+                    return item
+            return None
+        while len(self.data['items']) - len(gone) > VISIBLE_MAX:
+            victim = oldest()
+            if not victim:
+                break
+            victims.append(victim)
+            gone.add(victim['id'])
+        total = self.runtime_bytes()
+        freed = sum(v['size'] for v in victims if in_tmpfs(v) and not v.get('handed'))
+        while total - freed > BYTES_MAX:
+            victim = oldest(in_tmpfs)
+            if not victim:
+                break
+            victims.append(victim)
+            gone.add(victim['id'])
+            if not victim.get('handed'):
+                freed += victim['size']
+        return victims, not keep or total - freed <= BYTES_MAX
+
+    def enforce(self):
+        victims, _ = self.plan()
+        if victims:
+            self.remove_items(victims)
+
+    def prune(self):
+        moment = now()
+        gone = [i for i in self.data['items'] if not Path(i['path']).is_file()
+                or (not i.get('pinned') and moment - i.get('touched', i.get('added', 0)) > UNPINNED_TTL)]
+        if gone:
+            self.remove_items(gone)
+        self.data['retired'] = [r for r in self.data['retired']
+                                if isinstance(r, dict) and Path(r.get('path', '')).exists()]
+
+    def sweep(self):
+        referenced = {str(Path(i['path']).parent) for i in self.data['items']}
+        referenced |= {str(Path(r['path']).parent) for r in self.data['retired'] if r.get('path')}
+        private_ids = {i['id'] for i in self.data['items'] if i.get('sensitive')}
+        private_ids |= {h['id'] for h in self.history if h.get('sensitive')}
+        moment = now()
+        for root in (runtime_dir() / 'items', state_dir() / 'items', state_dir() / 'private'):
+            try:
+                folders = list(root.iterdir())
+            except OSError:
+                continue
+            for folder in folders:
+                if str(folder) in referenced or not folder.is_dir() or folder.is_symlink():
+                    continue
+                limit = PENDING_AGE if folder.name.startswith('pending-') else ORPHAN_AGE
+                if folder.name in private_ids:
+                    limit = -1
+                try:
+                    if moment - folder.stat().st_mtime > limit:
+                        shutil.rmtree(folder, ignore_errors=True)
+                except OSError:
+                    pass
+
+    def clean_stacks(self):
+        used = {i.get('stack') for i in self.data['items']}
+        self.data['stacks'] = [s for s in self.data['stacks'] if s['id'] in used]
+        valid = {s['id'] for s in self.data['stacks']}
+        for item in self.data['items']:
+            if item.get('stack') not in valid:
+                item['stack'] = None
+
+    def remember(self, item, **changes):
+        entry = next((h for h in self.history if h['id'] == item['id']), None)
+        if entry is None:
+            entry = {'id': item['id'], 'saved_to': []}
+            self.history.insert(0, entry)
+        entry.update({'name': public_name(item), 'kind': item['kind'], 'origin': item.get('origin'),
+                      'device': item.get('device'), 'added': item.get('added'), 'size': item.get('size'),
+                      'sensitive': item.get('sensitive', False),
+                      'pinned': item.get('pinned', False), 'removed': None})
+        lasting = item.get('pinned') or not item.get('owned')
+        entry['path'] = item['path'] if lasting else None
+        entry.update(changes)
+        self.history = self.history[:HISTORY_MAX]
+        self.history_dirty = True
+
+    def forget(self, item, removed=False):
+        entry = next((h for h in self.history if h['id'] == item['id']), None)
+        if entry is not None and removed:
+            entry['removed'] = now()
+            if item.get('owned') and not item.get('pinned'):
+                entry['path'] = None
+            self.history_dirty = True
+
+    def row(self, item):
+        path = Path(item['path'])
+        text = preview = None
+        lines = None
+        if item['kind'] == 'text':
+            try:
+                content = path.read_bytes()[:TEXT_INLINE + 1].decode(errors='replace')
+            except OSError:
+                content = ''
+            lines = content.count('\n') + (0 if content.endswith('\n') or not content else 1)
+            if not item.get('sensitive'):
+                preview = ' '.join(content[:400].split())[:200]
+                text = content if len(content) <= TEXT_INLINE else None
+        expires = None if item.get('pinned') else round(item.get('touched', item['added']) + UNPINNED_TTL)
+        return {'id': item['id'], 'kind': item['kind'], 'name': item['name'], 'path': item['path'],
+                'uri': path.as_uri(), 'mime': item.get('mime'), 'size': item.get('size', 0),
+                'image': item['kind'] == 'image', 'thumb': item['path'] if item['kind'] == 'image' else None,
+                'added': round(item['added']), 'expires': expires, 'pinned': bool(item.get('pinned')),
+                'owned': bool(item.get('owned')), 'handed': bool(item.get('handed')),
+                'origin': item.get('origin'), 'device': item.get('device'),
+                'sensitive': bool(item.get('sensitive')),
+                'stack': item.get('stack'), 'parent': item.get('parent'),
+                'preview': preview, 'text': text, 'lines': lines}
+
+    def stack_row(self, stack):
+        members = [i for i in self.data['items'] if i.get('stack') == stack['id']]
+        return {'id': stack['id'], 'name': stack['name'], 'created': round(stack['created']),
+                'members': [i['id'] for i in members], 'count': len(members),
+                'paths': [i['path'] for i in members],
+                'uri_list': ''.join(Path(i['path']).as_uri() + '\r\n' for i in members),
+                'size': sum(i.get('size', 0) for i in members),
+                'pinned': bool(members) and all(i.get('pinned') for i in members),
+                'sensitive': any(i.get('sensitive') for i in members)}
+
+    def view(self):
+        items = self.data['items']
+        return {'version': 1, 'items': [self.row(i) for i in items],
+                'stacks': [self.stack_row(s) for s in self.data['stacks']],
+                'capacity': {'items': len(items), 'max_items': VISIBLE_MAX,
+                             'bytes': self.runtime_bytes(), 'max_bytes': BYTES_MAX,
+                             'pinned': sum(1 for i in items if i.get('pinned')), 'max_pinned': PINNED_MAX,
+                             'pinned_bytes': self.pinned_bytes(), 'max_pinned_bytes': PINNED_BYTES_MAX}}
+
+def _copy_in(shelf, source, item_id, name=None):
+    target = shelf.item_dir('pending-' + item_id) / clean_name(name or Path(source).name)
+    shutil.copyfile(source, target)
+    target.chmod(0o600)
+    return target
+
+def _write_in(shelf, data, item_id, name):
+    target = shelf.item_dir('pending-' + item_id) / clean_name(name)
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, 'wb') as stream:
+        stream.write(data)
+    return target
+
+def add_paths(paths, copy=False, origin=None, device=None, sensitive=False):
+    origin = origin or ('screenshot' if copy else 'cli')
+    sources = []
+    for raw in paths:
+        source = Path(raw).expanduser()
+        if not source.is_file():
+            raise ShelfError('Not a file: ' + source.name)
+        if copy and source.stat().st_size > BYTES_MAX and not shelf_owned_path(source):
+            raise ShelfError('Too large for the shelf: ' + source.name)
+        sources.append(source)
+    with Shelf() as shelf:
+        fresh, rows = [], []
+        try:
+            for source in sources:
+                if shelf_owned_path(source):
+                    resolved = str(source.resolve())
+                    existing = next((i for i in shelf.data['items'] if str(Path(i['path']).resolve()) == resolved), None)
+                    if existing is None:
+                        raise ShelfError('This file belongs to the shelf and is no longer on it')
+                    rows.append(existing)
+                    continue
+                was_secret = shelf.sticky(source)
+                real = str(source.resolve())
+                existing = next((i for i in shelf.data['items'] if not i.get('owned') and i['path'] == real), None)
+                if existing is not None and not copy:
+                    existing['touched'] = now()
+                    item = existing
+                elif copy:
+                    item_id = new_id()
+                    target = _copy_in(shelf, source, item_id)
+                    item = shelf.make_item(target, owned=True, origin=origin, device=device)
+                    item['id'] = item_id
+                else:
+                    item = shelf.make_item(real, owned=False, origin=origin, device=device)
+                secret = False
+                if source.suffix.lower() == '.txt' and item['size'] <= TEXT_MAX:
+                    secret = looks_secret(Path(item['path']).read_bytes().decode(errors='replace'))
+                item['sensitive'] = bool(item.get('sensitive') or sensitive or secret or was_secret)
+                fresh.append(item)
+                rows.append(item)
+            shelf.commit(fresh)
+        except BaseException:
+            shelf.discard(fresh)
+            raise
+        return [shelf.row(i) for i in rows]
+
+def add_text(data, name=None, origin='text', parent=None, sensitive=None):
+    if len(data) > TEXT_MAX:
+        raise ShelfError('Text is too long for the shelf (1 MB at most)')
+    text = data.decode('utf-8', errors='replace') if isinstance(data, bytes) else data
+    if not text.strip():
+        raise ShelfError('No text to add')
+    secret = looks_secret(text) if sensitive is None else sensitive
+    title = clean_name(name or time.strftime('Text %H.%M.%S'))
+    if not title.lower().endswith('.txt'):
+        title += '.txt'
+    with Shelf() as shelf:
+        item_id = new_id()
+        target = _write_in(shelf, text.encode(), item_id, title)
+        item = shelf.make_item(target, owned=True, origin=origin, sensitive=secret, parent=parent)
+        item['id'] = item_id
+        return shelf.row(shelf.insert(item))
+
+def clipboard_types():
+    try:
+        done = run([tool('wl-paste'), '--list-types'], timeout=3, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout.decode(errors='replace').split() if done.returncode == 0 else None
+
+def add_text_from_clipboard(name=None):
+    before = clipboard_types()
+    if before is None:
+        raise ShelfError('Cannot read the clipboard')
+    if SENSITIVE_HINT in before:
+        raise ShelfError('A password manager copy stays off the shelf')
+    try:
+        done = run([tool('wl-paste'), '--no-newline', '--type', 'text'], timeout=5, check=False)
+    except subprocess.TimeoutExpired:
+        raise ShelfError('Reading the clipboard timed out') from None
+    after = clipboard_types()
+    if after is None:
+        raise ShelfError('Cannot read the clipboard')
+    if SENSITIVE_HINT in after:
+        raise ShelfError('A password manager copy stays off the shelf')
+    if done.returncode or not done.stdout:
+        raise ShelfError('No text to add')
+    return add_text(done.stdout, name, origin='clipboard')
+
+def add_data(data, mime, name=None):
+    mime = (mime or '').split(';')[0].strip().lower()
+    if mime.startswith('text/') and mime != 'text/uri-list':
+        return [add_text(data, name, origin='drop')]
+    if mime == 'text/uri-list':
+        return add_uri_list(data)
+    suffix = DATA_SUFFIX.get(mime)
+    if not suffix:
+        raise ShelfError('The shelf takes pictures, text and files')
+    if not data or len(data) > DATA_MAX:
+        raise ShelfError('The dropped picture is empty or too large')
+    title = clean_name(name or time.strftime('Dropped %H.%M.%S'))
+    if not title.lower().endswith(suffix):
+        title += suffix
+    with Shelf() as shelf:
+        item_id = new_id()
+        target = _write_in(shelf, data, item_id, title)
+        item = shelf.make_item(target, owned=True, origin='drop')
+        item['id'] = item_id
+        return [shelf.row(shelf.insert(item))]
+
+def add_uri_list(data, origin='drop'):
+    files, links = [], []
+    for line in data.decode(errors='replace').splitlines():
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        parts = urllib.parse.urlsplit(line)
+        if parts.scheme == 'file' and parts.netloc in ('', 'localhost'):
+            path = Path(urllib.parse.unquote(parts.path))
+            if path.is_file():
+                files.append(str(path))
+        elif parts.scheme in ('http', 'https'):
+            links.append(line)
+    added = []
+    if files:
+        added += add_paths(list(reversed(files[:VISIBLE_MAX])), origin=origin)
+    for link in links[:VISIBLE_MAX]:
+        host = urllib.parse.urlsplit(link).hostname or 'Link'
+        added.append(add_text(link + '\n', name='Link ' + host, origin=origin))
+    if not added:
+        raise ShelfError('Nothing to add: the drop had no files, pictures or text')
+    return added
+
+def add_clip(data):
+    paths = []
+    for line in data.decode(errors='replace').splitlines():
+        line = line.strip()
+        if not line.startswith('file://'):
+            continue
+        uri = urllib.parse.urlsplit(line)
+        if uri.netloc not in ('', 'localhost') or not uri.path.startswith('/'):
+            continue
+        path = Path(urllib.parse.unquote(uri.path))
+        if path.is_file() and not shelf_owned_path(path):
+            paths.append(str(path))
+    if paths:
+        return add_paths(list(reversed(paths[:VISIBLE_MAX])), origin='clipboard')
+    return []
+
+def readd(history_id):
+    with Shelf() as shelf:
+        entry = next((h for h in shelf.history if h['id'] == history_id), None)
+        if entry and shelf.by_id(history_id):
+            return [shelf.row(shelf.by_id(history_id))]
+    if not entry:
+        raise ShelfError('Not in the shelf history')
+    for candidate in [entry.get('path')] + list(reversed(entry.get('saved_to') or [])):
+        if candidate and Path(candidate).is_file():
+            return add_paths([candidate], origin='history',
+                             sensitive=entry.get('sensitive', False))
+    raise ShelfError('This file is gone; only its name is in the history')
+
+def remove(keys):
+    with Shelf() as shelf:
+        items = shelf.resolve(keys, allow_all=True)
+        shelf.remove_items(items)
+        return {'removed': [i['id'] for i in items]}
+
+def mark_handed(items):
+    for item in items:
+        item['handed'] = True
+
+def handed(keys):
+    with Shelf() as shelf:
+        items = shelf.resolve(keys)
+        mark_handed(items)
+        return {'handed': [i['id'] for i in items]}
+
+def copy(keys):
+    with Shelf() as shelf:
+        items = shelf.resolve(keys)
+        mark_handed(items)
+        rows = [dict(i) for i in items]
+    hidden = ['--sensitive'] if any(r.get('sensitive') for r in rows) else []
+    if len(rows) == 1 and rows[0]['kind'] == 'image' and Path(rows[0]['path']).suffix.lower() in CLIPBOARD_IMAGES:
+        command, data, what = ['wl-copy', *hidden, '--type', rows[0]['mime']], Path(rows[0]['path']).read_bytes(), 'image'
+    elif len(rows) == 1 and rows[0]['kind'] == 'text':
+        command = ['wl-copy', *hidden, '--type', 'text/plain;charset=utf-8']
+        data, what = Path(rows[0]['path']).read_bytes(), 'text'
+    else:
+        command = ['wl-copy', *hidden, '--type', 'text/uri-list']
+        data, what = ''.join(Path(r['path']).as_uri() + '\r\n' for r in rows).encode(), 'uris'
+    subprocess.run([tool(command[0])] + command[1:], input=data, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, timeout=6, check=True)
+    return {'copied': [r['id'] for r in rows], 'as': what}
+
+def pin(keys, confirm=False):
+    with Shelf() as shelf:
+        items = shelf.resolve(keys)
+        reasons = {r for i in items if not i.get('pinned') for r in ('sensitive',) if i.get(r)}
+        if reasons and not confirm:
+            raise NeedsConfirm(reasons, 'keeping it on disk')
+        fresh = [i for i in items if not i.get('pinned')]
+        if sum(1 for i in shelf.data['items'] if i.get('pinned')) + len(fresh) > PINNED_MAX:
+            raise ShelfError(f'At most {PINNED_MAX} items stay pinned')
+        extra = sum(i['size'] for i in fresh if i.get('owned') and not inside(i['path'], state_dir()))
+        if shelf.pinned_bytes() + extra > PINNED_BYTES_MAX:
+            raise ShelfError('Pinned items are limited to 1 GB')
+        for item in fresh:
+            if item.get('owned'):
+                shelf.relocate(item, pinned=True)
+            item['pinned'] = True
+            shelf.remember(item)
+        return {'pinned': [shelf.row(i) for i in items]}
+
+def unpin(keys):
+    with Shelf() as shelf:
+        items = shelf.resolve(keys)
+        for item in items:
+            if item.get('pinned'):
+                if item.get('owned'):
+                    shelf.relocate(item, pinned=False)
+                item['pinned'] = False
+                item['touched'] = now()
+                shelf.remember(item)
+        shelf.enforce()
+        return {'unpinned': [i['id'] for i in items]}
+
+def stack(keys, name=None):
+    with Shelf() as shelf:
+        items = shelf.resolve(keys)
+        if len(items) < 2:
+            raise ShelfError('A stack needs at least two items')
+        stack_id = new_id('s-')
+        title = clean_name(name or time.strftime('Stack %H.%M'), 'Stack')
+        shelf.data['stacks'].append({'id': stack_id, 'name': title, 'created': now()})
+        for item in items:
+            item['stack'] = stack_id
+        shelf.clean_stacks()
+        return shelf.stack_row(next(s for s in shelf.data['stacks'] if s['id'] == stack_id))
+
+def unstack(stack_id):
+    with Shelf() as shelf:
+        if not any(s['id'] == stack_id for s in shelf.data['stacks']):
+            raise ShelfError('No such stack')
+        for item in shelf.data['items']:
+            if item.get('stack') == stack_id:
+                item['stack'] = None
+        shelf.clean_stacks()
+        return {'unstacked': stack_id}
+
+def export_copy(source, folder, name):
+    folder.mkdir(parents=True, exist_ok=True)
+    fd = None
+    for _ in range(100):
+        temporary = folder / f'.{secrets.token_hex(6)}.shelf.part'
+        try:
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            break
+        except FileExistsError:
+            continue
+    if fd is None:
+        raise ShelfError('No free temporary name in ' + folder.name)
+    try:
+        with os.fdopen(fd, 'wb') as out, open(source, 'rb') as stream:
+            shutil.copyfileobj(stream, out)
+            out.flush()
+            os.fsync(out.fileno())
+        stem, suffix = os.path.splitext(name)
+        for number in range(1, 1000):
+            target = folder / (name if number == 1 else f'{stem} ({number}){suffix}')
+            try:
+                os.link(temporary, target)
+            except FileExistsError:
+                continue
+            return target
+        raise ShelfError('No free file name in ' + folder.name)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+def _export(keys, folder_for):
+    with Shelf() as shelf:
+        items = shelf.resolve(keys)
+        mark_handed(items)
+        rows = [dict(i) for i in items]
+    done = []
+    for item in rows:
+        target = export_copy(item['path'], folder_for(item), item['name'])
+        done.append({'id': item['id'], 'path': str(target), 'shown': public_name(item)})
+    with Shelf() as shelf:
+        for entry in done:
+            item = shelf.by_id(entry['id'])
+            if item:
+                history = next((h for h in shelf.history if h['id'] == item['id']), None)
+                saved = (history or {}).get('saved_to') or []
+                shelf.remember(item, saved_to=(saved + [entry['path']])[-5:])
+    return done
+
+def save(keys):
+    def folder(item):
+        return home() / ('Pictures/Screenshots' if item['kind'] == 'image' else 'Documents')
+    done = _export(keys, folder)
+    notify('Saved from the shelf', ', '.join(d.pop('shown') for d in done[:3]))
+    for d in done:
+        d.pop('shown', None)
+    return {'saved': done}
+
+def ocr(key, tile=False):
+    with Shelf() as shelf:
+        items = shelf.resolve([key])
+        if len(items) != 1 or items[0]['kind'] != 'image':
+            raise ShelfError('OCR works on one picture')
+        item = dict(items[0])
+    done = run([tool('tesseract'), '-l', OCR_LANGUAGES, item['path'], '-'], timeout=90, check=False)
+    text = done.stdout.decode(errors='replace').strip()
+    if done.returncode or not text:
+        raise ShelfError('No text found')
+    hidden = looks_secret(text) or bool(item.get('sensitive'))
+    subprocess.run([tool('wl-copy')] + (['--sensitive'] if hidden else []) + ['--type', 'text/plain;charset=utf-8'],
+                   input=text.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=6, check=True)
+    result = {'copied': True, 'chars': len(text), 'lines': text.count('\n') + 1, 'sensitive': hidden, 'item': None}
+    if tile:
+        result['item'] = add_text(text + '\n', name=Path(item['name']).stem + ' (text)', origin='ocr',
+                                  parent=item['id'], sensitive=hidden)
+    notify('Text copied', f"{result['chars']} characters from {public_name(item)}")
+    return result
+
+def edit(key):
+    with Shelf() as shelf:
+        items = shelf.resolve([key])
+        if len(items) != 1 or items[0]['kind'] != 'image':
+            raise ShelfError('Only a picture can be edited')
+        item = dict(items[0])
+        item_id = new_id()
+        name = clean_name(Path(item['name']).stem + ' (edited).png')
+        target = shelf.item_dir('pending-' + item_id) / name
+    try:
+        run([tool('swappy'), '-f', item['path'], '-o', str(target)], timeout=3600, check=False)
+    except subprocess.TimeoutExpired:
+        pass
+    if not target.is_file() or target.stat().st_size == 0:
+        try:
+            target.parent.rmdir()
+        except OSError:
+            pass
+        return {'item': None}
+    target.chmod(0o600)
+    with Shelf() as shelf:
+        new = shelf.make_item(target, owned=True, origin='edit',
+                              parent=item['id'], sensitive=bool(item.get('sensitive')))
+        new['id'] = item_id
+        return {'item': shelf.row(shelf.insert(new))}
+
+def listing():
+    with Shelf() as shelf:
+        return shelf.view()
+
+def history():
+    with Shelf() as shelf:
+        live = {i['id'] for i in shelf.data['items']}
+        rows = []
+        for entry in shelf.history:
+            row = dict(entry)
+            row['live'] = entry['id'] in live
+            path = entry.get('path') or next((p for p in reversed(entry.get('saved_to') or []) if Path(p).is_file()), None)
+            row['path'] = path if path and Path(path).is_file() else None
+            row['thumb'] = row['path'] if row['path'] and entry.get('kind') == 'image' else None
+            rows.append(row)
+        return {'history': rows}
+
+def search(text):
+    needle = text.casefold().strip()
+    if not needle:
+        raise ShelfError('Nothing to search for')
+    view = listing()
+    stacks = {s['id']: s['name'] for s in view['stacks']}
+    items = []
+    for row in view['items']:
+        hay = ' '.join(str(v) for v in (row['name'], stacks.get(row['stack'], ''), row['origin'], row['device'] or '',
+                                        'pinned' if row['pinned'] else ''))
+        if row['kind'] == 'text' and not row['sensitive']:
+            try:
+                hay += ' ' + Path(row['path']).read_bytes()[:64 * 1024].decode(errors='replace')
+            except OSError:
+                pass
+        if needle in hay.casefold():
+            items.append(row)
+    past = [h for h in history()['history'] if not h['live'] and needle in ' '.join(
+        str(h.get(k) or '') for k in ('name', 'origin', 'device', 'kind')).casefold()]
+    return {'items': items, 'history': past}
+
+ROW_MARK = '⁣'
+ICONS = {'image': 'image-x-generic', 'text': 'text-x-generic', 'file': 'text-x-generic'}
+
+def rofi(argv):
+    retv = int(os.environ.get('ROFI_RETV', '0'))
+    info = os.environ.get('ROFI_INFO', '')
+    if retv in (1, 10) and info:
+        kind, _, key = info.partition(':')
+        try:
+            if kind == 'live' and retv == 1:
+                copy([key])
+            elif kind == 'live':
+                row = next((i for i in listing()['items'] if i['id'] == key), None)
+                if row:
+                    subprocess.Popen([tool('xdg-open'), row['path']], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, start_new_session=True)
+            elif kind == 'hist':
+                readd(key)
+        except ShelfError as error:
+            notify('Shelf', str(error))
+        return 0
+    print('\0prompt\x1fShelf')
+    print('\0message\x1fEnter: copy (history: put back on the shelf)   Alt+1: open')
+    print('\0no-custom\x1ftrue')
+    print('\0use-hot-keys\x1ftrue')
+    view = listing()
+    stacks = {s['id']: s['name'] for s in view['stacks']}
+
+    def clean(text):
+        return str(text).replace('\0', ' ').replace('\x1f', ' ').replace('\n', ' ')
+    for row in view['items']:
+        extra = [x for x in (stacks.get(row['stack']), 'pinned' if row['pinned'] else None,
+                             row['device']) if x]
+        label = row['name'] + (f"   · {', '.join(extra)}" if extra else '')
+        icon = row['path'] if row['kind'] == 'image' else ICONS[row['kind']]
+        print(f"{ROW_MARK}{clean(row['name'])}\0display\x1f{clean(label)}\x1finfo\x1flive:{row['id']}\x1ficon\x1f{icon}")
+    for entry in history()['history']:
+        if entry['live'] or not entry['path']:
+            continue
+        label = f"{entry['name']}   · earlier"
+        icon = entry['thumb'] or ICONS.get(entry.get('kind'), 'text-x-generic')
+        print(f"{ROW_MARK}{clean(entry['name'])}\0display\x1f{clean(label)}\x1finfo\x1fhist:{entry['id']}\x1ficon\x1f{icon}")
+    return 0
+
+USAGE = 'Usage: oninix-shelf COMMAND ... (see oninix-shelf --help)'
+ACTIONS_WITH_NOTICE = {'add', 'add-text', 'copy', 'pin', 'unpin', 'stack', 'ocr', 'edit', 'save', 'readd', 'remove'}
+
+def take(args, flag, has_value=False):
+    if flag not in args:
+        return None if has_value else False
+    index = args.index(flag)
+    if has_value:
+        if index + 1 >= len(args):
+            raise ShelfError(f'{flag} needs a value')
+        value = args[index + 1]
+        del args[index:index + 2]
+        return value
+    del args[index]
+    return True
+
+def dispatch(argv, stdin=None):
+    stdin = stdin if stdin is not None else sys.stdin.buffer
+    if not argv:
+        raise ShelfError(USAGE)
+    command, args = argv[0], list(argv[1:])
+    global QUIET
+    take(args, '--json')
+    QUIET = take(args, '--quiet')
+    if command == 'list':
+        return listing()
+    if command == 'add':
+        copy_flag = take(args, '--copy')
+        uri_list = take(args, '--uri-list')
+        mime = take(args, '--data', True)
+        name = take(args, '--name', True)
+        origin = take(args, '--origin', True)
+        if uri_list:
+            return {'added': add_uri_list(stdin.read(DATA_MAX + 1))}
+        if mime:
+            return {'added': add_data(stdin.read(DATA_MAX + 1), mime, name)}
+        if not args:
+            raise ShelfError('add needs paths, --uri-list or --data MIME')
+        return {'added': add_paths(args, copy=copy_flag, origin=origin)}
+    if command == 'add-text':
+        name = take(args, '--name', True)
+        if take(args, '--from-clipboard'):
+            return {'added': [add_text_from_clipboard(name)]}
+        return {'added': [add_text(stdin.read(TEXT_MAX + 1), name)]}
+    if command == 'clip':
+        if os.environ.get('CLIPBOARD_STATE', 'data') != 'data':
+            return {'added': []}
+        return {'added': add_clip(stdin.read(256 * 1024))}
+    if command == 'remove':
+        return remove(args)
+    if command == 'handed':
+        return handed(args)
+    if command == 'copy':
+        return copy(args)
+    if command == 'pin':
+        confirm = take(args, '--confirm')
+        return pin(args, confirm)
+    if command == 'unpin':
+        return unpin(args)
+    if command == 'stack':
+        name = take(args, '--name', True)
+        return stack(args, name)
+    if command == 'unstack' and len(args) == 1:
+        return unstack(args[0])
+    if command == 'ocr' and args:
+        tile = take(args, '--tile')
+        return ocr(args[0], tile)
+    if command == 'edit' and len(args) == 1:
+        return edit(args[0])
+    if command == 'save':
+        return save(args)
+    if command == 'history':
+        return history()
+    if command == 'search':
+        if take(args, '--stdin') or not args:
+            return search(stdin.read(4096).decode(errors='replace'))
+        return search(' '.join(args))
+    if command == 'readd' and len(args) == 1:
+        return {'added': readd(args[0])}
+    raise ShelfError(USAGE)
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] in (['-h'], ['--help']):
+        print('Usage: oninix-shelf list|add|add-text|clip|copy|handed|pin|unpin|stack|unstack|ocr|edit|save|history|search|readd|remove|rofi')
+        return 0
+    if argv[:1] == ['rofi']:
+        return rofi(argv[1:])
+    quiet = '--quiet' in argv
+    try:
+        result = dispatch(argv)
+    except ShelfError as error:
+        payload = {'ok': False, 'error': error.code, 'message': str(error)}
+        if isinstance(error, NeedsConfirm):
+            payload['reasons'] = error.reasons
+        print(json.dumps(payload))
+        if not quiet and argv and argv[0] in ACTIONS_WITH_NOTICE:
+            notify('Shelf', str(error))
+        return error.exit_code
+    except (OSError, subprocess.SubprocessError) as error:
+        message = 'The action failed' if not isinstance(error, subprocess.TimeoutExpired) else 'The action timed out'
+        print(json.dumps({'ok': False, 'error': 'failed', 'message': message}))
+        if not quiet and argv and argv[0] in ACTIONS_WITH_NOTICE:
+            notify('Shelf', message)
+        return 1
+    print(json.dumps({'ok': True, **result}, ensure_ascii=False))
+    return 0
