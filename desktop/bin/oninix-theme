@@ -518,7 +518,8 @@ if [ "$LAYER" != 1 ] && [ ! -e "$mako_dir/config" ] && [ ! -L "$mako_dir/config"
     mkdir -p "$mako_dir"
     ln -s "$STATE/mako.conf" "$mako_dir/config"
 fi
-if command -v makoctl >/dev/null 2>&1; then
+if command -v makoctl >/dev/null 2>&1 &&
+    [ "$(busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus NameHasOwner s org.freedesktop.Notifications 2>/dev/null)" = "b true" ]; then
     makoctl reload >/dev/null 2>&1 || true
 fi
 if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && command -v hyprctl >/dev/null 2>&1; then

@@ -112,7 +112,6 @@ lib.mkIf cfg.enable {
   };
   systemd.user.services.mako = {
     description = "Notification state and actions for OniNix";
-    wantedBy = [ "graphical-session.target" ];
     partOf = [ "graphical-session.target" ];
     after = [ "wayland-session-waitenv.service" "oninix-theme.service" ];
     wants = [ "oninix-theme.service" ];
