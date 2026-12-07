@@ -14,6 +14,9 @@ let
       Nice = 15;
       IOSchedulingClass = "idle";
       LogLevelMax = "notice";
+      StandardOutput = "null";
+      StandardError = "journal";
+      SyslogLevel = "warning";
     };
   };
 in
