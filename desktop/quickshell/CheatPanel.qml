@@ -73,7 +73,7 @@ PanelWindow {
     Rectangle {
         id: card
         anchors.centerIn: parent
-        width: Math.min(Shared.DesktopStyle.px(1280), sheet.width - Shared.DesktopStyle.px(48)); height: Math.min(Shared.DesktopStyle.px(900), sheet.height - Shared.DesktopStyle.px(64))
+        width: Math.min(Shared.DesktopStyle.px(1280), sheet.width - Shared.DesktopStyle.px(48)); height: Math.min(Shared.DesktopStyle.px(944), sheet.height - Shared.DesktopStyle.px(64))
         radius: Shared.DesktopStyle.radiusWindow
         color: Bar.Colors.background; border.width: 1; border.color: Bar.Colors.windowOutline
         opacity: sheet.shown ? 1 : 0
@@ -145,7 +145,9 @@ PanelWindow {
                     }
                     ScrollView {
                         id: scroll; Layout.fillWidth: true; Layout.fillHeight: true; clip: true
+                        rightPadding: Shared.DesktopStyle.space3
                         contentWidth: availableWidth; ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                        ScrollBar.vertical.policy: contentHeight > availableHeight ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
                         Row {
                             width: scroll.availableWidth; spacing: Shared.DesktopStyle.px(14)
                             Repeater {

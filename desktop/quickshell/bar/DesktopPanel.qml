@@ -22,6 +22,9 @@ FloatingWindow {
     property var scrollPositions: ({})
     property string focusText: ""
     property real highlightY: -1
+    readonly property int navigationWidth: Math.max(Shared.DesktopStyle.px(198),
+        Math.ceil(Math.max(...Catalog.pages.map(page => navigationMetrics.advanceWidth(page.title))))
+        + Shared.DesktopStyle.iconLarge + Shared.DesktopStyle.space4 + 2 * Shared.DesktopStyle.space2)
     screen: Shared.Screens.main
     visible: Shared.Screens.main !== null && presented
     implicitWidth: Math.min(Shared.DesktopStyle.px(1080), screen ? screen.width - Shared.DesktopStyle.px(40) : Shared.DesktopStyle.px(1080))
@@ -29,6 +32,12 @@ FloatingWindow {
     minimumSize: Qt.size(Math.min(Shared.DesktopStyle.px(760), implicitWidth), Math.min(Shared.DesktopStyle.px(560), implicitHeight))
     color: "transparent"
     onClosed: { close(); hideDelay.stop(); presented = false }
+    FontMetrics {
+        id: navigationMetrics
+        font.family: Colors.textFont
+        font.pixelSize: Shared.DesktopStyle.fontSize
+        font.weight: Font.DemiBold
+    }
     function remember() {
         const next = Object.assign({}, scrollPositions)
         next[section] = scroll.ScrollBar.vertical.position
@@ -128,7 +137,7 @@ FloatingWindow {
             RowLayout {
                 Layout.fillWidth: true; spacing: Shared.DesktopStyle.space4
                 Item {
-                    Layout.preferredWidth: Shared.DesktopStyle.px(198); Layout.preferredHeight: Shared.DesktopStyle.px(44)
+                    Layout.preferredWidth: root.navigationWidth; Layout.preferredHeight: Shared.DesktopStyle.px(44)
                     Image {
                         width: Shared.DesktopStyle.px(44); height: Shared.DesktopStyle.px(44)
                         source: "../assets/mechanicus.png"
@@ -158,7 +167,7 @@ FloatingWindow {
             RowLayout {
                 Layout.fillWidth: true; Layout.fillHeight: true; spacing: Shared.DesktopStyle.space4
                 ScrollView {
-                    id: navigation; Layout.preferredWidth: Shared.DesktopStyle.px(198); Layout.fillHeight: true; clip: true
+                    id: navigation; Layout.preferredWidth: root.navigationWidth; Layout.fillHeight: true; clip: true
                     contentWidth: availableWidth; ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                     ColumnLayout {
                         width: navigation.availableWidth; spacing: Shared.DesktopStyle.gapHair
@@ -217,6 +226,7 @@ FloatingWindow {
                         id: scroll; Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 0
                         clip: true; contentWidth: availableWidth; contentHeight: pageLoader.implicitHeight
                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                        ScrollBar.vertical.policy: contentHeight > availableHeight ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
                         Loader {
                             id: pageLoader; width: scroll.availableWidth - Shared.DesktopStyle.px(12); active: root.presented
                             property real entrance: 1

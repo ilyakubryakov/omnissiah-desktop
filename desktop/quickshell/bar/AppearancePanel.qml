@@ -27,6 +27,7 @@ ColumnLayout {
     readonly property string selectedWallpaper: wallpaper[targetSlot] || wallpaper.shared || ""
     readonly property int sliderWidth: Shared.DesktopStyle.px(300)
     readonly property int wideGridWidth: Shared.DesktopStyle.px(560)
+    readonly property int paletteTileWidth: Shared.DesktopStyle.px(168)
     function title(id) {
         return ({"tesla-day":"Tesla Day", "tesla-night":"Tesla Night", "graphite":"Graphite", "omnissiah":"Omnissiah", "kanagawa-lotus":"Lotus · light", "kanagawa-dragon":"Dragon · dark"})[id] || id.split("-").map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(" ")
     }
@@ -69,7 +70,8 @@ ColumnLayout {
         SettingsRow {
             stacked: true
             GridLayout {
-                Layout.fillWidth: true; columns: width < root.wideGridWidth ? 2 : 3
+                Layout.fillWidth: true
+                columns: Math.max(2, Math.min(4, Math.floor((width + columnSpacing) / (root.paletteTileWidth + columnSpacing))))
                 columnSpacing: Shared.DesktopStyle.space3; rowSpacing: Shared.DesktopStyle.space3
                 Repeater {
                     model: root.appearance.palettes
@@ -77,7 +79,9 @@ ColumnLayout {
                         id: paletteCard
                         required property var modelData
                         readonly property bool active: root.appearance.schedule.palette === modelData.id
-                        Layout.fillWidth: true; implicitHeight: Shared.DesktopStyle.px(84)
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        implicitHeight: swatch.implicitHeight + 2 * Shared.DesktopStyle.space3
                         color: modelData.background
                         radius: Shared.DesktopStyle.radiusSmall
                         border.width: active ? Shared.DesktopStyle.px(2) : 1
@@ -93,9 +97,11 @@ ColumnLayout {
                         Keys.onReturnPressed: choose()
                         Keys.onSpacePressed: choose()
                         Column {
-                            anchors.fill: parent; anchors.margins: Shared.DesktopStyle.space4; spacing: Shared.DesktopStyle.space2
+                            id: swatch
+                            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: Shared.DesktopStyle.space3 }
+                            spacing: Shared.DesktopStyle.space1
                             Rectangle { width: Shared.DesktopStyle.px(32); height: Shared.DesktopStyle.px(4); radius: Shared.DesktopStyle.radiusBadge; color: paletteCard.modelData.accent }
-                            Text { text: root.title(paletteCard.modelData.id); color: paletteCard.modelData.foreground; font.family: Colors.textFont; font.pixelSize: Shared.DesktopStyle.px(15) }
+                            Text { width: parent.width; elide: Text.ElideRight; text: root.title(paletteCard.modelData.id); color: paletteCard.modelData.foreground; font.family: Colors.textFont; font.pixelSize: Shared.DesktopStyle.fontSize }
                             Text { text: paletteCard.active ? "Active" : paletteCard.modelData.mode === "light" ? "Light" : "Dark"; color: paletteCard.modelData.accent; font.family: Colors.textFont; font.pixelSize: Shared.DesktopStyle.px(11) }
                         }
                         MouseArea { id: paletteMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: paletteCard.choose() }
