@@ -47,9 +47,6 @@ stdenvNoCC.mkDerivation {
       ln -s ${imagemagick}/bin/magick "$out/libexec/mono-icons-magick"
     ''}
     for tool in $share/bin/*; do
-      if [ "$(basename "$tool")" = oninix-charge-helper ]; then
-        continue
-      fi
       if [ "$(basename "$tool")" = oninix-theme ]; then
         makeWrapper "$tool" "$out/bin/oninix-theme" \
           --prefix PATH : "${lib.makeBinPath [ python bash ]}" \

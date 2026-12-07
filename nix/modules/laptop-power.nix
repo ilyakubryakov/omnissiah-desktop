@@ -2,9 +2,8 @@
 let
   cfg = config.oninix;
   power = cfg.laptopPower;
-  source = lib.cleanSource ../../desktop;
   helper = pkgs.runCommand "oninix-charge-helper" { } ''
-    install -Dm755 ${source}/bin/oninix-charge-helper "$out/libexec/oninix-charge-helper.py"
+    install -Dm755 ${../scripts/oninix-charge-helper.py} "$out/libexec/oninix-charge-helper.py"
     substituteInPlace "$out/libexec/oninix-charge-helper.py" \
       --replace-fail "'@iw@'" "'${pkgs.iw}/bin/iw'" \
       --replace-fail "'@framework_tool@'" "'${pkgs.framework-tool}/bin/framework_tool'"
