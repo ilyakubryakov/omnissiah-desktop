@@ -49,7 +49,8 @@ runCommand "oninix-checks" { nativeBuildInputs = [ nodejs python3 lua5_4 nix bas
   spec.loader.exec_module(m)
   answers = {'device': '/dev/vda', 'encrypt': True, 'luks': 'x', 'fullname': 'Demo "Quoted" User', 'user': 'demo',
              'password': 'p', 'hostname': 'oninix', 'timezone': 'Europe/Vilnius', 'layout': 'us,ru', 'gpu': 'amd',
-             'laptop': True, 'virt': "", 'features': ['gaming', 'ai']}
+             'laptop': True, 'virt': "", 'features': ['gaming', 'ai', 'unity']}
+  assert 'unity = true;' in m.settings(answers)
   for text in (m.settings(answers), m.disko_config('/dev/vda', True), m.disko_config('/dev/nvme0n1', False)):
       subprocess.run(['nix-instantiate', '--readonly-mode', '--parse', '-'], input=text, text=True, check=True, stdout=subprocess.DEVNULL)
   disk = {'type': 'disk', 'path': '/dev/vda', 'model': str(), 'size': 64000000000, 'ro': False, 'mountpoints': [None]}

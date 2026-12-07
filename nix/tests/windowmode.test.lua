@@ -277,6 +277,19 @@ queue = size_timers; size_timers = {}
 for _, callback in ipairs(queue) do callback() end
 assert(#applied == 1, "no retry while Game mode restores")
 
+package.loaded["prefs"] = { lines = function(name)
+    if name == "app-sizes" then return {
+        { "org.example.App", "720x560" },
+        { "org.example.TooSmall", "1x1" },
+    } end
+    return {}
+end }
+local configured = assert(loadfile(here .. "/../../desktop/hypr/appsizes.lua", "t",
+    setmetatable({ hl = sizes_hl }, { __index = _G })))()
+assert(configured.for_window({ class = "org.example.App" }).w == 720)
+assert(not configured.for_window({ class = "orgZexample.App" }))
+assert(not configured.for_window({ class = "org.example.TooSmall" }))
+
 local dir = here .. "/../../desktop/hypr/"
 for _, enabled in ipairs({false, true}) do
     local plugin_path = "/nix/store/mock-titlebars/titlebars.so"
