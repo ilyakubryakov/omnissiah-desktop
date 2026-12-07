@@ -10,7 +10,7 @@ PopupWindow {
     required property Item anchorItem
     required property var barWindow
     property bool open: false
-    property int cardWidth: Shared.DesktopStyle.px(320)
+    property int cardWidth: Shared.DesktopStyle.cardNarrow
     default property alias content: column.data
 
     anchor.item: anchorItem
@@ -31,13 +31,14 @@ PopupWindow {
     Rectangle {
         anchors.fill: parent
         color: Colors.background
+        radius: Shared.DesktopStyle.radiusCard
         border.width: 1
-        border.color: Colors.lightBackground
+        border.color: Colors.windowOutline
 
         ColumnLayout {
             id: column
-            anchors { left: parent.left; right: parent.right; top: parent.top; margins: Shared.DesktopStyle.spaceUnit * 2 }
-            spacing: Shared.DesktopStyle.px(2)
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: Shared.DesktopStyle.space2 }
+            spacing: Shared.DesktopStyle.gapHair
         }
     }
 }

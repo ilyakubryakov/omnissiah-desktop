@@ -14,6 +14,9 @@ Item {
     property real aspectRatio: 0
     property int heightInset: 0
     signal activated()
+    property bool removable: false
+    property string removeLabel: "Remove from desktop"
+    signal removeRequested()
 
     readonly property var stored: DesktopCardPrefs.cards[cardId] || ({})
     readonly property bool locked: stored.locked !== false
@@ -140,6 +143,35 @@ Item {
             }
             Accessible.onPressAction: toggleLock()
             onClicked: toggleLock()
+        }
+    }
+
+    Rectangle {
+        visible: root.removable && (hover.hovered || !root.locked)
+        anchors { top: parent.top; right: parent.right; margins: root.controlMargin; rightMargin: root.controlMargin + root.lockInset }
+        width: root.controlSize
+        height: width
+        radius: Shared.DesktopStyle.radiusControl
+        color: removeMouse.containsMouse ? Colors.selection : Colors.lightBackground
+        border.width: 1
+        border.color: Colors.selection
+        UiLabel {
+            anchors.centerIn: parent
+            text: "\u{F0404}"
+            font.family: Colors.iconFont
+            font.pixelSize: Shared.DesktopStyle.px(15)
+            color: removeMouse.containsMouse ? Colors.accent : Colors.muted
+        }
+        MouseArea {
+            id: removeMouse
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton
+            cursorShape: Qt.PointingHandCursor
+            hoverEnabled: true
+            Accessible.role: Accessible.Button
+            Accessible.name: root.removeLabel
+            Accessible.onPressAction: root.removeRequested()
+            onClicked: root.removeRequested()
         }
     }
 

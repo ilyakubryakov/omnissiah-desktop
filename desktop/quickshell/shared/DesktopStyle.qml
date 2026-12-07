@@ -3,12 +3,15 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "UiMetricsDefaults.js" as MetricDefaults
+import "RadiusLogic.js" as Radius
 
 Singleton {
     id: root
     property var preferences: ({})
     readonly property bool comfortable: preferences.density === "comfortable"
     property var metrics: MetricDefaults.values
+    property var liveMetrics: null
+    readonly property var radii: Radius.radii(liveMetrics, preferences, MetricDefaults.values)
     readonly property bool unified: metrics.unified === true
     readonly property string fontFamily: metrics.font_family
     readonly property int fontSize: metrics.text_px
@@ -23,11 +26,45 @@ Singleton {
     readonly property int cardSpacing: metrics.card_spacing
     property bool fullscreen: false
     readonly property bool motion: ["subtle", "smooth"].includes(preferences.motion) && !fullscreen
-    readonly property int radiusSmall: metrics.radius_small
-    readonly property int radiusControl: metrics.radius_control
-    readonly property int radiusCard: metrics.radius_card
-    readonly property int radiusPanel: metrics.radius_panel
+    readonly property int touchTarget: Math.max(44, px(44))
+    readonly property int radiusSmall: radii.soft_small
+    readonly property int radiusControl: radii.soft_control
+    readonly property int radiusCard: radii.soft_card
+    readonly property int radiusWindow: radii.soft_panel
+    readonly property int radiusBadge: Math.min(radiusSmall, px(6))
+    readonly property int radiusCombo: unified ? radiusControl : metrics.combo_radius
+    readonly property int radiusRow: unified ? radiusSmall : metrics.row_radius
+    readonly property int radiusMenu: unified ? radiusCard : metrics.popup_radius
+    readonly property int radiusPanel: Math.min(radii.panel_small, px(6))
+    readonly property int radiusPanelControl: radii.panel_control
+    readonly property int radiusPanelSurface: radii.panel_panel
+    readonly property bool panelBackgroundsSquare: Radius.backgroundsSquare(preferences)
     readonly property int spacing: spaceUnit * (comfortable ? 4 : 3)
+    readonly property int gapHair: px(spaceUnit / 2)
+    readonly property int space1: px(spaceUnit)
+    readonly property int space2: px(spaceUnit * 2)
+    readonly property int space3: px(spaceUnit * 3)
+    readonly property int space4: px(spaceUnit * 4)
+    readonly property int space6: px(spaceUnit * 6)
+    readonly property int space8: px(spaceUnit * 8)
+    readonly property int controlHeightSmall: metrics.control_min_height + (comfortable ? spaceUnit : 0)
+    readonly property int tileHeight: px(56)
+    readonly property int rowHeight: px(40)
+    readonly property int iconSmall: px(16)
+    readonly property int iconMedium: px(20)
+    readonly property int iconLarge: px(24)
+    readonly property int iconHero: px(32)
+    readonly property int stroke: metrics.border_width
+    readonly property real disabledOpacity: 0.45
+    readonly property int textMicro: px(10)
+    readonly property int textCaption: px(11)
+    readonly property int textSmall: px(12)
+    readonly property int textLabel: px(13)
+    readonly property int textTitle: px(16)
+    readonly property int textHeadline: px(20)
+    readonly property int cardNarrow: px(320)
+    readonly property int cardDefault: px(420)
+    readonly property int cardWide: px(560)
     readonly property bool smooth: preferences.motion === "smooth"
     readonly property int fast: motion ? (smooth ? 160 : 120) : 0
     readonly property int normal: motion ? (smooth ? 300 : 220) : 0
@@ -37,10 +74,13 @@ Singleton {
         watchChanges: true; printErrors: false
         onFileChanged: reload()
         onLoaded: {
-            try { root.metrics = Object.assign({}, MetricDefaults.values, JSON.parse(text())) }
-            catch (_) { root.metrics = MetricDefaults.values }
+            try {
+                const live = JSON.parse(text())
+                root.metrics = Object.assign({}, MetricDefaults.values, live)
+                root.liveMetrics = live
+            } catch (_) { root.metrics = MetricDefaults.values; root.liveMetrics = null }
         }
-        onLoadFailed: root.metrics = MetricDefaults.values
+        onLoadFailed: { root.metrics = MetricDefaults.values; root.liveMetrics = null }
     }
     FileView {
         path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/theme/desktop.conf"

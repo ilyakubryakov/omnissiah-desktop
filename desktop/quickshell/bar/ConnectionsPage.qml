@@ -8,7 +8,7 @@ import "../shared" as Shared
 
 ColumnLayout {
     id: root
-    spacing: Shared.DesktopStyle.px(20)
+    spacing: Shared.DesktopStyle.space6
     property string tab: "network"
     readonly property bool laptop: Quickshell.env("ONINIX_LAPTOP") === "1"
     readonly property var wired: (DesktopData.network.links || []).filter(c => c.type === "ethernet")
@@ -81,7 +81,7 @@ ColumnLayout {
             return true
         }
         Rectangle {
-            anchors { fill: parent; margins: Shared.DesktopStyle.px(3) }
+            anchors { fill: parent; margins: Shared.DesktopStyle.space1 }
             radius: Shared.DesktopStyle.radiusSmall
             color: Qt.alpha(Colors.selection, 0.5)
             visible: area.containsMouse && click.clickable
@@ -96,7 +96,7 @@ ColumnLayout {
         SettingsRow { id: inner; anchors.fill: parent }
         Rectangle {
             visible: !click.first
-            anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: Shared.DesktopStyle.px(14); rightMargin: Shared.DesktopStyle.px(14) }
+            anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: Shared.DesktopStyle.space4; rightMargin: Shared.DesktopStyle.space4 }
             height: 1; color: Colors.selection
         }
     }
@@ -120,11 +120,11 @@ ColumnLayout {
                 enabled: DesktopData.wifi.enabled && !DesktopData.scanning && !DesktopData.busy
                 onClicked: DesktopData.scanWifi()
             }
-            Segmented {
-                model: [{id: "on", title: "On"}, {id: "off", title: "Off"}]
-                current: DesktopData.wifi.enabled ? "on" : "off"
+            UiSwitch {
+                name: "Wi-Fi"
+                checked: !!DesktopData.wifi.enabled
                 enabled: !DesktopData.busy
-                onChosen: id => { if (id !== current) DesktopData.act("wifi-radio", [id]) }
+                onToggled: on => { if (on !== checked) DesktopData.act("wifi-radio", [on ? "on" : "off"]) }
             }
         }
         SettingsRow {
@@ -181,10 +181,10 @@ ColumnLayout {
                     enabled: !DesktopData.busy
                     onClicked: DesktopData.act("wifi-forget", [net.modelData.known])
                 }
-                Glyph { visible: net.secured; text: "\u{F033E}"; font.pixelSize: Shared.DesktopStyle.px(14) }
+                Glyph { visible: net.secured; text: "\u{F033E}"; font.pixelSize: Shared.DesktopStyle.iconSmall }
                 Glyph {
                     text: root.signalGlyph(net.modelData.signal)
-                    font.pixelSize: Shared.DesktopStyle.px(18)
+                    font.pixelSize: Shared.DesktopStyle.iconMedium
                     color: net.modelData.active || DesktopData.joining === net.modelData.ssid ? Colors.accent : Colors.foreground
                 }
             }
@@ -197,24 +197,37 @@ ColumnLayout {
         SettingsRow {
             title: "Wired"
             subtitle: root.wired.length ? root.wired.map(c => c.name).join(", ") + " · connected" : "Disconnected"
-            Glyph { text: "\u{F0200}"; font.pixelSize: Shared.DesktopStyle.px(18); color: root.wired.length ? Colors.accent : Colors.muted }
+            Glyph { text: "\u{F0200}"; font.pixelSize: Shared.DesktopStyle.iconMedium; color: root.wired.length ? Colors.accent : Colors.muted }
         }
     }
 
     SettingsGroup {
         visible: root.tab === "network"
         SettingsRow {
-            title: "Advanced network settings"
-            subtitle: DesktopData.networkManager
-                ? DesktopData.network.editor ? "Profiles, addresses and DNS in the connection editor"
-                    : "Managed by NetworkManager. Use nmcli to change settings."
-                : DesktopData.networkManagement
-            UiButton {
-                visible: DesktopData.networkManager && !!DesktopData.network.editor
-                glyph: "\u{F0493}"; text: "Open"; onClicked: root.launch(["nm-connection-editor"])
+            id: dnsRow
+            readonly property var network: DesktopData.network
+            readonly property var primary: (network.links || []).find(link => link.device === network.primary) || ({})
+            title: "DNS provider"
+            subtitle: ((primary.dns || []).join(", ") || "Unavailable") + " · applies to " + (primary.name || "the active connection")
+            Repeater {
+                model: [{id: "dhcp", label: "DHCP"}, {id: "cloudflare", label: "Cloudflare"}, {id: "google", label: "Google"}]
+                UiButton {
+                    required property var modelData
+                    size: "small"; text: modelData.label
+                    Accessible.name: "Use " + modelData.label + " DNS"
+                    enabled: !!dnsRow.primary.uuid && !DesktopData.busy
+                    onClicked: DesktopData.act("network-dns", [modelData.id, dnsRow.primary.uuid])
+                }
             }
         }
+        SettingsRow {
+            title: "Advanced network settings"
+            subtitle: "Profiles, addresses and DNS in the connection editor"
+            UiButton { glyph: "\u{F0493}"; text: "Open"; onClicked: root.launch(["nm-connection-editor"]) }
+        }
     }
+
+
 
     SettingsGroup {
         visible: root.tab === "bluetooth"
@@ -222,11 +235,11 @@ ColumnLayout {
         SettingsRow {
             title: "Bluetooth"
             subtitle: !root.adapter ? "No Bluetooth adapter" : root.adapter.enabled ? "" : "Off"
-            Segmented {
+            UiSwitch {
                 visible: !!root.adapter
-                model: [{id: "on", title: "On"}, {id: "off", title: "Off"}]
-                current: root.usable ? "on" : "off"
-                onChosen: id => { if (root.adapter) root.adapter.enabled = id === "on" }
+                name: "Bluetooth"
+                checked: root.usable
+                onToggled: on => { if (root.adapter) root.adapter.enabled = on }
             }
         }
         Repeater {
@@ -243,7 +256,7 @@ ColumnLayout {
                     target: bt.modelData
                     function onPairedChanged() { root.settle(bt.modelData) }
                 }
-                Glyph { text: root.btGlyph(bt.modelData.icon); font.pixelSize: Shared.DesktopStyle.px(18); color: bt.modelData.connected ? Colors.accent : Colors.muted }
+                Glyph { text: root.btGlyph(bt.modelData.icon); font.pixelSize: Shared.DesktopStyle.iconMedium; color: bt.modelData.connected ? Colors.accent : Colors.muted }
                 UiButton {
                     visible: !bt.modelData.paired
                     enabled: !bt.modelData.pairing
@@ -287,7 +300,7 @@ ColumnLayout {
                 id: found
                 required property var modelData
                 title: modelData.deviceName
-                Glyph { text: root.btGlyph(found.modelData.icon); font.pixelSize: Shared.DesktopStyle.px(18) }
+                Glyph { text: root.btGlyph(found.modelData.icon); font.pixelSize: Shared.DesktopStyle.iconMedium }
                 UiButton {
                     enabled: !found.modelData.pairing
                     text: found.modelData.pairing ? "Pairing…" : "Pair"

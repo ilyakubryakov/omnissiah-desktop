@@ -49,11 +49,11 @@ Rectangle {
                 text: "\u{F00ED}"
                 color: Colors.accent
                 font.family: Colors.iconFont
-                font.pixelSize: Shared.DesktopStyle.px(18)
+                font.pixelSize: Shared.DesktopStyle.iconMedium
             }
             UiLabel {
                 text: "Today"
-                font.pixelSize: Shared.DesktopStyle.px(21)
+                font.pixelSize: Shared.DesktopStyle.textHeadline
                 font.weight: Font.DemiBold
             }
             UiLabel {
@@ -100,7 +100,7 @@ Rectangle {
                             : root.feed?.done ? "You're done for today"
                             : !root.calendarReady ? "Calendar unavailable"
                             : root.agenda.length ? "No timed events today" : "No events today"
-                        font.pixelSize: Shared.DesktopStyle.px(18)
+                        font.pixelSize: Shared.DesktopStyle.textTitle
                         font.weight: Font.DemiBold
                         maximumLineCount: 2
                         elide: Text.ElideRight

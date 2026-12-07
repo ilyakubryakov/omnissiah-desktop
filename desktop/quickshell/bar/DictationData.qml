@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../shared" as Shared
 
 Singleton {
     id: root
@@ -41,6 +42,7 @@ Singleton {
                 if (!request) return
                 if (request.op !== "status") root.error = ""
                 {
+                    if (reply.data.phase === "recording" && (root.data.phase !== "recording" || reply.data.seconds < (root.data.seconds || 0))) root.error = ""
                     root.data = reply.data
                     if (JSON.stringify(root.settings) !== JSON.stringify(reply.data.settings)) root.settings = reply.data.settings
                     if (JSON.stringify(root.devices) !== JSON.stringify(reply.data.devices)) root.devices = reply.data.devices
@@ -50,6 +52,20 @@ Singleton {
         onExited: { root.ready = false; root.pending = false; root.requests = ({}); reconnect.restart() }
     }
     Timer { id: reconnect; interval: 2000; onTriggered: backend.running = true }
-    Timer { interval: root.active ? 250 : 500; repeat: true; running: root.ready; onTriggered: root.refresh() }
+    property real voice: 0
+    property bool voiceLive: false
+    readonly property real level: voiceLive ? voice : (data.level || 0)
+    Process {
+        id: meter
+        running: root.ready && root.data.phase === "recording" && root.data.mode !== "assistant"
+        command: ["oninix-dictation", "levels"]
+        stdout: SplitParser { onRead: line => { root.voice = Math.min(1, Math.max(0, (parseInt(line) || 0) / 100)); root.voiceLive = true } }
+        onRunningChanged: if (!running) { root.voice = 0; root.voiceLive = false }
+    }
+    Timer {
+        interval: root.active || root.data.download?.state === "downloading" ? 250 : root.opened ? 1000 : 1500
+        repeat: true; running: root.ready && (Shared.PowerState.screenOn || root.active)
+        triggeredOnStart: true; onTriggered: root.refresh()
+    }
     onOpenedChanged: if (opened) refresh()
 }

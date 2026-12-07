@@ -37,13 +37,17 @@ BarGroup {
                 readonly property bool focused: Hyprland.focusedWorkspace
                     && Hyprland.focusedWorkspace.id === modelData.id
 
+                readonly property string tiledLayout: modelData.lastIpcObject?.tiledLayout || ""
+                readonly property string layoutMark: ({dwindle: "D", master: "M", scrolling: "S", monocle: "1"})[tiledLayout] || ""
+                Accessible.name: "Workspace " + modelData.id
+                    + (focused && tiledLayout ? ", " + tiledLayout + " layout" : "")
                 implicitWidth: Math.max(Shared.DesktopStyle.px(32), wsRow.implicitWidth + Shared.DesktopStyle.px(20))
                 implicitHeight: bar.implicitHeight
 
                 Rectangle {
                     anchors.fill: parent
                     anchors.margins: Shared.DesktopStyle.px(3)
-                    radius: Shared.DesktopStyle.px(5)
+                    radius: Shared.DesktopStyle.radiusPanel
                     color: Qt.rgba(ShellLayout.buttonColor("workspaces").r, ShellLayout.buttonColor("workspaces").g, ShellLayout.buttonColor("workspaces").b, ws.focused ? 0.15 : wsMouse.containsMouse ? 0.07 : 0)
                     border.width: 1
                     border.color: Qt.rgba(ShellLayout.buttonColor("workspaces").r, ShellLayout.buttonColor("workspaces").g, ShellLayout.buttonColor("workspaces").b, ws.focused ? 0.38 : wsMouse.containsMouse ? 0.2 : 0)
@@ -55,6 +59,7 @@ BarGroup {
                     anchors.centerIn: parent
                     spacing: Shared.DesktopStyle.px(6)
                     UiLabel { text: ws.modelData.id + ":"; font.pixelSize: Shared.DesktopStyle.px(12); color: ws.focused ? ShellLayout.buttonColor("workspaces") : Colors.muted }
+                    UiLabel { visible: ws.focused && ws.layoutMark !== ""; text: ws.layoutMark; font.pixelSize: Shared.DesktopStyle.px(10); color: Colors.muted }
                     Repeater {
                         model: Hypr.classesOn(ws.modelData.id).length ? Hypr.classesOn(ws.modelData.id) : [""]
                         ApplicationIcon {
@@ -70,6 +75,7 @@ BarGroup {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     anchors.fill: parent
+                    onPressed: PopupState.barPressed(wsMouse)
                     onClicked: Hyprland.dispatch("hl.dsp.focus({ workspace = \"" + ws.modelData.id + "\" })")
                 }
             }

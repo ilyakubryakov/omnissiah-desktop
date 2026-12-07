@@ -38,4 +38,21 @@ assert.deepEqual(plain(m.move(null, pinned, 'bogus', 'status', '')), base);
 assert.deepEqual(plain(m.move(null, pinned, 'clock', 'metrics', '')), base);
 assert.deepEqual(plain(m.move(null, pinned, 'controls', 'status', 'tray')).status[0], 'controls');
 
+const classic = {primary: {top: ['launchers', 'workspaces', 'status'], bottom: ['media', 'window', 'metrics'], hidden: []},
+                 secondary: {top: [], bottom: ['window'], hidden: ['metrics']}};
+assert.equal(m.powerChipPlaced(classic, 'primary', false), true);
+assert.equal(m.powerChipPlaced(classic, 'secondary', false), false);
+assert.equal(m.powerChipPlaced({primary: {top: ['status'], bottom: ['media'], hidden: ['metrics']}}, 'primary', false), false);
+assert.equal(m.powerChipPlaced({primary: {top: ['metrics'], bottom: []}}, 'primary', false), true, 'on the top panel too');
+assert.equal(m.powerChipPlaced({}, 'primary', false), false);
+assert.equal(m.powerChipPlaced({}, 'primary', true), true, 'the dock layout has its own power chip');
+{
+    const fs = require('node:fs');
+    const page = fs.readFileSync(__dirname + '/../bar/PowerPage.qml', 'utf8');
+    assert.match(page, /visible: !root\.powerChip\n\s+stacked: true\n\s+title: "Session"/);
+    assert.equal(m.stationGroupPlaced(classic, 'primary', false), true);
+    assert.equal(m.stationGroupPlaced({primary: {top: ['status'], bottom: ['media'], hidden: ['metrics']}}, 'primary', false), false);
+    assert.equal(m.stationGroupPlaced({}, 'primary', true), true);
+    assert.match(page, /powerChip: Items\.powerChipPlaced\(ShellPrefs\.layouts, "primary", ShellLayout\.isDock\)/);
+}
 console.log('bar items: ok');

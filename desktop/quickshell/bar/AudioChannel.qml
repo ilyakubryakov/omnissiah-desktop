@@ -7,22 +7,15 @@ ColumnLayout {
     required property string title
     required property var node
     property bool microphone: false
+    property bool showTitle: true
     readonly property var audio: node ? node.audio : null
-    readonly property color tint: audio && audio.muted ? Colors.muted : microphone ? Colors.green : Colors.accent
-    spacing: Shared.DesktopStyle.px(2)
+    readonly property string device: node ? node.nickname || node.description || node.name : "No device connected"
+    spacing: 0
     RowLayout {
         Layout.fillWidth: true
-        UiLabel { text: root.title; font.pixelSize: Shared.DesktopStyle.px(12); color: root.tint }
-        UiLabel {
-            Layout.fillWidth: true
-            text: root.node ? root.node.nickname || root.node.description || root.node.name : "No device connected"
-            font.pixelSize: Shared.DesktopStyle.px(11); color: Colors.muted; elide: Text.ElideRight; maximumLineCount: 1
-        }
-    }
-    RowLayout {
-        Layout.fillWidth: true
-        spacing: Shared.DesktopStyle.px(10)
+        spacing: Shared.DesktopStyle.space2
         UiButton {
+            subtle: true; size: "small"
             glyph: root.microphone ? (root.audio?.muted ? "\u{F036D}" : "\u{F036C}") : (root.audio?.muted ? "\u{F0581}" : "\u{F057E}")
             selected: !!root.audio?.muted
             enabled: !!root.audio
@@ -35,16 +28,24 @@ ColumnLayout {
             Layout.fillWidth: true
             from: 0; to: 1; stepSize: 0.01
             enabled: !!root.audio
-            tint: root.tint
+            tint: root.audio?.muted ? Colors.muted : Colors.accent
             value: root.audio ? root.audio.volume : 0
             Accessible.name: root.title + " volume"
             onMoved: if (root.audio) root.audio.volume = value
         }
         UiLabel {
-            Layout.preferredWidth: Shared.DesktopStyle.px(66)
+            Layout.preferredWidth: Shared.DesktopStyle.px(40)
             horizontalAlignment: Text.AlignRight
-            text: !root.audio ? "--" : Math.round(root.audio.volume * 100) + "%" + (root.audio.muted ? " · off" : "")
-            font.pixelSize: Shared.DesktopStyle.px(12); color: root.audio?.muted ? Colors.muted : Colors.foreground
+            text: !root.audio ? "--" : root.audio.muted ? "Off" : Math.round(root.audio.volume * 100) + "%"
+            font.pixelSize: Shared.DesktopStyle.textSmall; font.features: { "tnum": 1 }
+            color: root.audio?.muted ? Colors.muted : Colors.foreground
         }
+    }
+    UiLabel {
+        Layout.fillWidth: true
+        Layout.leftMargin: Shared.DesktopStyle.controlHeightSmall + Shared.DesktopStyle.space2
+        text: root.showTitle ? root.title + " · " + root.device : root.device
+        font.pixelSize: Shared.DesktopStyle.textCaption; color: Colors.muted
+        elide: Text.ElideRight; maximumLineCount: 1; wrapMode: Text.NoWrap
     }
 }

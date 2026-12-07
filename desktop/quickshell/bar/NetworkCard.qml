@@ -44,7 +44,7 @@ ColumnLayout {
         Layout.fillWidth: true
         ColumnLayout {
             Layout.fillWidth: true
-            UiLabel { text: root.primary.name || "Network"; font.pixelSize: Shared.DesktopStyle.px(16); font.weight: Font.DemiBold; Layout.fillWidth: true; elide: Text.ElideRight }
+            UiLabel { text: root.primary.name || "Network"; font.pixelSize: Shared.DesktopStyle.textTitle; font.weight: Font.DemiBold; Layout.fillWidth: true; elide: Text.ElideRight }
             UiLabel {
                 text: ({full: "Connected", portal: "Sign-in required", limited: "Limited connectivity", none: "Disconnected"})[root.connectivity] || "Connectivity unavailable"
                 color: root.connectivity === "full" ? Colors.statusAvailable : Colors.statusWarning; font.pixelSize: Shared.DesktopStyle.px(12)
@@ -71,23 +71,6 @@ ColumnLayout {
             Layout.fillWidth: true
             UiLabel { text: parent.modelData[0]; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(12); Layout.preferredWidth: Shared.DesktopStyle.px(95) }
             UiLabel { text: parent.modelData[1]; Layout.fillWidth: true; font.pixelSize: Shared.DesktopStyle.px(12); maximumLineCount: 2; elide: Text.ElideRight }
-        }
-    }
-    UiLabel {
-        visible: !!root.primary.uuid
-        text: "DNS PROVIDER"; color: Colors.accent; font.pixelSize: Shared.DesktopStyle.px(11); font.letterSpacing: Shared.DesktopStyle.px(1)
-    }
-    RowLayout {
-        visible: !!root.primary.uuid
-        Layout.fillWidth: true
-        Repeater {
-            model: [{id: "dhcp", label: "DHCP"}, {id: "cloudflare", label: "Cloudflare"}, {id: "google", label: "Google"}]
-            UiButton {
-                required property var modelData
-                text: modelData.label; Layout.fillWidth: true
-                enabled: !!root.primary.uuid && !DesktopData.busy
-                onClicked: DesktopData.act("network-dns", [modelData.id, root.primary.uuid])
-            }
         }
     }
     UiLabel {

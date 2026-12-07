@@ -7,71 +7,113 @@ import "../shared" as Shared
 ColumnLayout {
     id: root
     signal actionInvoked()
-    spacing: Shared.DesktopStyle.cardSpacing
-    property bool showRules: false
-    readonly property var groups: Logic.groups(DesktopData.notifications.current, DesktopData.notifications.history)
+    signal settingsRequested(string target)
+    spacing: Shared.DesktopStyle.space2
+    property real now: Date.now()
+    Timer { interval: 60000; repeat: true; running: root.visible; triggeredOnStart: true; onTriggered: root.now = Date.now() }
+    readonly property var model: Logic.stacks(DesktopData.notifications.current || [], DesktopData.notifications.history || [], now)
+    readonly property bool empty: model.count === 0
     readonly property var suggestions: DesktopData.notifications.suggestions || []
-    readonly property var rules: DesktopData.notifications.rules || []
-    RowLayout {
-        Layout.fillWidth: true
-        UiButton { text: "DND"; glyph: "\u{F0F3}"; selected: !!DesktopData.controls.dnd; enabled: !DesktopData.busy; onClicked: DesktopData.act("dnd") }
-        Item { Layout.fillWidth: true }
-        UiButton { text: "Clear all"; glyph: "\u{F039F}"; enabled: !DesktopData.busy && root.groups.length > 0; onClicked: DesktopData.act("clear") }
-    }
-    UiLabel { Layout.fillWidth: true; text: DesktopData.controls.dnd ? "Do not disturb · critical alerts can still appear." : "Recent messages · " + root.groups.length; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(12) }
-    UiLabel { visible: !!DesktopData.notifications.error || !!DesktopData.error; Layout.fillWidth: true; text: DesktopData.notifications.error || DesktopData.error; color: Colors.red }
-    ColumnLayout {
-        visible: root.suggestions.length > 0
-        Layout.fillWidth: true; spacing: Shared.DesktopStyle.px(6)
-        UiLabel { text: "Often ignored · last 7 days"; color: Colors.accent; font.pixelSize: Shared.DesktopStyle.px(11); font.letterSpacing: Shared.DesktopStyle.px(1) }
-        Repeater {
-            model: root.suggestions
-            RowLayout {
-                id: suggestion
-                required property var modelData
-                Layout.fillWidth: true
-                UiLabel {
-                    Layout.fillWidth: true; elide: Text.ElideRight; maximumLineCount: 1
-                    text: suggestion.modelData.app + " · " + (suggestion.modelData.summary || "all titles") + " · " + suggestion.modelData.count + "×, never opened"
-                    font.pixelSize: Shared.DesktopStyle.px(12)
-                }
-                UiButton { text: "Make quiet"; enabled: !DesktopData.busy; onClicked: DesktopData.act("notification-rule", ["quiet", suggestion.modelData.app, suggestion.modelData.summary]) }
-            }
-        }
-    }
-    UiLabel { visible: root.groups.length === 0; text: "All clear\nYour next notifications will appear here."; color: Colors.muted; Layout.topMargin: Shared.DesktopStyle.px(32); Layout.bottomMargin: Shared.DesktopStyle.px(32); Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter }
-    Repeater {
-        model: root.groups
-        NotificationItem {
-            required property var modelData
-            notification: modelData.notification
-            ids: modelData.ids
-            count: modelData.count
-            live: modelData.live
-            onActionInvoked: root.actionInvoked()
-        }
-    }
-    UiButton {
-        visible: root.rules.length > 0
-        Layout.fillWidth: true
-        text: (root.showRules ? "Hide tier rules" : "Tier rules") + " · " + root.rules.length
-        onClicked: root.showRules = !root.showRules
-    }
-    Repeater {
-        model: root.showRules ? root.rules : []
+    property string expandedKey: ""
+    property bool quietOpen: false
+    readonly property int quietCount: model.quiet.reduce((sum, stack) => sum + stack.count, 0)
+    function toggle(key) { expandedKey = expandedKey === key ? "" : key }
+    property string editingKey: ""
+    property bool editingWholeApp: false
+    property string editedLast: ""
+    function edit(key) { if (key !== "" && key !== editedLast) editingWholeApp = false; if (key !== "") editedLast = key; editingKey = key }
+    readonly property string clearHome: model.attention.length ? "attention" : model.today.length ? "today"
+        : model.earlier.length ? "earlier" : quietCount > 0 ? "quiet" : ""
+
+    component Section: ColumnLayout {
+        id: section
+        property string title: ""
+        property var stacks: []
+        property bool clearAll: false
+        visible: stacks.length > 0
+        Layout.fillWidth: true; Layout.topMargin: Shared.DesktopStyle.space2
+        spacing: Shared.DesktopStyle.space2
         RowLayout {
-            id: rule
-            required property var modelData
+            visible: section.title !== "" || section.clearAll
             Layout.fillWidth: true
-            UiLabel {
-                Layout.fillWidth: true; elide: Text.ElideRight; maximumLineCount: 1; font.pixelSize: Shared.DesktopStyle.px(12)
-                text: Logic.tierLabel(rule.modelData.tier) + " · " + rule.modelData.app + " · " + (rule.modelData.summary || "all titles")
-            }
+            SectionLabel { text: section.title }
             UiButton {
-                glyph: "\u{F00D}"; Accessible.name: "Remove rule for " + rule.modelData.app
+                visible: section.clearAll
+                subtle: true; size: "small"; text: "Clear all"
                 enabled: !DesktopData.busy
-                onClicked: DesktopData.act("notification-rule", ["normal", rule.modelData.app, rule.modelData.summary])
+                onClicked: DesktopData.act("clear")
             }
         }
+        Repeater {
+            model: section.stacks
+            NotificationStack {
+                required property var modelData
+                stack: modelData
+                expanded: root.expandedKey === modelData.key
+                owner: String(DesktopData.notifications.owner || "")
+                editingKey: root.editingKey
+                editingWholeApp: root.editingWholeApp
+                onEditRequested: key => root.edit(key)
+                onScopeRequested: whole => root.editingWholeApp = whole
+                now: root.now
+                onToggled: root.toggle(modelData.key)
+                onActionInvoked: root.actionInvoked()
+            }
+        }
+    }
+
+    RowLayout {
+        visible: !!DesktopData.controls.dnd
+        Layout.fillWidth: true; spacing: Shared.DesktopStyle.space2
+        UiIcon { text: "\u{F0376}"; size: Shared.DesktopStyle.iconSmall; color: Colors.muted }
+        UiLabel { Layout.fillWidth: true; text: "Do not disturb is on"; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.textSmall }
+        UiButton { subtle: true; size: "small"; text: "Turn off"; enabled: !DesktopData.busy; onClicked: DesktopData.act("dnd") }
+    }
+    UiLabel {
+        visible: !!DesktopData.notifications.error || !!DesktopData.error
+        Layout.fillWidth: true; text: DesktopData.notifications.error || DesktopData.error; color: Colors.statusUrgent
+        font.pixelSize: Shared.DesktopStyle.textSmall
+    }
+
+    ColumnLayout {
+        visible: root.empty
+        Layout.fillWidth: true; Layout.topMargin: Shared.DesktopStyle.space8; Layout.bottomMargin: Shared.DesktopStyle.space8
+        spacing: Shared.DesktopStyle.space2
+        UiIcon { Layout.alignment: Qt.AlignHCenter; text: "\u{F11E6}"; size: Shared.DesktopStyle.iconHero; color: Colors.dim }
+        UiLabel { Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; text: "No notifications"; color: Colors.muted }
+    }
+
+    Section { title: "Needs attention"; stacks: root.model.attention; clearAll: root.clearHome === "attention" }
+    Section { title: root.model.flat ? "Recent" : "Today"; stacks: root.model.today; clearAll: root.clearHome === "today" }
+    Section { title: "Earlier"; stacks: root.model.earlier; clearAll: root.clearHome === "earlier" }
+
+    RowLayout {
+        visible: root.quietCount > 0
+        Layout.fillWidth: true; Layout.topMargin: Shared.DesktopStyle.space2
+        UiButton {
+            Layout.fillWidth: true
+            subtle: true; alignLeft: true
+            text: "Quiet · " + root.quietCount
+            glyph: root.quietOpen ? "\u{F0140}" : "\u{F0142}"
+            Accessible.name: (root.quietOpen ? "Hide " : "Show ") + root.quietCount + " quiet notifications"
+            onClicked: root.quietOpen = !root.quietOpen
+        }
+        UiButton {
+            visible: root.clearHome === "quiet"
+            subtle: true; size: "small"; text: "Clear all"
+            enabled: !DesktopData.busy
+            onClicked: DesktopData.act("clear")
+        }
+    }
+    Section { stacks: root.quietOpen ? root.model.quiet : []; Layout.topMargin: 0 }
+
+    RowLayout {
+        visible: root.suggestions.length > 0
+        Layout.fillWidth: true; Layout.topMargin: Shared.DesktopStyle.space2
+        UiLabel {
+            Layout.fillWidth: true; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.textSmall
+            text: root.suggestions.length === 1 ? "1 sender is often ignored" : root.suggestions.length + " senders are often ignored"
+        }
+        UiButton { subtle: true; size: "small"; text: "Review"; onClicked: root.settingsRequested("Often ignored") }
     }
 }

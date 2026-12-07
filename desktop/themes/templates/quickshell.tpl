@@ -11,6 +11,8 @@
   "muted": "{{muted}}",
   "bright": "{{bright_foreground}}",
   "accent": "{{accent}}",
+  "shadow": "{{shadow}}",
+  "claudeBrand": "{{claude_brand}}",
   "statusWarning": "{{status_warning}}",
   "statusAvailable": "{{status_available}}",
   "statusUrgent": "{{status_urgent}}",

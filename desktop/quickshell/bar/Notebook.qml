@@ -19,8 +19,18 @@ PanelWindow {
     screen: targetScreen || Shared.Screens.main
     visible: (opened || conceal.running) && (targetScreen !== null || Shared.Screens.main !== null)
     anchors { top: true; bottom: true; left: true }
-    margins { top: PanelStyle.barHeight + PanelStyle.outerGap + Shared.DesktopStyle.px(8); bottom: PanelStyle.barHeight + PanelStyle.outerGap + Shared.DesktopStyle.px(8); left: Shared.DesktopStyle.px(8) }
-    implicitWidth: Math.min(Shared.DesktopStyle.px(420), screen ? screen.width - Shared.DesktopStyle.px(24) : Shared.DesktopStyle.px(420))
+    readonly property int topChrome: PanelStyle.topChromeHeight
+    readonly property var bottomDock: ShellLayout.dockClearances[screen?.name]
+    readonly property bool dockUnder: !!bottomDock && bottomDock.edge === "bottom" && !!bottomDock.owner.dockInput
+        && bottomDock.owner.dockInput.x < sideChrome + implicitWidth + Shared.DesktopStyle.px(16)
+    readonly property int bottomChrome: !ShellLayout.isDock ? PanelStyle.bottomChromeHeight
+        : dockUnder ? ShellLayout.dockClearanceFor(screen?.name) + (bottomDock.owner.inputBloom || 0) : 0
+    readonly property int sideChrome: ShellLayout.dockEdgeClearanceFor(screen?.name, "left")
+    readonly property int oppositeChrome: ShellLayout.dockEdgeClearanceFor(screen?.name, "right")
+    margins { top: topChrome + Shared.DesktopStyle.px(8); bottom: bottomChrome + Shared.DesktopStyle.px(8); left: sideChrome + Shared.DesktopStyle.px(8) }
+    implicitWidth: Math.min(Shared.DesktopStyle.px(420), screen
+        ? Math.max(Shared.DesktopStyle.px(8), screen.width - sideChrome - oppositeChrome - Shared.DesktopStyle.px(24))
+        : Shared.DesktopStyle.px(420))
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Overlay
@@ -79,15 +89,15 @@ PanelWindow {
             ColumnLayout {
                 anchors.fill: parent; anchors.margins: Shared.DesktopStyle.cardPadding; spacing: Shared.DesktopStyle.cardSpacing
                 RowLayout {
-                    UiLabel { text: "\u{F044}"; font.family: Colors.iconFont; font.pixelSize: Shared.DesktopStyle.px(19); color: Colors.accent }
-                    UiLabel { text: "Notebook"; font.pixelSize: Shared.DesktopStyle.px(18); font.bold: true; Layout.fillWidth: true }
+                    UiLabel { text: "\u{F03EB}"; font.family: Colors.iconFont; font.pixelSize: Shared.DesktopStyle.iconMedium; color: Colors.accent }
+                    UiLabel { text: "Notebook"; font.pixelSize: Shared.DesktopStyle.textTitle; font.bold: true; Layout.fillWidth: true }
                     UiButton { text: root.pinned ? "Pinned" : "Pin"; selected: root.pinned; onClicked: root.pinned = !root.pinned }
-                    UiButton { glyph: "\u{F00D}"; onClicked: root.opened = false; Accessible.name: "Close notebook" }
+                    UiButton { glyph: "\u{F0156}"; onClicked: root.opened = false; Accessible.name: "Close notebook" }
                 }
                 RowLayout {
-                    Layout.fillWidth: true; spacing: Shared.DesktopStyle.px(6)
+                    Layout.fillWidth: true; spacing: Shared.DesktopStyle.space2
                     Repeater {
-                        model: [{id:"notes",name:"Notes",icon:"\u{F249}"},{id:"calculate",name:"Calc",icon:"\u{F1EC}"},{id:"time",name:"Time",icon:"\u{F017}"},{id:"meetings",name:"Meet",icon:"\u{F130}"}]
+                        model: [{id:"notes",name:"Notes",icon:"\u{F039A}"},{id:"calculate",name:"Calc",icon:"\u{F00EC}"},{id:"time",name:"Time",icon:"\u{F0150}"},{id:"meetings",name:"Meet",icon:"\u{F036C}"}]
                         UiButton {
                             required property var modelData
                             Layout.fillWidth: true
@@ -105,7 +115,7 @@ PanelWindow {
                 RowLayout {
                     Layout.fillWidth: true
                     UiLabel { Layout.fillWidth: true; text: root.page === "notes" ? "Obsidian · Quick Notes" : "Private · saved on this device"; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(11) }
-                    UiButton { glyph: "\u{F013}"; selected: root.settings; onClicked: root.settings = !root.settings; Accessible.name: "Notebook settings" }
+                    UiButton { glyph: "\u{F0493}"; selected: root.settings; onClicked: root.settings = !root.settings; Accessible.name: "Notebook settings" }
                 }
             }
         }
@@ -129,20 +139,20 @@ PanelWindow {
     Component {
         id: notesPage
         ColumnLayout {
-            spacing: Shared.DesktopStyle.px(10)
+            spacing: Shared.DesktopStyle.space3
             RowLayout {
                 Layout.fillWidth: true
                 CalendarField { Layout.fillWidth: true; visible: !root.editing; placeholderText: "Search notes…"; text: NotebookData.query; onTextEdited: NotebookData.query = text }
-                UiButton { text: root.editing ? "All notes" : "New note"; glyph: root.editing ? "\u{F060}" : "\u{F067}"; onClicked: {
+                UiButton { text: root.editing ? "All notes" : "New note"; glyph: root.editing ? "\u{F004D}" : "\u{F0415}"; onClicked: {
                     if (root.editing) { NotebookData.save(false); root.editing = false }
                     else { NotebookData.select("new"); root.editing = true }
                 } }
-                UiButton { visible: root.editing; glyph: "\u{F0EA}"; enabled: !selection.running; onClicked: selection.running = true; Accessible.name: "Add selected text (Meta+Shift+N)" }
-                UiButton { visible: root.editing && !!NotebookData.note.url; glyph: "\u{F08E}"; onClicked: { NotebookData.save(false); Qt.openUrlExternally(NotebookData.note.url) } Accessible.name: "Open in Obsidian" }
+                UiButton { visible: root.editing; glyph: "\u{F0192}"; enabled: !selection.running; onClicked: selection.running = true; Accessible.name: "Add selected text (Super+Shift+N)" }
+                UiButton { visible: root.editing && !!NotebookData.note.url; glyph: "\u{F03CC}"; onClicked: { NotebookData.save(false); Qt.openUrlExternally(NotebookData.note.url) } Accessible.name: "Open in Obsidian" }
             }
             ColumnLayout {
                 visible: root.editing
-                Layout.fillWidth: true; Layout.fillHeight: true; spacing: Shared.DesktopStyle.px(10)
+                Layout.fillWidth: true; Layout.fillHeight: true; spacing: Shared.DesktopStyle.space3
                 CalendarField {
                     id: titleField
                     Layout.fillWidth: true; placeholderText: "Note title"; maximumLength: 180
@@ -157,7 +167,7 @@ PanelWindow {
                     clip: true; contentWidth: availableWidth
                     ColumnLayout {
                         id: taskColumn
-                        width: parent.width; spacing: Shared.DesktopStyle.px(2)
+                        width: parent.width; spacing: Shared.DesktopStyle.gapHair
                         Repeater {
                             model: NotebookData.tasks
                             CheckBox {
@@ -185,7 +195,7 @@ PanelWindow {
                     border.width: 1; border.color: editor.activeFocus ? Colors.accent : Colors.selection
                     ScrollView {
                         id: noteScroll
-                        anchors.fill: parent; anchors.margins: Shared.DesktopStyle.px(3); clip: true
+                        anchors.fill: parent; anchors.margins: Shared.DesktopStyle.space1; clip: true
                         contentWidth: availableWidth
                         TextArea {
                             id: editor
@@ -197,7 +207,7 @@ PanelWindow {
                             wrapMode: TextEdit.Wrap
                             color: Colors.foreground; placeholderTextColor: Colors.muted
                             selectionColor: Colors.selection; selectedTextColor: Colors.foreground
-                            font.family: Colors.textFont; font.pixelSize: Shared.DesktopStyle.px(14)
+                            font.family: Colors.textFont; font.pixelSize: Shared.DesktopStyle.fontSize
                             padding: Shared.DesktopStyle.controlPadding; selectByMouse: true; background: null
                             onTextChanged: { if (activeFocus && text !== NotebookData.body) NotebookData.edit(titleField.text, text) }
                             Keys.onPressed: event => {
@@ -225,7 +235,7 @@ PanelWindow {
             }
             ListView {
                 visible: !root.editing
-                Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: Shared.DesktopStyle.px(10)
+                Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: Shared.DesktopStyle.space3
                 model: NotebookData.notes
                 ScrollBar.vertical: ScrollBar {}
                 delegate: Rectangle {
@@ -236,8 +246,8 @@ PanelWindow {
                     border.width: 1; border.color: cardMouse.containsMouse ? Colors.accent : Colors.selection
                     Behavior on color { ColorAnimation { duration: Shared.DesktopStyle.fast } }
                     ColumnLayout {
-                        id: noteCard; anchors { left: parent.left; right: parent.right; top: parent.top; margins: Shared.DesktopStyle.px(12) }
-                        spacing: Shared.DesktopStyle.px(6)
+                        id: noteCard; anchors { left: parent.left; right: parent.right; top: parent.top; margins: Shared.DesktopStyle.space3 }
+                        spacing: Shared.DesktopStyle.space2
                         UiLabel { Layout.fillWidth: true; text: modelData.title; font.bold: true; elide: Text.ElideRight }
                         UiLabel { Layout.fillWidth: true; text: modelData.preview || "Empty note"; color: Colors.dim; wrapMode: Text.Wrap; maximumLineCount: 3; elide: Text.ElideRight; font.pixelSize: Shared.DesktopStyle.px(12) }
                         RowLayout {
@@ -255,7 +265,7 @@ PanelWindow {
     Component {
         id: calculatorPage
         ColumnLayout {
-            spacing: Shared.DesktopStyle.px(14)
+            spacing: Shared.DesktopStyle.space4
             UiLabel { text: "A little room to think"; color: Colors.dim }
             CalendarField { id: expression; Layout.fillWidth: true; placeholderText: "(125 + 75) * 1.21"; text: NotebookData.expression; onTextEdited: NotebookData.expression = text; onAccepted: NotebookData.calculate() }
             Rectangle {
@@ -265,12 +275,12 @@ PanelWindow {
             }
             UiLabel { visible: NotebookData.calcError !== ""; text: NotebookData.calcError; Layout.fillWidth: true; wrapMode: Text.Wrap; color: Colors.red; font.pixelSize: Shared.DesktopStyle.px(12) }
             RowLayout {
-                UiButton { text: "Calculate"; glyph: "\u{F1EC}"; selected: true; onClicked: NotebookData.calculate() }
+                UiButton { text: "Calculate"; glyph: "\u{F00EC}"; selected: true; onClicked: NotebookData.calculate() }
                 UiButton { text: "Copy"; enabled: NotebookData.result !== ""; onClicked: NotebookData.call({op:"copy",text:NotebookData.result}) }
             }
             UiLabel { text: "+  −  ×  ÷  %  ^  ·  sqrt()  abs()  pi  e"; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(12) }
             ListView {
-                Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: Shared.DesktopStyle.spaceUnit * 2
+                Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: Shared.DesktopStyle.space2
                 model: NotebookData.history
                 delegate: UiButton {
                     required property var modelData

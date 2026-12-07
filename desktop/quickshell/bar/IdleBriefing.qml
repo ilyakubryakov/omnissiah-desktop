@@ -8,8 +8,15 @@ RowLayout {
     id: root
     required property var barWindow
     property real availableWidth: 1920
+    property bool showAi: true
+    property bool quiet: false
+    property bool expanded: true
+    function quietMeters(meters) {
+        const top = root.usageLevels.reduce((best, u, i) => u.used > root.usageLevels[best].used ? i : best, 0)
+        return meters.filter((m, i) => i === top || root.rank(root.usageLevels[i].level) >= 2)
+    }
     implicitHeight: PanelStyle.barHeight
-    spacing: Shared.DesktopStyle.px(2)
+    spacing: Shared.DesktopStyle.gapHair
     Layout.fillHeight: true
 
     function rank(level) { return { bad: 3, warn: 2, stale: 1 }[level] || 0 }
@@ -22,28 +29,38 @@ RowLayout {
         const data = PanelBriefing.provider(p.id)
         const limit = PanelBriefing.tightest(data)
         const stale = PanelBriefing.usageStale(data)
-        const used = limit ? limit.usedPercent : -1
-        return { used: used, stale: stale, level: used >= 95 ? 'bad' : used >= 80 ? 'warn' : stale || !limit ? 'stale' : 'ok' }
+        const used = !stale && limit ? limit.usedPercent : -1
+        return { used: used, level: used < 0 ? 'stale' : used >= 95 ? 'bad' : used >= 80 ? 'warn' : 'ok' }
     })
     readonly property real usageMax: usageLevels.reduce((m, u) => Math.max(m, u.used), -1)
     readonly property string usageLevel: usageLevels.reduce((w, u) => rank(u.level) > rank(w) ? u.level : w, 'ok')
 
-    onVisibleChanged: if (!visible) aiPopup.dismiss()
-
     component Divider: Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Colors.selection }
 
+    Loader {
+        id: aiLoader
+        active: root.showAi; visible: active
+        Layout.fillHeight: true
+        sourceComponent: aiChip
+    }
+    Component {
+        id: aiChip
     StatusChip {
         id: aiSeg
-        meters: PanelBriefing.chipProviders.map((p, i) => {
+        onVisibleChanged: { PanelBriefing.watch("ai", aiSeg, visible); if (!visible) aiPopup.dismiss() }
+        Component.onCompleted: PanelBriefing.watch("ai", aiSeg, visible)
+        Component.onDestruction: PanelBriefing.watch("ai", aiSeg, false)
+        readonly property var allMeters: PanelBriefing.chipProviders.map((p, i) => {
             const u = root.usageLevels[i]
             return { glyph: p.glyph, value: u.used >= 0 ? Math.round(u.used) + '%' : '--', fill: Math.max(0, u.used) / 100,
                 color: u.level === 'ok' ? Colors.foreground : root.levelColor(u.level) }
         })
-        Accessible.name: 'AI usage ' + meters.map((m, i) => PanelBriefing.chipProviders[i].label + ' ' + m.value).join(', ')
+        meters: root.quiet ? root.quietMeters(allMeters) : allMeters
+        Accessible.name: 'AI usage ' + allMeters.map((m, i) => PanelBriefing.chipProviders[i].label + ' ' + m.value).join(', ')
         onClicked: aiPopup.togglePinned()
         BarPopup {
             id: aiPopup
-            anchorItem: aiSeg; barWindow: root.barWindow; above: true; cardWidth: Shared.DesktopStyle.px(420)
+            anchorItem: aiSeg; barWindow: root.barWindow; above: root.barWindow.edge === "bottom"; cardWidth: Shared.DesktopStyle.cardDefault
             triggerHovered: root.visible && aiSeg.hovered
             CardHeader { glyph: '\u{F0674}'; title: 'AI usage'; note: 'Limits and local usage' }
             Flickable {
@@ -63,11 +80,11 @@ RowLayout {
                     required property int index
                     readonly property var usageData: PanelBriefing.provider(modelData.id)
                     readonly property bool stale: PanelBriefing.usageStale(usageData)
-                    Layout.fillWidth: true; spacing: Shared.DesktopStyle.spaceUnit * 2
+                    Layout.fillWidth: true; spacing: Shared.DesktopStyle.space2
                     Divider { visible: usageBlock.index > 0 }
                     RowLayout {
-                        Layout.fillWidth: true; spacing: Shared.DesktopStyle.spaceUnit * 2
-                        Text { text: usageBlock.modelData.glyph; font.family: Colors.iconFont; font.pixelSize: Shared.DesktopStyle.px(17); color: Colors.foreground }
+                        Layout.fillWidth: true; spacing: Shared.DesktopStyle.space2
+                        Text { text: usageBlock.modelData.glyph; font.family: Colors.iconFont; font.pixelSize: Shared.DesktopStyle.iconSmall; color: Colors.foreground }
                         UiLabel { text: usageBlock.modelData.label; font.pixelSize: Shared.DesktopStyle.px(15); font.weight: Font.DemiBold; Layout.fillWidth: true }
                         UiLabel {
                             text: usageBlock.usageData.error || (usageBlock.stale ? 'Waiting for fresh limits' : 'Checked ' + PanelBriefing.stamp(usageBlock.usageData))
@@ -96,7 +113,7 @@ RowLayout {
                         ColumnLayout {
                             id: quotaRow
                             required property var modelData
-                            Layout.fillWidth: true; spacing: Shared.DesktopStyle.spaceUnit
+                            Layout.fillWidth: true; spacing: Shared.DesktopStyle.space1
                             readonly property color meterColor: usageBlock.stale ? Colors.dim : modelData.usedPercent >= 95 ? Colors.red
                                 : modelData.usedPercent >= 80 ? Colors.yellow : Colors.accent
                             RowLayout {
@@ -109,7 +126,7 @@ RowLayout {
                                 UiLabel { text: Math.round(quotaRow.modelData.usedPercent) + '% used'; color: quotaRow.meterColor; font.pixelSize: Shared.DesktopStyle.px(13) }
                             }
                             Rectangle {
-                                Layout.fillWidth: true; implicitHeight: Shared.DesktopStyle.px(5); radius: Shared.DesktopStyle.px(5) / 2; color: Colors.selection
+                                Layout.fillWidth: true; implicitHeight: Shared.DesktopStyle.px(5); radius: Shared.DesktopStyle.radiusBadge; color: Colors.selection
                                 Rectangle {
                                     height: parent.height; radius: parent.radius
                                     width: parent.width * Math.max(0, Math.min(1, quotaRow.modelData.usedPercent / 100))
@@ -136,10 +153,10 @@ RowLayout {
             UiLabel {
                 Layout.fillWidth: true; font.pixelSize: Shared.DesktopStyle.px(10); color: Colors.dim
                 text: 'Bar shows the most-used quota · refreshed every 2 min while idle.\n'
-                    + 'Codex: CLI sign-in, read-only App Server RPC · Claude: Code sign-in, usage endpoint; no AI requests'
+                    + 'Codex: CLI sign-in, read-only App Server RPC · Claude: Code sign-in, usage endpoint · Antigravity: agy /usage; no AI requests'
                 wrapMode: Text.Wrap
             }
         }
     }
-
+    }
 }

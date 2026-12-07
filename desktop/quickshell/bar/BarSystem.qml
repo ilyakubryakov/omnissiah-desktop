@@ -6,26 +6,32 @@ import "../shared" as Shared
 RowLayout {
     id: root
     required property var barWindow
+    property bool quiet: false
+    property bool expanded: true
+    layoutDirection: quiet ? Qt.RightToLeft : Qt.LeftToRight
     implicitHeight: PanelStyle.barHeight
-    spacing: Shared.DesktopStyle.px(2)
+    spacing: Shared.DesktopStyle.gapHair
     Layout.fillHeight: true
+
 
     StatusChip {
         id: doctorSeg
-        glyph: "\u{F1663}"
-        badge: DoctorData.report.level === "fail" ? Colors.statusUrgent
-            : DoctorData.issues.length ? Colors.statusWarning : "transparent"
-        Accessible.name: "Doctor · " + DoctorData.label
+        readonly property string level: DoctorData.level
+        readonly property string doctorGlyph: ({ok: "\u{F1663}", warn: "\u{F04D9}", fail: "\u{F0BC6}"})[level] || "\u{F14C7}"
+        readonly property color tone: level === 'fail' ? Colors.red : level === 'warn' ? Colors.yellow : level === 'ok' ? Colors.green : Colors.muted
+        glyph: doctorGlyph
+        value: level === 'stale' || level === 'unknown' ? '?' : DoctorData.issues.length > 0 ? String(DoctorData.issues.length) : ''
+        valueColor: tone
+        badge: level === 'fail' || level === 'warn' ? tone : 'transparent'
+        Accessible.name: 'OniNix Doctor ' + (!DoctorData.known ? 'not checked yet' : DoctorData.issues.length ? DoctorData.issues.length + ' issues' : level)
         onClicked: doctorPopup.togglePinned()
-
         BarPopup {
             id: doctorPopup
-            anchorItem: doctorSeg; barWindow: root.barWindow; above: true
+            anchorItem: doctorSeg; barWindow: root.barWindow; above: root.barWindow.edge === "bottom"; cardWidth: Shared.DesktopStyle.cardDefault
             triggerHovered: doctorSeg.hovered
-            cardWidth: Shared.DesktopStyle.px(500)
             DoctorCard {
                 Layout.fillWidth: true
-                maxHeight: (root.barWindow.screen ? root.barWindow.screen.height : Shared.DesktopStyle.px(1080)) * 0.6
+                maxHeight: (root.barWindow.screen ? root.barWindow.screen.height : Shared.DesktopStyle.px(720)) * 0.48
                 onRepairRequested: doctorPopup.dismiss()
             }
         }
@@ -35,6 +41,8 @@ RowLayout {
         id: updatesSeg
         readonly property var updates: Shared.UpdatesData
         readonly property string level: updates.level
+        readonly property bool attention: level === 'due' || level === 'error' || (updates.unreachable || []).length > 0
+        visible: !root.quiet || root.expanded || attention
         glyph: '\u{F06B0}'
         value: level === 'stale' ? '?' : level === 'checking' ? '…' : ''
         valueColor: Colors.muted
@@ -44,21 +52,9 @@ RowLayout {
         onClicked: updatesPopup.togglePinned()
         BarPopup {
             id: updatesPopup
-            anchorItem: updatesSeg; barWindow: root.barWindow; above: true; cardWidth: Shared.DesktopStyle.px(500)
+            anchorItem: updatesSeg; barWindow: root.barWindow; above: root.barWindow.edge === "bottom"; cardWidth: Shared.DesktopStyle.cardWide
             triggerHovered: updatesSeg.hovered
-            UpdatesCard {
-                Layout.fillWidth: true
-                maxHeight: (root.barWindow.screen ? root.barWindow.screen.height : Shared.DesktopStyle.px(1080)) * 0.6
-                onUpdateRequested: {
-                    updatesPopup.dismiss()
-                    updatesSeg.updates.launch()
-                }
-            }
+            UpdatesCard { Layout.fillWidth: true; maxHeight: (root.barWindow.screen ? root.barWindow.screen.height : Shared.DesktopStyle.px(1080)) * 0.6 }
         }
-    }
-
-    Rectangle {
-        Layout.alignment: Qt.AlignVCenter; Layout.leftMargin: Shared.DesktopStyle.px(6); Layout.rightMargin: Shared.DesktopStyle.px(6)
-        implicitWidth: 1; implicitHeight: Shared.DesktopStyle.px(12); color: Colors.dim
     }
 }

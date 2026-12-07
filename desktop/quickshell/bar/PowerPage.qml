@@ -4,12 +4,14 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
 import "../shared" as Shared
+import "BarItemsLogic.js" as Items
 
 ColumnLayout {
     id: root
-    spacing: Shared.DesktopStyle.px(20)
+    spacing: Shared.DesktopStyle.space6
     readonly property bool laptop: Quickshell.env("ONINIX_LAPTOP") === "1"
-    readonly property var brightness: (DesktopData.controls.laptop || {}).brightness
+    readonly property bool powerChip: Items.powerChipPlaced(ShellPrefs.layouts, "primary", ShellLayout.isDock)
+    readonly property bool keepAwake: StatusState.awake
     readonly property var idleChoices: [0, 1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120]
     function idleLabel(m) {
         return m === 0 ? "Never" : m < 60 ? m + " min" : (m / 60) + " h";
@@ -20,22 +22,22 @@ ColumnLayout {
 
     SettingsGroup {
         title: "Power and idle"
-        footer: DesktopData.controls.awake ? "Keep awake is active: automatic lock, screen off and sleep are paused."
+        footer: root.keepAwake ? "Keep awake is active: automatic lock, screen off and sleep are paused."
             : "Screen off keeps apps running. Move the mouse or press a key to wake the displays."
         SettingsRow {
             title: "Keep awake"
-            subtitle: "Pauses automatic lock, screen off and sleep"
-            UiButton {
-                text: DesktopData.controls.awake ? "On" : "Off"
-                selected: !!DesktopData.controls.awake
-                onClicked: StatusState.toggleAwake()
-            }
+            subtitle: "Pauses automatic lock, screen off and sleep. Switch it in the Control Center."
+            UiLabel { text: root.keepAwake ? "On" : "Off"; color: root.keepAwake ? Colors.onText : Colors.muted }
         }
         SettingsRow {
-            title: "Lock screen"
-            UiButton {
-                text: "Lock now"
-                onClicked: root.launch(["loginctl", "lock-session"])
+            visible: !root.powerChip
+            stacked: true
+            title: "Session"
+            subtitle: "The power chip is hidden with its panel group, so the session card is here."
+            Loader {
+                Layout.fillWidth: true
+                active: !root.powerChip
+                sourceComponent: PowerMenu { active: true }
             }
         }
         SettingsRow {
@@ -45,20 +47,12 @@ ColumnLayout {
                 onClicked: root.launch(["sh", "-c", "sleep 1; hyprctl eval 'hl.dispatch(hl.dsp.dpms({ action = \"disable\" }))'"])
             }
         }
-        SettingsRow {
-            title: "Power menu"
-            subtitle: "Log out, restart or shut down"
-            UiButton {
-                text: "Open…"
-                onClicked: root.launch([Quickshell.env("ONINIX_SHARE") + "/hypr/scripts/power-menu.sh"])
-            }
-        }
     }
 
     SettingsGroup {
         visible: !!DesktopData.settings.idle
         title: "Lock and sleep"
-        footer: "Timeouts count from your last activity and are saved for this machine. Never disables only that timer. Keep awake pauses all three. Meta+L, closing the lid and sleep still lock at once."
+        footer: "Timeouts count from your last activity and are saved for this machine. Never disables only that timer. Keep awake pauses all three. Super+L, closing the lid and sleep still lock at once. Lock, restart and shut down are in the session card at the bottom-right corner."
         Repeater {
             model: [["lock", "Lock screen after"], ["screen", "Turn off display after"], ["suspend", "Suspend after"]]
             SettingsRow {
@@ -107,22 +101,21 @@ ColumnLayout {
         SettingsRow {
             title: "Brightness"
             RowLayout {
-                spacing: Shared.DesktopStyle.px(8)
+                spacing: Shared.DesktopStyle.space2
                 UiSlider {
                     id: powerBrightness
                     Layout.preferredWidth: Shared.DesktopStyle.px(250)
                     from: 5; to: 100; stepSize: 1
-                    tint: Colors.yellow
-                    value: DesktopData.brightnessTarget >= 0 ? DesktopData.brightnessTarget : root.brightness ?? 5
-                    visible: root.brightness != null
+                    value: DesktopData.brightnessTarget >= 0 ? DesktopData.brightnessTarget : (DesktopData.controls.laptop || {}).brightness ?? 50
+                    enabled: (DesktopData.controls.laptop || {}).brightness != null
                     Accessible.name: "Display brightness"
                     onMoved: DesktopData.setBrightness(Math.round(value))
                 }
                 UiLabel {
-                    Layout.preferredWidth: root.brightness == null ? implicitWidth : Shared.DesktopStyle.px(46)
+                    Layout.preferredWidth: Shared.DesktopStyle.px(46)
                     horizontalAlignment: Text.AlignRight
                     color: Colors.muted
-                    text: root.brightness == null ? "Unavailable" : Math.round(powerBrightness.value) + "%"
+                    text: Math.round(powerBrightness.value) + "%"
                 }
             }
         }

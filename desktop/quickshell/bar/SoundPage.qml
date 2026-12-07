@@ -8,7 +8,7 @@ import "../shared" as Shared
 ColumnLayout {
     id: root
     property bool studioExpanded: false
-    spacing: Shared.DesktopStyle.px(20)
+    spacing: Shared.DesktopStyle.space6
     readonly property int sliderWidth: Shared.DesktopStyle.px(300)
     readonly property var nodes: Pipewire.nodes.values.filter(n => n.audio)
     PwObjectTracker {
@@ -41,25 +41,28 @@ ColumnLayout {
     component VolumeControl: RowLayout {
         id: volume
         required property var node
-        spacing: Shared.DesktopStyle.px(8)
+        readonly property var audio: node?.audio ?? null
+        spacing: Shared.DesktopStyle.space2
         UiSlider {
             Layout.preferredWidth: root.sliderWidth - Shared.DesktopStyle.px(52)
             from: 0; to: 1; stepSize: 0.01
-            value: volume.node.audio.volume
-            tint: volume.node.audio.muted ? Colors.muted : Colors.accent
-            onMoved: volume.node.audio.volume = value
-            Accessible.name: "Volume " + volume.node.description
+            value: volume.audio?.volume ?? 0
+            enabled: !!volume.audio
+            tint: volume.audio?.muted ? Colors.muted : Colors.accent
+            onMoved: if (volume.audio) volume.audio.volume = value
+            Accessible.name: "Volume " + (volume.node?.description || "")
         }
         UiLabel {
             Layout.preferredWidth: Shared.DesktopStyle.px(46)
             horizontalAlignment: Text.AlignRight
-            text: Math.round(volume.node.audio.volume * 100) + "%"
+            text: volume.audio ? Math.round(volume.audio.volume * 100) + "%" : "—"
             color: Colors.muted
         }
         UiButton {
-            text: volume.node.audio.muted ? "Muted" : "Mute"
-            selected: volume.node.audio.muted
-            onClicked: volume.node.audio.muted = !volume.node.audio.muted
+            enabled: !!volume.audio
+            text: volume.audio?.muted ? "Muted" : "Mute"
+            selected: !!volume.audio?.muted
+            onClicked: if (volume.audio) volume.audio.muted = !volume.audio.muted
         }
     }
 
@@ -68,6 +71,11 @@ ColumnLayout {
         SettingsRow {
             title: "Output device"
             DevicePicker { input: false }
+        }
+        SettingsRow {
+            title: "System sounds"
+            subtitle: "Event and notification beeps; music and apps are not affected"
+            SystemSoundsButton {}
         }
         SettingsRow {
             visible: !!Pipewire.defaultAudioSink
@@ -118,7 +126,7 @@ ColumnLayout {
         SettingsRow {
             title: "Studio tools"
             UiButton {
-                glyph: "\u{F001}"
+                glyph: "\u{F075A}"
                 text: root.studioExpanded ? "Collapse" : "Show"
                 selected: root.studioExpanded
                 onClicked: root.studioExpanded = !root.studioExpanded

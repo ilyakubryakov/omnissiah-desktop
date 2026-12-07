@@ -17,12 +17,11 @@ ColumnLayout {
         : cal.stale ? "Sync is overdue · showing saved events"
         : cal.broken.length ? "Sync failed: " + cal.broken.join(", ") + " · saved events"
         : ""
-    spacing: Shared.DesktopStyle.px(10)
+    spacing: Shared.DesktopStyle.space3
     SystemClock { id: clock; precision: SystemClock.Minutes }
-    RowLayout {
-        Layout.fillWidth: true
-        UiLabel { text: "UP NEXT"; color: Colors.accent; font.pixelSize: Shared.DesktopStyle.px(11); font.letterSpacing: Shared.DesktopStyle.px(2); Layout.fillWidth: true }
-        UiButton { text: "Calendar ›"; onClicked: root.calendarRequested() }
+    CardHeader {
+        glyph: "\u{F00F0}"; title: "Up next"
+        UiButton { subtle: true; size: "small"; text: "Calendar"; glyph: "\u{F0142}"; onClicked: root.calendarRequested() }
     }
     UiLabel {
         visible: root.status !== ""; text: root.status; color: Colors.yellow

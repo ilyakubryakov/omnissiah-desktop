@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Mpris
+import "../shared" as Shared
 
 Singleton {
     id: root
@@ -11,10 +12,18 @@ Singleton {
         return ps.find(p => p.playbackState === MprisPlaybackState.Playing)
             || ps.find(p => p.playbackState === MprisPlaybackState.Paused) || null
     }
-    property bool preferBriefing: true
-    onPlayerChanged: if (!player) preferBriefing = true
-    function toggleView() { if (player) preferBriefing = !preferBriefing }
-    readonly property bool active: player === null || preferBriefing
+    readonly property bool active: Shared.PowerState.screenOn
+    property var viewers: ({ai: []})
+    function watch(kind, viewer, active) {
+        const current = viewers[kind] || []
+        if (current.includes(viewer) === active) return
+        const next = Object.assign({}, viewers)
+        next[kind] = current.filter(item => item !== viewer)
+        if (active) next[kind].push(viewer)
+        viewers = next
+        if (active && next[kind].length === 1) refresh()
+    }
+    function wanted(kind) { return active && (viewers[kind] || []).length > 0 }
     property var usage: []
     property double clock: Date.now() / 1000
     readonly property var providers: [
@@ -22,7 +31,6 @@ Singleton {
         { id: 'claude', label: 'Claude', glyph: '\u{EC82}' },
         { id: 'opencode', label: 'OpenCode', glyph: '\u{F0121}' },
         { id: 'ollama', label: 'Ollama', glyph: '\u{F06A9}' },
-        { id: 'google', label: 'Google agents', glyph: '\u{F0D5}' }
     ]
     readonly property var chipProviders: providers.slice(0, 2)
     function provider(id) { return usage.find(p => p.id === id) || {} }
@@ -49,12 +57,13 @@ Singleton {
     function stale(data, seconds) { return !data.updatedAt || data.stale === true || clock - data.updatedAt > seconds }
     function stamp(data) { return data.updatedAt ? Qt.formatDateTime(new Date(data.updatedAt * 1000), 'dd MMM HH:mm') : 'Not checked yet' }
     function refresh() {
-        if (!usageFetch.running) usageFetch.running = true
+        if (wanted("ai") && !usageFetch.running) usageFetch.running = true
+        if (wanted("backups") && !backupFetch.running) backupFetch.running = true
     }
     onActiveChanged: if (active) refresh()
     Component.onCompleted: if (active) refresh()
-    Timer { interval: 30000; running: true; repeat: true; onTriggered: root.clock = Date.now() / 1000 }
-    Timer { interval: 120000; running: root.active; repeat: true; onTriggered: if (!usageFetch.running) usageFetch.running = true }
+    Timer { interval: 30000; running: root.active; repeat: true; onTriggered: root.clock = Date.now() / 1000 }
+    Timer { interval: 120000; running: root.wanted("ai"); repeat: true; onTriggered: if (!usageFetch.running) usageFetch.running = true }
     Process {
         id: usageFetch
         command: ['oninix-briefing', 'ai']

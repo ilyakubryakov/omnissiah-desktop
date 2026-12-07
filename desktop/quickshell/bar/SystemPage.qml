@@ -5,33 +5,27 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import "../shared" as Shared
+import "BarItemsLogic.js" as Items
 
 ColumnLayout {
     id: root
-    spacing: Shared.DesktopStyle.px(20)
+    spacing: Shared.DesktopStyle.space6
     property string tab: "general"
     readonly property bool laptop: Quickshell.env("ONINIX_LAPTOP") === "1"
-    readonly property int sliderWidth: Shared.DesktopStyle.px(300)
+    readonly property bool stationChips: Items.stationGroupPlaced(ShellPrefs.layouts, "primary", ShellLayout.isDock)
     function launch(command) {
         Qt.callLater(() => Quickshell.execDetached(command));
     }
     function gib(bytes) {
         return (bytes / 1073741824).toFixed(0);
     }
-    readonly property var targetTabs: ({ "Doctor": "general", "NixOS": "software", "Local AI": "software", "Voice and machine spirit": "software" })
+    readonly property var targetTabs: ({ "NixOS": "software", "Doctor": "general", "Voice and machine spirit": "software" })
     function reveal(target) {
         const next = targetTabs[target]
         if (!next || root.tab === next) return false
         root.tab = next
         return true
     }
-    component TimeField: TextField {
-        Layout.preferredWidth: Shared.DesktopStyle.px(80)
-        inputMask: "99:99"
-        color: Colors.foreground
-        background: Rectangle { radius: Shared.DesktopStyle.radiusSmall; color: Colors.background; border.width: 1; border.color: Colors.selection }
-    }
-
     Segmented {
         Layout.alignment: Qt.AlignHCenter
         model: [{id: "general", title: "General"}, {id: "software", title: "Software"}]
@@ -43,6 +37,19 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: root.tab === "general"
     }
+    Loader {
+        Layout.fillWidth: true
+        active: !root.stationChips
+        visible: active && root.tab === "general"
+        sourceComponent: SettingsGroup {
+            title: "System updates"
+            SettingsRow {
+                stacked: true
+                UpdatesCard { Layout.fillWidth: true }
+            }
+        }
+    }
+
 
     SettingsGroup {
         id: tzGroup
@@ -86,58 +93,6 @@ ColumnLayout {
         }
     }
 
-    SettingsGroup {
-        id: nightGroup
-        readonly property var nl: (DesktopData.settings || {}).nightlight || null
-        property bool custom: !!nl && nl.from !== ""
-        visible: root.tab === "general" && nl !== null
-        title: "Night light"
-        SettingsRow {
-            title: "Night light"
-            UiButton {
-                glyph: "\u{F0EB}"
-                text: DesktopData.controls.nightlight ? "On" : "Off"
-                selected: !!DesktopData.controls.nightlight
-                enabled: !DesktopData.busy
-                onClicked: DesktopData.act("nightlight")
-            }
-        }
-        SettingsRow {
-            title: "Schedule"
-            Segmented {
-                model: [{id: "sun", title: "Sunset to sunrise"}, {id: "custom", title: "Custom hours"}]
-                current: nightGroup.custom ? "custom" : "sun"
-                enabled: !DesktopData.busy
-                onChosen: id => {
-                    if (id === "custom") nightGroup.custom = true;
-                    else { nightGroup.custom = false; DesktopData.act("nightlight-set", [String(nightGroup.nl.kelvin), "", ""]); }
-                }
-            }
-        }
-        SettingsRow {
-            visible: nightGroup.custom
-            title: "Hours"
-            UiLabel { text: "From" }
-            TimeField { id: nightFrom; text: nightGroup.nl && nightGroup.nl.from ? nightGroup.nl.from : "22:00" }
-            UiLabel { text: "to" }
-            TimeField { id: nightTo; text: nightGroup.nl && nightGroup.nl.to ? nightGroup.nl.to : "07:00" }
-            UiButton {
-                text: "Apply"
-                enabled: !DesktopData.busy
-                onClicked: DesktopData.act("nightlight-set", [String(nightGroup.nl.kelvin), nightFrom.text, nightTo.text])
-            }
-        }
-        SettingsRow {
-            title: "Warmth"
-            SettingSlider {
-                Layout.preferredWidth: root.sliderWidth
-                from: 2500; to: 6000; stepSize: 100
-                value: nightGroup.nl ? nightGroup.nl.kelvin : 4000
-                format: v => Math.round(v) + " K"
-                onCommitted: v => DesktopData.act("nightlight-set", [String(Math.round(v)), nightGroup.nl.from, nightGroup.nl.to])
-            }
-        }
-    }
 
     SettingsGroup {
         id: nixGroup
@@ -150,7 +105,7 @@ ColumnLayout {
             subtitle: nixGroup.sys ? "Generation " + nixGroup.sys.generation + " of " + nixGroup.sys.generations
                 + " · built " + Qt.formatDateTime(new Date(nixGroup.sys.built * 1000), "d MMM, HH:mm") : ""
             UiButton {
-                glyph: "\u{F1C0}"
+                glyph: "\u{F01BC}"
                 text: "Clean old generations…"
                 onClicked: root.launch(["kitty", "--title", "Nix cleanup", "sh", "-c",
                     "sudo nix-collect-garbage --delete-older-than 14d; echo; read -r -p 'Done. Press Enter to close. ' _"])
@@ -183,6 +138,8 @@ ColumnLayout {
             }
         }
     }
+
+
 
     SettingsGroup {
         id: voiceGroup
@@ -225,54 +182,16 @@ ColumnLayout {
                 onClicked: root.launch(["kitty", "--class", "oninix-spirit", "--title", "Machine spirit", "sh", "-c", "oninix-spirit undo; read -r -p 'Press Enter to close ' _"])
             }
         }
-        Process {
-            id: agentStatus
-            property var state: ({})
-            command: ["oninix-spirit", "status"]
-            running: root.tab === "software"
-            stdout: StdioCollector { onStreamFinished: { try { agentStatus.state = JSON.parse(text) } catch (_) {} } }
-        }
-        Timer { interval: 5000; repeat: true; running: root.tab === "software"; onTriggered: if (!agentStatus.running) agentStatus.running = true }
-        Repeater {
-            model: [{id: "claude", title: "Claude Code", login: "claude auth login"}, {id: "codex", title: "Codex", login: "codex login"}]
-            SettingsRow {
-                id: agentRow
-                required property var modelData
-                readonly property var info: agentStatus.state[modelData.id] || ({})
-                title: modelData.title
-                subtitle: !info.installed ? "Not installed. Tick the AI set or ask for it."
-                    : info.signedIn ? "Signed in" + (agentStatus.state.agent === modelData.id ? " · the machine spirit uses it" : "")
-                    : "Not signed in. Your own account, your own subscription."
-                UiButton {
-                    visible: !!agentRow.info.installed
-                    text: agentRow.info.signedIn ? "Sign in again" : "Sign in…"
-                    onClicked: root.launch(["kitty", "--title", agentRow.modelData.title + " sign in", "sh", "-c", agentRow.modelData.login + "; read -r -p 'Press Enter to close ' _"])
-                }
-                UiButton {
-                    visible: !!agentRow.info.installed && !!agentRow.info.signedIn
-                    text: agentStatus.state.agent === agentRow.modelData.id ? "In use" : "Use for the spirit"
-                    selected: agentStatus.state.agent === agentRow.modelData.id
-                    onClicked: { Quickshell.execDetached(["oninix-spirit", "use", agentRow.modelData.id]); agentStatus.running = true }
-                }
+        SettingsRow {
+            title: "Agent accounts"
+            subtitle: "Manage sign-in, usage and the default agent."
+            UiButton {
+                text: "Open Agents"
+                onClicked: DesktopData.controlTab = "agents"
             }
         }
     }
 
-    Loader {
-        Layout.fillWidth: true
-        active: !root.laptop
-        visible: root.tab === "software" && !root.laptop
-        sourceComponent: SettingsGroup {
-            title: "Local AI"
-            SettingsRow {
-                title: "Ollama"
-                UiButton {
-                    text: "AI actions…"
-                    onClicked: root.launch(["oninix-launcher", "--show-actions"])
-                }
-            }
-        }
-    }
 
     UiLabel {
         visible: root.tab === "general" && root.laptop

@@ -5,6 +5,7 @@ import Quickshell.Hyprland
 import Quickshell.Services.Mpris
 import "../shared" as Shared
 import "CalendarLogic.js" as Logic
+import "MusicVizLogic.js" as Viz
 
 RowLayout {
     id: bar
@@ -15,9 +16,8 @@ RowLayout {
     required property var barWindow
     signal openCalendar()
     readonly property var player: PanelBriefing.player
-    readonly property bool playing: player !== null
-    readonly property bool showMedia: playing && !PanelBriefing.preferBriefing
-    onShowMediaChanged: if (!showMedia) playerPopup.dismiss()
+    readonly property bool playing: Viz.trackChipShown(player !== null,
+        player !== null && player.playbackState === MprisPlaybackState.Playing, playerPopup.opened)
     onPlayerChanged: if (!player) playerPopup.dismiss()
 
     property double now: Date.now()
@@ -30,51 +30,19 @@ RowLayout {
     }
     readonly property int meetingIn: meeting ? Math.ceil((Date.parse(meeting.s) - now) / 60000) : 0
 
-        spacing: Shared.DesktopStyle.spaceUnit * 2
+    spacing: 0
 
-        TapHandler { acceptedButtons: Qt.RightButton; onTapped: PanelBriefing.toggleView() }
-
-        BarSystem { barWindow: bar.barWindow }
-
-        Item {
-            visible: bar.playing
-            implicitWidth: Shared.DesktopStyle.px(14); implicitHeight: PanelStyle.barHeight
-            Layout.fillHeight: true
-            Column {
-                anchors.centerIn: parent
-                spacing: Shared.DesktopStyle.spaceUnit
-                Repeater {
-                    model: [true, false]
-                    Rectangle {
-                        required property bool modelData
-                        width: Shared.DesktopStyle.px(5); height: Shared.DesktopStyle.px(5); radius: Shared.DesktopStyle.px(5) / 2
-                        color: ShellLayout.buttonColor("media")
-                        opacity: modelData === bar.showMedia ? 1 : 0.3
-                        Behavior on opacity { NumberAnimation { duration: Shared.DesktopStyle.fast } }
-                    }
-                }
-            }
-            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: PanelBriefing.toggleView() }
-            BarToolTip { target: parent; shown: pagerHover.hovered; text: bar.showMedia ? "Show briefing · right-click" : "Show the player · right-click" }
-            HoverHandler { id: pagerHover }
-        }
-
-        IdleBriefing {
-            visible: !bar.showMedia
-            barWindow: bar.barWindow
-            availableWidth: bar.availableWidth
-        }
-
+    BarCluster {
+        id: musicCluster
         Seg {
             id: track
-            visible: bar.showMedia
+            visible: bar.playing
             maximumLabelWidth: Math.max(Shared.DesktopStyle.px(100), bar.availableWidth * 0.2)
             readonly property bool paused: bar.player && bar.player.playbackState === MprisPlaybackState.Paused
             glyph: paused ? "\u{F03E4}" : "\u{F075A}"
             tint: paused ? Colors.muted : Colors.foreground
             label: bar.player ? [bar.player.trackArtist, bar.player.trackTitle].filter(s => s).join(" - ") : ""
             onClicked: playerPopup.togglePinned()
-            onRightClicked: PanelBriefing.toggleView()
             onMiddleClicked: if (bar.player && bar.player.canTogglePlaying) bar.player.togglePlaying()
             BarPopup {
                 id: playerPopup
@@ -88,36 +56,43 @@ RowLayout {
         }
 
         SpectrumBars {
-            visible: bar.showMedia
+            visible: bar.playing
             tone: ShellLayout.buttonColor("media")
-            Layout.rightMargin: Shared.DesktopStyle.spaceUnit
+            Layout.leftMargin: Shared.DesktopStyle.space1; Layout.rightMargin: Shared.DesktopStyle.space1
             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: playerPopup.togglePinned() }
         }
 
+        Seg { visible: bar.playing && MusicViz.available; glyph: "\u{F147D}"; toolTip: "Music visualizer"; onClicked: MusicViz.toggle() }
+
+    }
+
+    BarCluster {
         Seg {
             id: meetingSegment
             readonly property string when: bar.meetingIn <= 0 ? "Now"
                 : bar.meetingIn <= 60 ? "in " + bar.meetingIn + " min"
                 : bar.meeting ? Qt.formatTime(new Date(Date.parse(bar.meeting.s)), "HH:mm") : ""
             visible: bar.meeting !== null
-            sep: track.visible
             maximumLabelWidth: Math.max(Shared.DesktopStyle.px(120), bar.availableWidth * 0.16)
             glyph: "\u{F00F0}"
-            label: !bar.meeting ? "" : when
-            tint: bar.meetingIn <= 0 && bar.meetingIn > -5 ? Colors.red
+            label: !bar.meeting ? "" : bar.meeting.t ? when + " · " + bar.meeting.t.replace(/\s+/g, " ") : when
+            tint: bar.meetingIn <= 0 && bar.meetingIn > -5 ? Colors.statusUrgent
                 : bar.meetingIn > 0 && bar.meetingIn <= 10 ? Colors.accent
                 : bar.meetingIn <= 0 ? Colors.dim : Colors.foreground
             onClicked: meetingPopup.togglePinned()
-            onRightClicked: PanelBriefing.toggleView()
             BarPopup {
                 id: meetingPopup
                 anchorItem: meetingSegment
                 barWindow: bar.barWindow
                 triggerHovered: meetingSegment.hovered
                 above: bar.barWindow.edge === "bottom"
-                cardWidth: Shared.DesktopStyle.px(440)
                 tone: Colors.cyan
                 AgendaCard { Layout.fillWidth: true; cal: bar.cal; onCalendarRequested: { meetingPopup.dismiss(); bar.openCalendar() } }
             }
         }
     }
+
+    BarCluster {
+        WeatherChips { barWindow: bar.barWindow; roomy: !musicCluster.populated && bar.meeting === null }
+    }
+}

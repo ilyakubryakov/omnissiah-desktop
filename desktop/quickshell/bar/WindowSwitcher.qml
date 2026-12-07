@@ -63,6 +63,26 @@ PanelWindow {
         if (client && Hypr.clients.some(c => c.address === client.address))
             Qt.callLater(() => Minimized.show(client));
     }
+    function closeSelected() {
+        const client = windows[selected]
+        if (!client || !/^0x[0-9a-f]+$/i.test(client.address) || !Hypr.clients.some(c => c.address === client.address)) return
+        Hyprland.dispatch("hl.dsp.window.close({ window = " + JSON.stringify("address:" + client.address) + " })")
+    }
+    function syncClients() {
+        if (!opened) return
+        const addresses = new Set(Hypr.clients.map(c => c.address))
+        const remaining = windows.filter(c => addresses.has(c.address))
+        if (remaining.length === windows.length) return
+        const preceding = windows.slice(0, selected).filter(c => addresses.has(c.address)).length
+        windows = remaining
+        selected = Math.max(0, Math.min(preceding, windows.length - 1))
+        if (!windows.length) opened = false
+        else Qt.callLater(() => cards.positionViewAtIndex(root.selected, GridView.Contain))
+    }
+    Connections {
+        target: Hypr
+        function onClientsChanged() { root.syncClients() }
+    }
     IpcHandler {
         target: "switcher"
         function next(token: string): void {
@@ -79,8 +99,10 @@ PanelWindow {
         id: body
         anchors.fill: parent
         clip: true
-        radius: Shared.DesktopStyle.px(16)
-        color: Colors.background
+        radius: Shared.DesktopStyle.radiusCard
+        color: ShellLayout.glassPopups
+            ? Qt.rgba(Colors.background.r, Colors.background.g, Colors.background.b, 0.86)
+            : Colors.background
         border.color: Colors.accent
         border.width: 1
         focus: true
@@ -92,6 +114,12 @@ PanelWindow {
         Keys.onRightPressed: root.cycle(1)
         Keys.onUpPressed: root.cycle(-root.grid.columns)
         Keys.onDownPressed: root.cycle(root.grid.columns)
+        Keys.onPressed: event => {
+            if ((event.modifiers & Qt.AltModifier) && (event.key === Qt.Key_Q || event.key === Qt.Key_Delete)) {
+                if (!event.isAutoRepeat) root.closeSelected()
+                event.accepted = true
+            }
+        }
         Keys.onReleased: event => {
             if (event.key === Qt.Key_Alt)
                 root.accept();
@@ -104,10 +132,10 @@ PanelWindow {
                 Layout.fillWidth: true
                 wrapMode: Text.NoWrap
                 elide: Text.ElideRight
-                text: "APPLICATIONS · ALL WORKSPACES"
+                text: "Applications · all workspaces"
                 color: Colors.muted
-                font.letterSpacing: Shared.DesktopStyle.px(2)
-                font.pixelSize: Shared.DesktopStyle.px(12)
+                font.weight: Font.DemiBold
+                font.pixelSize: Shared.DesktopStyle.textSmall
             }
             GridView {
                 id: cards
@@ -127,7 +155,7 @@ PanelWindow {
                     width: Math.max(1, cards.cellWidth - Shared.DesktopStyle.px(10))
                     height: Math.max(1, cards.cellHeight - Shared.DesktopStyle.px(10))
                     clip: true
-                    radius: Shared.DesktopStyle.px(10)
+                    radius: Shared.DesktopStyle.radiusControl
                     color: index === root.selected ? Colors.selection : Colors.lightBackground
                     border.width: 1
                     border.color: index === root.selected ? Colors.accent : Colors.selection
@@ -179,7 +207,7 @@ PanelWindow {
                 Layout.fillWidth: true
                 wrapMode: Text.NoWrap
                 elide: Text.ElideRight
-                text: "Alt+Tab · next    Arrows · navigate    Release Alt · switch    Esc · cancel"
+                text: "Alt+Tab · next    Arrows · navigate    Release Alt · switch    Alt+Q / Del · close    Esc · cancel"
                 color: Colors.muted
                 font.pixelSize: Shared.DesktopStyle.px(11)
             }

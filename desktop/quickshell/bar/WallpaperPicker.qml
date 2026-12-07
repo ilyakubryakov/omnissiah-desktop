@@ -90,7 +90,7 @@ FloatingWindow {
             RowLayout {
                 Layout.fillWidth: true
                 UiLabel {
-                    text: "WALLPAPERS"; font.pixelSize: Shared.DesktopStyle.px(13); font.letterSpacing: Shared.DesktopStyle.px(3); color: Colors.accent; Layout.fillWidth: true
+                    text: "Wallpapers"; font.pixelSize: Shared.DesktopStyle.textHeadline; font.weight: Font.DemiBold; Layout.fillWidth: true
                     MouseArea { anchors.fill: parent; onPressed: root.startSystemMove() }
                 }
                 UiLabel { text: root.filtered.length + " images"; font.pixelSize: Shared.DesktopStyle.px(12); color: Colors.muted }
@@ -104,7 +104,7 @@ FloatingWindow {
                     text: root.directory
                     placeholderText: "Wallpaper folder"
                     color: Colors.foreground; selectionColor: Colors.accent
-                    background: Rectangle { color: Colors.lightBackground; radius: Shared.DesktopStyle.px(6); border.width: 1; border.color: directoryField.activeFocus ? Colors.accent : Colors.selection }
+                    background: Rectangle { color: Colors.lightBackground; radius: Shared.DesktopStyle.radiusBadge; border.width: 1; border.color: directoryField.activeFocus ? Colors.accent : Colors.selection }
                     enabled: !DesktopData.busy
                     onAccepted: if (text.trim()) root.act(["wallpaper-directory", text])
                 }
@@ -129,7 +129,7 @@ FloatingWindow {
                     Layout.preferredWidth: Shared.DesktopStyle.px(240)
                     placeholderText: "Search collection…"
                     color: Colors.foreground; selectionColor: Colors.accent
-                    background: Rectangle { color: Colors.lightBackground; radius: Shared.DesktopStyle.px(6); border.width: 1; border.color: search.activeFocus ? Colors.accent : Colors.selection }
+                    background: Rectangle { color: Colors.lightBackground; radius: Shared.DesktopStyle.radiusBadge; border.width: 1; border.color: search.activeFocus ? Colors.accent : Colors.selection }
                     onTextChanged: { grid.contentY = 0; previewDelay.restart() }
                 }
             }
@@ -166,7 +166,7 @@ FloatingWindow {
                     Keys.onReturnPressed: choose()
                     Keys.onSpacePressed: choose()
                     Rectangle {
-                        anchors.fill: parent; anchors.margins: Shared.DesktopStyle.px(6); radius: Shared.DesktopStyle.px(8)
+                        anchors.fill: parent; anchors.margins: Shared.DesktopStyle.px(6); radius: Shared.DesktopStyle.radiusControl
                         color: Colors.lightBackground
                         border.width: root.selected === card.modelData.path || card.activeFocus ? Shared.DesktopStyle.px(2) : 1
                         border.color: root.selected === card.modelData.path || card.activeFocus ? Colors.accent : Colors.selection

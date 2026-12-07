@@ -10,6 +10,8 @@ var values = {
   "muted": "#a68a6f",
   "bright": "#f3cba2",
   "accent": "#c1893e",
+  "shadow": "#000000",
+  "claudeBrand": "#d97757",
   "statusWarning": "#c1893e",
   "statusAvailable": "#8c9a62",
   "statusUrgent": "#b8473a",
@@ -18,7 +20,5 @@ var values = {
   "yellow": "#c1893e",
   "blue": "#7d93a1",
   "magenta": "#a9706f",
-  "cyan": "#7a9a8b",
-  "shadow": "#000000",
-  "claudeBrand": "#d97757"
+  "cyan": "#7a9a8b"
 }

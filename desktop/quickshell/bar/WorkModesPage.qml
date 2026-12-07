@@ -8,15 +8,15 @@ import "../shared" as Shared
 
 ColumnLayout {
     id: root
-    spacing: Shared.DesktopStyle.px(20)
+    spacing: Shared.DesktopStyle.space6
     property string selectedMode: "work"
     readonly property var nodes: Pipewire.nodes.values.filter(n => n.audio && !n.isStream)
     readonly property var bindings: ShellPrefs.devices[selectedMode] || ({})
     readonly property var definitions: [
-        {id: "work", title: "Work", glyph: "\uf0b1", detail: "Notifications on. Your normal night light and audio defaults."},
-        {id: "call", title: "Call", glyph: "\uf095", detail: "Do not disturb. Choose a microphone and output for meetings."},
-        {id: "game", title: "Game", glyph: "\uf11b", detail: "Use performance scheduling, pause local AI and notifications, disable night light and fullscreen Steam games. Normal restores the previous state."},
-        {id: "music", title: "Recording", glyph: "\uf001", detail: "Do not disturb and the low-latency Music audio profile."}
+        {id: "work", title: "Work", glyph: "\u{F00D6}", detail: "Notifications on. Your normal night light and audio defaults."},
+        {id: "call", title: "Call", glyph: "\u{F03F2}", detail: "Do not disturb. Choose a microphone and output for meetings."},
+        {id: "game", title: "Game", glyph: "\u{F0297}", detail: "Use performance scheduling, pause local AI and notifications, disable night light and fullscreen Steam games. Normal restores the previous state."},
+        {id: "music", title: "Recording", glyph: "\u{F075A}", detail: "Do not disturb and the low-latency Music audio profile."}
     ].filter(d => Quickshell.env("ONINIX_LAPTOP") !== "1" || !["game", "music"].includes(d.id))
     PwObjectTracker { objects: root.nodes }
     readonly property var selectedDefinition: root.definitions.find(d => d.id === root.selectedMode) || root.definitions[0]
@@ -43,9 +43,9 @@ ColumnLayout {
                 subtitle: modelData.detail
                 Rectangle {
                     implicitWidth: Shared.DesktopStyle.px(28); implicitHeight: implicitWidth
-                    radius: Shared.DesktopStyle.px(7)
+                    radius: Shared.DesktopStyle.radiusBadge
                     color: modeRow.running ? Colors.accent : Colors.selection
-                    Text { anchors.centerIn: parent; text: modeRow.modelData.glyph; color: modeRow.running ? Colors.background : Colors.foreground; font.family: Colors.iconFont; font.pixelSize: Shared.DesktopStyle.px(14) }
+                    Text { anchors.centerIn: parent; text: modeRow.modelData.glyph; color: modeRow.running ? Colors.background : Colors.foreground; font.family: Colors.iconFont; font.pixelSize: Shared.DesktopStyle.iconSmall }
                 }
                 UiButton { text: modeRow.chosen ? "Selected" : "Edit"; selected: modeRow.chosen; onClicked: root.selectedMode = modeRow.modelData.id }
             }

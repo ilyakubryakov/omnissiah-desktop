@@ -8,13 +8,13 @@ ComboBox {
     Layout.fillWidth: true
     implicitHeight: Shared.DesktopStyle.metrics.control_height
     font.family: Colors.textFont
-    font.pixelSize: Shared.DesktopStyle.px(13)
+    font.pixelSize: Shared.DesktopStyle.comboFontSize
     leftPadding: Shared.DesktopStyle.controlPadding
     background: Rectangle {
-        radius: Shared.DesktopStyle.radiusSmall
-        color: control.hovered || control.popup.visible ? Colors.selection : Colors.lightBackground
-        border.width: 1
-        border.color: control.activeFocus ? Colors.accent : Colors.selection
+        radius: Shared.DesktopStyle.radiusControl
+        color: Colors.surface
+        border.width: control.activeFocus ? Shared.DesktopStyle.focusWidth : Shared.DesktopStyle.stroke
+        border.color: control.activeFocus || control.popup.visible ? Colors.accent : Colors.outline
         Behavior on color { ColorAnimation { duration: Shared.DesktopStyle.fast } }
     }
     palette.button: Colors.selection

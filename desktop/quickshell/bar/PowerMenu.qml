@@ -52,7 +52,7 @@ ColumnLayout {
         }
         ColumnLayout {
             Layout.fillWidth: true; spacing: Shared.DesktopStyle.px(2)
-            UiLabel { text: "SESSION"; color: Colors.accent; font.pixelSize: Shared.DesktopStyle.px(11); font.letterSpacing: Shared.DesktopStyle.px(3) }
+            UiLabel { text: "Session"; font.pixelSize: Shared.DesktopStyle.textTitle; font.weight: Font.DemiBold }
             UiLabel {
                 text: [Quickshell.env("USER") + (root.host ? "@" + root.host : ""), root.uptimeText(root.uptime)].filter(s => s).join("  ·  ")
                 color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(12)
@@ -80,15 +80,15 @@ ColumnLayout {
                 Accessible.role: Accessible.Button
                 Accessible.name: modelData.title
                 Accessible.onPressAction: root.run(modelData)
-                Keys.onReturnPressed: root.run(modelData)
-                Keys.onSpacePressed: root.run(modelData)
+                Keys.onReturnPressed: event => { if (!event.isAutoRepeat) root.run(modelData) }
+                Keys.onSpacePressed: event => { if (!event.isAutoRepeat) root.run(modelData) }
                 Keys.onLeftPressed: tiles.itemAt((index + 3) % 4).forceActiveFocus()
                 Keys.onRightPressed: tiles.itemAt((index + 1) % 4).forceActiveFocus()
                 Rectangle {
                     id: disc
                     anchors.horizontalCenter: parent.horizontalCenter
                     y: Shared.DesktopStyle.px(4)
-                    width: Shared.DesktopStyle.px(58); height: Shared.DesktopStyle.px(58); radius: Shared.DesktopStyle.px(29)
+                    width: Shared.DesktopStyle.px(58); height: Shared.DesktopStyle.px(58); radius: width / 2
                     color: tile.armed ? tile.tone
                         : tile.lit ? Qt.rgba(tile.tone.r, tile.tone.g, tile.tone.b, 0.16) : Colors.lightBackground
                     border.width: tile.activeFocus && !tile.armed ? Shared.DesktopStyle.px(2) : 1

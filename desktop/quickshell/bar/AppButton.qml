@@ -8,7 +8,6 @@ Item {
     property bool pinned: true
     readonly property bool byClass: appId.startsWith("class:")
     readonly property var entry: AppIcons.apps[appId]
-    readonly property string symbol: Hypr.icon(byClass ? appId.slice(6) : entry ? entry.startupClass || entry.name : appId)
     readonly property int running: Minimized.visibleOf(appId).length
     readonly property int minimized: Minimized.minimizedOf(appId).length
     readonly property bool attention: minimized > 0 && Minimized.isUrgent(appId)
@@ -20,15 +19,18 @@ Item {
     Component.onDestruction: host.forget(button)
 
     Rectangle {
-        anchors.fill: parent; anchors.margins: Shared.DesktopStyle.px(3); radius: Shared.DesktopStyle.px(5)
+        anchors.fill: parent; anchors.margins: Shared.DesktopStyle.px(3); radius: Shared.DesktopStyle.radiusPanel
         color: button.tone
         opacity: mouse.pressed ? 0.18 : mouse.containsMouse ? 0.10 : 0
         Behavior on opacity { NumberAnimation { duration: Shared.DesktopStyle.fast } }
     }
-    Text {
-        anchors.centerIn: parent; text: button.symbol
-        font.family: Colors.iconFont; font.pixelSize: Math.max(Shared.DesktopStyle.px(16), Colors.fontSize + Shared.DesktopStyle.px(2))
-        color: button.tone
+    ApplicationIcon {
+        anchors.centerIn: parent
+        appClass: button.byClass ? button.appId.slice(6) : button.entry ? button.entry.startupClass || button.entry.name : button.appId
+        appId: button.entry ? button.appId : ""
+        glyph: Hypr.icon(appClass)
+        iconSize: Math.max(Shared.DesktopStyle.px(16), Colors.fontSize + Shared.DesktopStyle.px(2))
+        glyphColor: IconTint.panelColor(host.group, button.tone)
     }
     readonly property string badge: Minimized.badge(appId)
     Rectangle {
@@ -42,7 +44,7 @@ Item {
             id: badgeText
             visible: button.badge !== "dot"
             anchors.centerIn: parent; text: button.badge
-            font.family: Colors.textFont; font.pixelSize: Shared.DesktopStyle.px(9); font.bold: true
+            font.family: Colors.textFont; font.pixelSize: Shared.DesktopStyle.textMicro; font.bold: true
             color: Colors.background
         }
     }
@@ -53,13 +55,13 @@ Item {
         visible: button.running > 0 || button.minimized > 0
         Rectangle {
             visible: button.running > 0
-            width: Shared.DesktopStyle.px(8); height: Shared.DesktopStyle.px(2); radius: Shared.DesktopStyle.px(1); anchors.verticalCenter: parent.verticalCenter
+            width: Shared.DesktopStyle.px(8); height: Shared.DesktopStyle.px(2); radius: Shared.DesktopStyle.radiusPanel; anchors.verticalCenter: parent.verticalCenter
             color: button.tone; opacity: 0.75
         }
         Repeater {
             model: Math.min(3, button.minimized)
             Rectangle {
-                width: Shared.DesktopStyle.px(3); height: Shared.DesktopStyle.px(3); radius: Shared.DesktopStyle.px(3) / 2; anchors.verticalCenter: parent.verticalCenter
+                width: Shared.DesktopStyle.px(3); height: Shared.DesktopStyle.px(3); radius: width / 2; anchors.verticalCenter: parent.verticalCenter
                 color: button.attention ? Colors.yellow : button.tone
             }
         }
@@ -74,6 +76,7 @@ Item {
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         cursorShape: Qt.PointingHandCursor
         onContainsMouseChanged: if (containsMouse) host.hover(button)
+        onPressed: PopupState.barPressed(button)
         onClicked: m => {
             if (m.button === Qt.RightButton) host.menu(button)
             else if (button.pinned) PinnedApps.launch(button.appId)

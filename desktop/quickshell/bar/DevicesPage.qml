@@ -7,7 +7,7 @@ import "../shared" as Shared
 
 ColumnLayout {
     id: root
-    spacing: Shared.DesktopStyle.px(20)
+    spacing: Shared.DesktopStyle.space6
     readonly property var s: DesktopData.settings || ({})
     readonly property var input: s.input || ({ layouts: "us" })
     readonly property int sliderWidth: Shared.DesktopStyle.px(300)
@@ -27,7 +27,7 @@ ColumnLayout {
             stacked: true
             Flow {
                 Layout.fillWidth: true
-                spacing: Shared.DesktopStyle.px(6)
+                spacing: Shared.DesktopStyle.space2
                 Repeater {
                     model: root.layoutChoices
                     UiButton {

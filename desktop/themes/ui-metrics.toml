@@ -1,4 +1,3 @@
-# Palette-independent logical pixels; font sizes are points.
 font_family = "Inter"
 font_size = 11
 mono_family = "JetBrainsMono Nerd Font"
@@ -11,11 +10,13 @@ radius_panel = 22
 space_unit = 4
 control_height = 36
 focus_width = 1
-
-# Preserve the established native shell geometry before opting into unified metrics.
 [legacy]
 combo_radius = 8
 row_radius = 6
 popup_radius = 9
 slider_height = 32
 border_width = 1
+[native_apps]
+fuzzel_radius = 12
+lock_card_radius = 8
+lock_field_radius = 4

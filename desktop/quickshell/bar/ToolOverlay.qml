@@ -42,18 +42,18 @@ PanelWindow {
         Keys.onEscapePressed: root.close()
         Rectangle {
             anchors.fill: parent
-            radius: Shared.DesktopStyle.px(20)
-            color: Colors.background
-            border.width: 1; border.color: Colors.selection
+            radius: Shared.DesktopStyle.radiusWindow
+            color: Colors.surface
+            border.width: Shared.DesktopStyle.stroke; border.color: Colors.windowOutline
             MouseArea { anchors.fill: parent }
         }
         ColumnLayout {
-            anchors { fill: parent; margins: Shared.DesktopStyle.px(20) }
-            spacing: Shared.DesktopStyle.px(12)
+            anchors { fill: parent; margins: Shared.DesktopStyle.space4 }
+            spacing: Shared.DesktopStyle.space3
             RowLayout {
                 Layout.fillWidth: true
-                UiLabel { text: root.title; font.pixelSize: Shared.DesktopStyle.px(20); font.weight: Font.DemiBold; Layout.fillWidth: true }
-                UiButton { subtle: true; glyph: ""; Accessible.name: "Close " + root.title; onClicked: root.close() }
+                UiLabel { text: root.title; font.pixelSize: Shared.DesktopStyle.textHeadline; font.weight: Font.DemiBold; Layout.fillWidth: true }
+                UiButton { subtle: true; glyph: "󰅖"; Accessible.name: "Close " + root.title; onClicked: root.close() }
             }
             Flickable {
                 id: flick

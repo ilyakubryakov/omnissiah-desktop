@@ -1,0 +1,14 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const source = fs.readFileSync(__dirname + '/../bar/WindowMode.qml', 'utf8');
+const read = source.match(/onLoaded: (\{[\s\S]*?^        \})/m)[1];
+const state = {root: {}, text: () => 'mode=floating\nws.3=tiling\nws.5=floating\ninvalid=tiling\n'};
+vm.runInNewContext(read, state);
+assert.deepEqual({...state.root.modes}, {'3': 'tiling', '5': 'floating'});
+const binding = source.match(/readonly property bool floating: ([\s\S]*?)\n\n/)[1];
+assert.equal(vm.runInNewContext(binding, {...state.root, workspace: 3}), false);
+assert.equal(vm.runInNewContext(binding, {...state.root, workspace: 4}), true);
+assert.equal(vm.runInNewContext(binding, {...state.root, workspace: 5, defaultFloating: false}), true);
+assert.match(source, /toggle_workspace\(hl.get_active_special_workspace\(\) or hl.get_active_workspace\(\)\)/);
+assert.match(source, /mode.tile_window\("address:" \.\. w.address\)/);

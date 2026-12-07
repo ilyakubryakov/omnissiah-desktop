@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Wayland
 import "../shared" as Shared
 
@@ -9,16 +10,28 @@ Scope {
     id: root
     required property var screens
     required property var cal
+    readonly property var installer: AppIcons.apps["oninix-installer"]
     signal openPanel(string page)
     property var menuScreen: null
     property point at: Qt.point(0, 0)
     readonly property bool opened: menuScreen !== null
-    function show(screen, position) { at = position; menuScreen = screen }
+    property rect workArea
+    function show(surface, position) {
+        const screen = surface.screen
+        if (!screen) return
+        const reserved = Hyprland.monitorFor(screen)?.lastIpcObject?.reserved
+            ?? Hypr.monitors.find(m => m.name === screen.name)?.reserved
+        const left = surface.width < screen.width ? reserved?.[0] ?? 0 : 0
+        const top = surface.height < screen.height ? reserved?.[1] ?? 0 : 0
+        workArea = Qt.rect(left, top, surface.width, surface.height)
+        at = Qt.point(position.x + left, position.y + top)
+        menuScreen = screen
+    }
+    function place(pointer, size, origin, extent, gap) {
+        return pointer + size + gap > origin + extent ? Math.max(origin + gap, pointer - size) : pointer
+    }
     function close() { menuScreen = null }
     function run(action) { close(); action() }
-    function exec(command) { Quickshell.execDetached(command) }
-    readonly property string scripts: Quickshell.env("ONINIX_SHARE") + "/hypr/scripts/"
-    readonly property var installer: AppIcons.apps["oninix-installer"]
 
     Variants {
         model: root.screens
@@ -34,11 +47,15 @@ Scope {
             WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
             mask: Region {
                 id: desktopMask
-                readonly property bool cardScreen: surface.modelData === cards.screenTarget
+                readonly property bool cardScreen: cards.visible && surface.modelData === cards.placedOn
                 intersection: Intersection.Subtract
                 Region { item: desktopMask.cardScreen && cards.editing ? desktopArea : null }
                 Region {
                     readonly property rect bounds: desktopMask.cardScreen ? cards.todayRect : Qt.rect(0, 0, 0, 0)
+                    x: bounds.x; y: bounds.y; width: bounds.width; height: bounds.height
+                }
+                Region {
+                    readonly property rect bounds: desktopMask.cardScreen ? cards.visualizerRect : Qt.rect(0, 0, 0, 0)
                     x: bounds.x; y: bounds.y; width: bounds.width; height: bounds.height
                 }
             }
@@ -46,14 +63,14 @@ Scope {
                 id: desktopArea
                 anchors.fill: parent
                 acceptedButtons: Qt.RightButton
-                onPressed: m => root.show(surface.modelData, Qt.point(m.x, m.y))
+                onPressed: m => root.show(surface, Qt.point(m.x, m.y))
             }
             UiButton {
                 visible: !!root.installer
                 x: Shared.DesktopStyle.px(24)
                 y: Shared.DesktopStyle.px(60)
                 glyph: "\u{F0193}"
-                text: root.installer ? root.installer.name : ""
+                text: root.installer?.name || ""
                 onClicked: PinnedApps.start(root.installer.id)
             }
         }
@@ -61,12 +78,12 @@ Scope {
 
     DesktopCards {
         id: cards
-        screenTarget: Shared.Screens.main
         cal: root.cal
-        onMenuRequested: position => root.show(cards.screenTarget, position)
+        screenTarget: Shared.Screens.main
+        onMenuRequested: position => root.show(cards, position)
     }
 
-    Shared.ClickCatcher { active: root.opened; onClicked: root.close() }
+    Shared.ClickCatcher { active: root.opened; exceptScreen: root.menuScreen; onClicked: root.close() }
 
     LazyLoader {
         active: root.opened
@@ -75,7 +92,7 @@ Scope {
             screen: root.menuScreen
             color: "transparent"
             anchors { top: true; bottom: true; left: true; right: true }
-            exclusiveZone: 0
+            exclusionMode: ExclusionMode.Ignore
             WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.namespace: "oninix-desktop-menu"
             WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
@@ -90,11 +107,14 @@ Scope {
                 readonly property int edgeGap: Shared.DesktopStyle.px(8)
                 width: Shared.DesktopStyle.px(260)
                 height: column.implicitHeight + Shared.DesktopStyle.px(16)
-                x: root.at.x + width + edgeGap > menu.width ? Math.max(edgeGap, root.at.x - width) : root.at.x
-                y: root.at.y + height + edgeGap > menu.height ? Math.max(edgeGap, root.at.y - height) : root.at.y
-                color: Colors.background
+                x: root.place(root.at.x, width, root.workArea.x, root.workArea.width, edgeGap)
+                y: root.place(root.at.y, height, root.workArea.y, root.workArea.height, edgeGap)
+                color: ShellLayout.glassPopups
+                    ? Qt.rgba(Colors.background.r, Colors.background.g, Colors.background.b, 0.88)
+                    : Colors.background
+                radius: Shared.DesktopStyle.radiusCard
                 border.width: 1
-                border.color: Colors.lightBackground
+                border.color: Colors.windowOutline
                 focus: true
                 Keys.onEscapePressed: root.close()
                 MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
@@ -107,23 +127,18 @@ Scope {
                     DropdownRow { glyph: "\u{F02E9}"; label: "Change wallpaper…"; onClicked: root.run(() => root.openPanel("wallpaper")) }
                     DropdownRow { glyph: "\u{F03D8}"; label: "Themes & appearance"; onClicked: root.run(() => root.openPanel("appearance")) }
                     DropdownRow {
-                        glyph: "\u{F056E}"; label: "Edit panels"
+                        glyph: "\u{F056E}"; label: ShellLayout.isDock ? "Desktop style & dock" : "Edit panels"
                         onClicked: {
                             const role = menu.role
-                            root.run(() => { ShellPrefs.editRole = role; ShellPrefs.editingPanels = true; root.openPanel("panels") })
+                            root.run(() => {
+                                if (!ShellLayout.isDock) { ShellPrefs.editRole = role; ShellPrefs.editingPanels = true }
+                                root.openPanel("panels")
+                            })
                         }
                     }
                     DropdownRow { glyph: "\u{F0379}"; label: "Display settings"; onClicked: root.run(() => root.openPanel("displays")) }
 
-                    DropdownRow { header: true; label: "Launch" }
-                    DropdownRow { glyph: "\u{F003B}"; label: "Applications"; detail: "Win+D"; onClicked: root.run(() => root.openPanel("launchpad")) }
-                    DropdownRow { glyph: "\u{F018D}"; label: "Terminal"; detail: "Win+Enter"; onClicked: root.run(() => root.exec(["kitty"])) }
-                    DropdownRow { glyph: "\u{F024B}"; label: "Files"; detail: "Win+E"; onClicked: root.run(() => root.exec(["dolphin"])) }
-
-                    DropdownRow { header: true; label: "OniNix" }
-                    DropdownRow { glyph: "\u{F1DE}"; label: "Control Station"; detail: "Win+,"; onClicked: root.run(() => root.openPanel("settings")) }
-                    DropdownRow { glyph: "\u{F0100}"; label: "Capture"; onClicked: root.run(() => root.exec(["sh", "-c", "sleep 0.3; exec \"$0\"", root.scripts + "shot.sh"])) }
-                    DropdownRow { glyph: "\u{F033E}"; label: "Lock"; detail: "Win+L"; onClicked: root.run(() => root.exec(["loginctl", "lock-session"])) }
+                    DropdownRow { glyph: "\u{F0493}"; label: "Control Station"; onClicked: root.run(() => root.openPanel("controls")) }
                 }
             }
         }

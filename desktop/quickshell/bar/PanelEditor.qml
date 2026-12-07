@@ -6,7 +6,7 @@ import "../shared" as Shared
 
 SettingsCard {
     id: root
-    readonly property var titles: ({launchers: "Applications", workspaces: "Workspaces", status: "Tray & controls", media: "Media & agenda", window: "Window & tiling", metrics: "Resources & home"})
+    readonly property var titles: ({launchers: "Applications", workspaces: "Workspaces", status: "Tray & controls", media: "Now", window: "Desk & window", metrics: "Station & fleet"})
     property string dragging: ""
     property point dragPoint: Qt.point(0, 0)
     function finish(group, point) {
@@ -26,7 +26,7 @@ SettingsCard {
     }
     readonly property var layout: ShellPrefs.layouts[ShellPrefs.editRole]
     RowLayout {
-        Layout.fillWidth: true; spacing: Shared.DesktopStyle.px(10)
+        Layout.fillWidth: true; spacing: Shared.DesktopStyle.space3
         UiLabel { text: "Panel layout"; font.weight: Font.DemiBold; font.pixelSize: Shared.DesktopStyle.px(15); Layout.fillWidth: true }
         Segmented {
             model: [{id: "primary", title: "Main screen"}, {id: "secondary", title: "Other screens"}]
@@ -44,14 +44,14 @@ SettingsCard {
             required property string modelData
             property alias dropBox: laneBox
             property alias entries: entries
-            Layout.fillWidth: true; spacing: Shared.DesktopStyle.px(6)
+            Layout.fillWidth: true; spacing: Shared.DesktopStyle.space2
             UiLabel { text: ({top: "Top panel", bottom: "Bottom panel", hidden: "Hidden"})[lane.modelData]; color: Colors.muted }
             Rectangle {
                 id: laneBox
                 Layout.fillWidth: true; implicitHeight: tiles.implicitHeight + Shared.DesktopStyle.px(16)
                 radius: Shared.DesktopStyle.radiusSmall; color: Colors.background; border.color: root.dragging ? Colors.accent : Colors.selection
                 ColumnLayout {
-                    id: tiles; anchors { left: parent.left; right: parent.right; top: parent.top; margins: Shared.DesktopStyle.spaceUnit * 2 } spacing: Shared.DesktopStyle.px(5)
+                    id: tiles; anchors { left: parent.left; right: parent.right; top: parent.top; margins: Shared.DesktopStyle.space2 } spacing: Shared.DesktopStyle.space1
                     UiLabel { visible: root.layout[lane.modelData].length === 0; text: "Drop a group here"; color: Colors.muted; Layout.fillWidth: true; Layout.preferredHeight: Shared.DesktopStyle.px(32) }
                     Repeater {
                         id: entries
@@ -61,7 +61,7 @@ SettingsCard {
                             Layout.fillWidth: true; implicitHeight: Shared.DesktopStyle.px(42); z: root.dragging === modelData ? 20 : 1
                             Rectangle {
                                 id: tile; property string groupId: slot.modelData
-                                width: slot.width; height: slot.height; radius: Shared.DesktopStyle.px(8)
+                                width: slot.width; height: slot.height; radius: Shared.DesktopStyle.radiusControl
                                 color: root.dragging === slot.modelData ? Colors.selection : Colors.lightBackground
                                 border.color: root.dragging === slot.modelData ? Colors.accent : Colors.selection; border.width: 1
                                 MouseArea {
@@ -77,12 +77,12 @@ SettingsCard {
                                     }
                                     onReleased: m => { if (root.dragging) root.finish(slot.modelData, mapToItem(root, m.x, m.y)) }
                                     onCanceled: root.dragging = ""
-                                    UiLabel { anchors { left: parent.left; leftMargin: Shared.DesktopStyle.px(12); verticalCenter: parent.verticalCenter } text: "⠿   " + root.titles[slot.modelData] }
+                                    UiLabel { anchors { left: parent.left; leftMargin: Shared.DesktopStyle.space3; verticalCenter: parent.verticalCenter } text: "⠿   " + root.titles[slot.modelData] }
                                 }
                                 RowLayout {
-                                    id: actions; anchors { right: parent.right; rightMargin: Shared.DesktopStyle.spaceUnit; verticalCenter: parent.verticalCenter } spacing: Shared.DesktopStyle.px(2)
-                                    UiButton { glyph: "\uf062"; Accessible.name: "Move up"; enabled: slot.index > 0; onClicked: ShellPrefs.moveGroup(ShellPrefs.editRole, slot.modelData, lane.modelData, root.layout[lane.modelData][slot.index - 1]) }
-                                    UiButton { glyph: "\uf063"; Accessible.name: "Move down"; enabled: slot.index < root.layout[lane.modelData].length - 1; onClicked: ShellPrefs.moveGroup(ShellPrefs.editRole, slot.modelData, lane.modelData, root.layout[lane.modelData][slot.index + 2] || "") }
+                                    id: actions; anchors { right: parent.right; rightMargin: Shared.DesktopStyle.space1; verticalCenter: parent.verticalCenter } spacing: Shared.DesktopStyle.gapHair
+                                    UiButton { glyph: "\u{F005D}"; Accessible.name: "Move up"; enabled: slot.index > 0; onClicked: ShellPrefs.moveGroup(ShellPrefs.editRole, slot.modelData, lane.modelData, root.layout[lane.modelData][slot.index - 1]) }
+                                    UiButton { glyph: "\u{F0045}"; Accessible.name: "Move down"; enabled: slot.index < root.layout[lane.modelData].length - 1; onClicked: ShellPrefs.moveGroup(ShellPrefs.editRole, slot.modelData, lane.modelData, root.layout[lane.modelData][slot.index + 2] || "") }
                                     UiComboBox {
                                         implicitWidth: Shared.DesktopStyle.px(110); implicitHeight: Shared.DesktopStyle.px(32)
                                         model: slot.modelData === "status" ? ["top", "bottom"] : ["top", "bottom", "hidden"]
@@ -104,7 +104,7 @@ SettingsCard {
     Rectangle {
         parent: root; z: 99; visible: root.dragging !== ""
         x: root.dragPoint.x + Shared.DesktopStyle.px(14); y: root.dragPoint.y - Shared.DesktopStyle.px(16)
-        width: dragLabel.implicitWidth + Shared.DesktopStyle.px(24); height: Shared.DesktopStyle.px(34); radius: Shared.DesktopStyle.px(8)
+        width: dragLabel.implicitWidth + Shared.DesktopStyle.px(24); height: Shared.DesktopStyle.px(34); radius: Shared.DesktopStyle.radiusControl
         color: Colors.selection; border.color: Colors.accent
         UiLabel { id: dragLabel; anchors.centerIn: parent; text: root.titles[root.dragging] || ""; color: Colors.accent }
     }

@@ -2,16 +2,43 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
+import Quickshell.Hyprland
 import "../shared" as Shared
 import "CalendarLogic.js" as Calendar
+import "DesktopCoverage.js" as Coverage
 
 PanelWindow {
     id: root
     required property var screenTarget
     required property var cal
     signal menuRequested(point position)
+    property string front: "today"
+    readonly property rect visualizerRect: visible ? visualizer.inputRect : Qt.rect(0, 0, 0, 0)
+    readonly property var monitor: Hypr.monitors.find(row => row.name === root.screenTarget?.name)
+    readonly property var offset: {
+        const reserved = monitor?.reserved || []
+        return {x: reserved[0] || 0, y: reserved[1] || 0}
+    }
+    readonly property bool watchVisualizer: visible && visualizer.shown && !SessionLock.locked
+        && !Shared.StationMode.gaming && Shared.PowerState.screenOn
+    readonly property var viewClients: {
+        if (!watchVisualizer || !monitor) return []
+        const clients = Coverage.workspaceClients(monitor, Hypr.clients)
+        const windows = new Map(Hyprland.toplevels.values.map(window => [Hypr.addressOf(window.address), window]))
+        return Coverage.freshGeometry(clients, address => windows.get(address)?.lastIpcObject, true)
+    }
+    readonly property bool visualizerSeen: watchVisualizer && !!monitor && monitor.dpmsStatus !== false
+        && !Coverage.covered(monitor, viewClients.concat(front === "today"
+            ? Coverage.cardCovers(monitor, [todayRect], offset, Shared.DesktopStyle.radiusCard) : []),
+            visualizerRect, offset)
+    Timer {
+        interval: 1000
+        repeat: true
+        running: root.watchVisualizer && MusicViz.playing && root.viewClients.length > 0
+        onTriggered: Hyprland.refreshToplevels()
+    }
     readonly property rect todayRect: visible ? today.inputRect : Qt.rect(0, 0, 0, 0)
-    readonly property bool editing: visible && !today.locked
+    readonly property bool editing: visible && (today.visible && !today.locked || visualizer.visible && !visualizer.locked)
     property var placedOn: null
 
     readonly property int inset: Shared.DesktopStyle.px(24)
@@ -20,7 +47,7 @@ PanelWindow {
     readonly property bool shown: DesktopCardPrefs.loaded && DesktopCardPrefs.cards.today?.enabled !== false
 
     screen: screenTarget
-    visible: shown && screenTarget !== null && placedOn === screenTarget
+    visible: (shown || visualizer.shown) && screenTarget !== null && placedOn === screenTarget
     onScreenTargetChanged: Qt.callLater(() => { placedOn = screenTarget })
     Component.onCompleted: Qt.callLater(() => { placedOn = screenTarget })
 
@@ -33,7 +60,8 @@ PanelWindow {
 
     mask: Region {
         Region { item: root.editing ? editArea : null }
-        Region { item: root.visible && !root.editing ? today : null }
+        Region { item: today.visible && !root.editing ? today : null }
+        Region { item: visualizer.visible && !root.editing ? visualizer : null }
     }
 
     Item { id: editArea; anchors.fill: parent }
@@ -41,7 +69,7 @@ PanelWindow {
         id: grid
         anchors.fill: parent
         visible: opacity > 0
-        opacity: today.editing ? 1 : 0
+        opacity: today.editing || visualizer.editing ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Shared.DesktopStyle.fast } }
         Repeater {
             model: grid.visible ? Math.floor(root.width / root.gridStep) : 0
@@ -69,7 +97,9 @@ PanelWindow {
 
     DesktopCardFrame {
         id: today
-        visible: root.visible
+        visible: root.visible && root.shown
+        z: root.front === cardId ? 2 : 1
+        onActivated: root.front = cardId
         cardId: "today"
         gridStep: root.gridStep
         workArea: root.workArea
@@ -88,4 +118,29 @@ PanelWindow {
             lockInset: today.lockInset
         }
     }
+    DesktopCardFrame {
+        id: visualizer
+        visible: root.visible && shown
+        gridStep: root.gridStep
+        workArea: root.workArea
+        defaultGeometry: Qt.rect(root.inset, Math.max(root.inset, root.height - preferredHeight - root.inset), preferredWidth, preferredHeight)
+        z: root.front === cardId ? 2 : 1
+        onActivated: root.front = cardId
+        cardId: "visualizer"
+        removable: true
+        removeLabel: "Unpin from desktop"
+        onRemoveRequested: MusicViz.unpin()
+        readonly property bool shown: root.screenTarget !== null && MusicViz.pinned
+        readonly property int preferredWidth: Shared.DesktopStyle.px(480)
+        readonly property int preferredHeight: Shared.DesktopStyle.px(240)
+        minimumSize: Qt.size(Shared.DesktopStyle.px(280), Shared.DesktopStyle.px(144))
+        maximumSize: Qt.size(Shared.DesktopStyle.px(1920), Shared.DesktopStyle.px(960))
+        sourceComponent: MusicVizView {
+            card: true
+            actionsEnabled: visualizer.locked
+            seen: root.visualizerSeen
+            onUnpinRequested: MusicViz.unpin()
+        }
+    }
+    Binding { target: MusicViz; property: "cardSeen"; value: root.visualizerSeen }
 }

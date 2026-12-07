@@ -2,14 +2,19 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../shared" as Shared
+import "ResourceLogic.js" as Resource
 
 Singleton {
     id: root
+    property int users: 0
 
     property int cpu: -1
     property int mem: -1
     property int temp: -1
     property int disk: -1
+    property var gpu: ({})
+    readonly property bool sampling: users > 0 && Shared.PowerState.screenOn
 
     property real memTotalGiB: 0
     property real memUsedGiB: 0
@@ -22,7 +27,7 @@ Singleton {
 
     Timer {
         interval: 2000
-        running: true
+        running: root.sampling
         repeat: true
         triggeredOnStart: true
         onTriggered: {
@@ -34,7 +39,7 @@ Singleton {
 
     Timer {
         interval: 60000
-        running: true
+        running: root.sampling
         repeat: true
         triggeredOnStart: true
         onTriggered: df.running = true
@@ -82,7 +87,7 @@ Singleton {
     }
     Timer {
         interval: 30000
-        running: hwmon.path === ""
+        running: root.sampling && hwmon.path === ""
         repeat: true
         triggeredOnStart: true
         onTriggered: if (!findHwmon.running) findHwmon.running = true
@@ -91,6 +96,33 @@ Singleton {
         id: findHwmon
         command: ["sh", "-c", "for d in /sys/class/hwmon/hwmon*; do read -r n < \"$d/name\" || continue; case $n in k10temp|coretemp|cpu_thermal) [ -r \"$d/temp1_input\" ] && printf '%s\\n' \"$d/temp1_input\" && exit;; esac; done"]
         stdout: StdioCollector { onStreamFinished: hwmon.path = text.trim() }
+    }
+
+    Timer {
+        interval: Object.keys(root.gpu).length ? 10000 : 60000
+        running: root.sampling
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: if (!gpuRead.running) gpuRead.running = true
+    }
+    Process {
+        id: gpuRead
+        command: ["sh", "-c", [
+            'if command -v nvidia-smi >/dev/null 2>&1; then',
+            '  rows=$(timeout 3s nvidia-smi --query-gpu=name,temperature.gpu,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null) && [ -n "$rows" ] && { printf "%s\\n" "$rows" | tr "," "|"; exit; }',
+            'fi',
+            'for busy in /sys/class/drm/card*/device/gpu_busy_percent; do',
+            '  [ -r "$busy" ] || continue',
+            '  device=${busy%/*}; temp=; used=; total=',
+            '  for sensor in "$device"/hwmon/hwmon*/temp1_input; do [ -r "$sensor" ] && { read -r temp < "$sensor"; temp=$((temp/1000)); break; }; done',
+            '  read -r load < "$busy" || continue',
+            '  [ ! -r "$device/mem_info_vram_used" ] || { read -r used < "$device/mem_info_vram_used"; used=$((used/1048576)); }',
+            '  [ ! -r "$device/mem_info_vram_total" ] || { read -r total < "$device/mem_info_vram_total"; total=$((total/1048576)); }',
+            '  printf "AMD GPU|%s|%s|%s|%s\\n" "$temp" "$load" "$used" "$total"',
+            'done'
+        ].join("\n")]
+        stdout: StdioCollector { id: gpuOutput }
+        onExited: code => root.gpu = code === 0 ? Resource.gpu(gpuOutput.text) : ({})
     }
 
     Process {

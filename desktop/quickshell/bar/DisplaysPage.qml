@@ -6,7 +6,7 @@ import "../shared" as Shared
 
 ColumnLayout {
     id: page
-    spacing: Shared.DesktopStyle.px(20)
+    spacing: Shared.DesktopStyle.space6
     property var draft: []
     property string primary: ""
     property string selectedKey: ""
@@ -157,7 +157,7 @@ ColumnLayout {
                     y: canvas.oy + modelData.y * canvas.k
                     width: Math.max(Shared.DesktopStyle.px(8), size[0] * canvas.k)
                     height: Math.max(Shared.DesktopStyle.px(8), size[1] * canvas.k)
-                    radius: Shared.DesktopStyle.px(4)
+                    radius: Shared.DesktopStyle.radiusBadge
                     color: current ? Colors.selection : Colors.background
                     border.width: current ? Shared.DesktopStyle.px(2) : 1
                     border.color: current ? Colors.accent : Colors.dim
@@ -228,7 +228,7 @@ ColumnLayout {
             subtitle: settings.d.saved ? "Saved for this machine" : ""
             UiButton {
                 text: settings.d.key === page.primary ? "Primary" : "Make primary"
-                glyph: "\u{F005}"
+                glyph: "\u{F04CE}"
                 selected: settings.d.key === page.primary
                 enabled: settings.d.enabled && !settings.d.mirror && !page.appliance(settings.d) && settings.d.key !== page.primary
                 onClicked: { page.primary = settings.d.key; page.dirty = true }
@@ -237,11 +237,11 @@ ColumnLayout {
         SettingsRow {
             title: "Display"
             subtitle: settings.d.key === page.primary ? "The primary display stays on" : ""
-            Segmented {
-                model: [{id: "on", title: "On"}, {id: "off", title: "Off"}]
-                current: settings.d.enabled ? "on" : "off"
-                onChosen: id => {
-                    const on = id === "on"
+            UiSwitch {
+                name: "Display " + settings.d.name
+                checked: !!settings.d.enabled
+                enabled: !(settings.d.enabled && settings.d.key === page.primary)
+                onToggled: on => {
                     if (settings.d.enabled === on || (!on && settings.d.key === page.primary)) return
                     page.update(settings.d.key, { enabled: on })
                     if (on && !settings.d.mirror) page.placeRight(settings.d.key)
@@ -365,4 +365,6 @@ ColumnLayout {
             }
         }
     }
+
+    NightLightSettings {}
 }

@@ -33,7 +33,7 @@ ColumnLayout {
                 locationField.forceActiveFocus()
             }
         }
-        UiButton { visible: Weather.configured && !root.editing; glyph: "\u{F0450}"; Accessible.name: "Refresh weather"; enabled: !Weather.loading; onClicked: Weather.refresh() }
+        UiButton { visible: Weather.configured && !root.editing; glyph: "\u{F0450}"; Accessible.name: "Refresh weather"; enabled: !Weather.loading; onClicked: Weather.refresh(true) }
     }
     RowLayout {
         visible: root.editing || !Weather.configured
@@ -65,7 +65,7 @@ ColumnLayout {
     GridLayout {
         visible: Weather.configured && !root.editing
         Layout.fillWidth: true
-        columns: 6; columnSpacing: Shared.DesktopStyle.px(5); rowSpacing: Shared.DesktopStyle.px(5)
+        columns: 6; columnSpacing: Shared.DesktopStyle.space1; rowSpacing: Shared.DesktopStyle.space1
         Repeater {
             model: Weather.hours
             Rectangle {
@@ -76,21 +76,43 @@ ColumnLayout {
                 implicitHeight: Shared.DesktopStyle.px(116); radius: Shared.DesktopStyle.radiusSmall
                 color: index === 0 ? Colors.selection : Colors.lightBackground
                 ColumnLayout {
-                    anchors.centerIn: parent; spacing: Shared.DesktopStyle.px(5)
+                    anchors.centerIn: parent; spacing: Shared.DesktopStyle.space1
                     UiLabel { Layout.alignment: Qt.AlignHCenter; text: hour.modelData.time.slice(11, 16); color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(11) }
-                    Text { Layout.alignment: Qt.AlignHCenter; text: Weather.glyph(hour.modelData.code, hour.modelData.day); font.family: Colors.iconFont; font.pixelSize: Shared.DesktopStyle.px(23); color: Colors.accent }
-                    UiLabel { Layout.alignment: Qt.AlignHCenter; text: hour.modelData.temp === null ? "--" : Math.round(hour.modelData.temp) + "°"; font.pixelSize: Shared.DesktopStyle.px(17) }
+                    Text { Layout.alignment: Qt.AlignHCenter; text: Weather.glyph(hour.modelData.code, hour.modelData.day); font.family: Colors.iconFont; font.pixelSize: Shared.DesktopStyle.iconLarge; color: Colors.accent }
+                    UiLabel { Layout.alignment: Qt.AlignHCenter; text: hour.modelData.temp === null ? "--" : Math.round(hour.modelData.temp) + "°"; font.pixelSize: Shared.DesktopStyle.textTitle }
                     UiLabel { Layout.alignment: Qt.AlignHCenter; text: hour.modelData.rain === null ? "--" : hour.modelData.rain + "%"; color: Colors.cyan; font.pixelSize: Shared.DesktopStyle.px(10) }
                     UiLabel { Layout.alignment: Qt.AlignHCenter; text: hour.modelData.wind === null ? "--" : Math.round(hour.modelData.wind) + " m/s"; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(10) }
                 }
             }
         }
     }
+    ColumnLayout {
+        visible: Weather.configured && !root.editing && Weather.nextDays.length > 0
+        Layout.fillWidth: true
+        spacing: Shared.DesktopStyle.space1
+        UiLabel { text: "Next days"; font.pixelSize: Shared.DesktopStyle.textTitle; font.weight: Font.DemiBold }
+        Repeater {
+            model: Weather.nextDays
+            RowLayout {
+                id: day
+                required property var modelData
+                Layout.fillWidth: true
+                spacing: Shared.DesktopStyle.space2
+                UiLabel { text: day.modelData.weekday; Layout.preferredWidth: Shared.DesktopStyle.px(36) }
+                UiIcon { text: Weather.glyph(day.modelData.code, 1); size: Shared.DesktopStyle.iconMedium; color: Colors.accent }
+                Row {
+                    UiLabel { text: day.modelData.high + "/" }
+                    UiLabel { text: day.modelData.low; color: Colors.muted }
+                }
+                Item { Layout.fillWidth: true }
+                UiLabel { visible: text !== ""; text: day.modelData.precipitation; color: Colors.cyan }
+            }
+        }
+    }
     RowLayout {
-        visible: Weather.configured && !root.editing
         Layout.fillWidth: true
         UiLabel { Layout.fillWidth: true; text: Weather.sun ? (Weather.sunrise ? "Sunrise " : "Sunset ") + Weather.sun : ""; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(11) }
         UiLabel { text: "Open-Meteo · " + (Weather.checkedAt ? Qt.formatTime(new Date(Weather.checkedAt), "HH:mm") : "--"); color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(11) }
     }
-    UiLabel { visible: Weather.configured && !root.editing; text: "Local time · °C · precipitation probability · wind"; font.pixelSize: Shared.DesktopStyle.px(10); color: Colors.dim }
+    UiLabel { text: "Local time · °C · precipitation probability · wind"; font.pixelSize: Shared.DesktopStyle.px(10); color: Colors.dim }
 }

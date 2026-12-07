@@ -14,10 +14,10 @@ ComboBox {
     }
     indicator: Text {
         x: root.width - width - Shared.DesktopStyle.px(12); anchors.verticalCenter: parent.verticalCenter
-        text: "\uf107"; font.family: Colors.iconFont; font.pixelSize: Shared.DesktopStyle.px(14); color: Colors.muted
+        text: "\u{F0140}"; font.family: Colors.iconFont; font.pixelSize: Shared.DesktopStyle.iconSmall; color: Colors.muted
     }
     background: Rectangle {
-        radius: Shared.DesktopStyle.metrics.combo_radius; color: Colors.background; border.width: root.activeFocus ? Shared.DesktopStyle.focusWidth : 1
+        radius: Shared.DesktopStyle.radiusCombo; color: Colors.background; border.width: root.activeFocus ? Shared.DesktopStyle.focusWidth : 1
         border.color: root.activeFocus || root.popup.visible ? Colors.accent : Colors.selection
         Behavior on border.color { ColorAnimation { duration: Shared.DesktopStyle.fast } }
     }
@@ -26,7 +26,7 @@ ComboBox {
         width: root.width - Shared.DesktopStyle.px(2); implicitHeight: Shared.DesktopStyle.unified ? Shared.DesktopStyle.controlHeight : Shared.DesktopStyle.metrics.control_height
         highlighted: root.highlightedIndex === index
         contentItem: Text { text: root.textAt(index); font: root.font; color: Colors.foreground; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter }
-        background: Rectangle { radius: Shared.DesktopStyle.metrics.row_radius; color: parent.highlighted ? Colors.selection : "transparent" }
+        background: Rectangle { radius: Shared.DesktopStyle.radiusRow; color: parent.highlighted ? Colors.selection : "transparent" }
     }
     popup: Popup {
         y: root.height + Shared.DesktopStyle.spaceUnit; width: root.width; padding: Shared.DesktopStyle.spaceUnit
@@ -37,7 +37,7 @@ ComboBox {
             currentIndex: root.highlightedIndex
             ScrollIndicator.vertical: ScrollIndicator {}
         }
-        background: Rectangle { radius: Shared.DesktopStyle.metrics.popup_radius; color: Colors.lightBackground; border.color: Colors.selection; border.width: 1 }
+        background: Rectangle { radius: Shared.DesktopStyle.radiusMenu; color: Colors.lightBackground; border.color: Colors.selection; border.width: 1 }
         enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Shared.DesktopStyle.fast } }
         exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Shared.DesktopStyle.fast } }
     }

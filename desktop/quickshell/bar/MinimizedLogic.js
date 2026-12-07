@@ -64,10 +64,54 @@ function unreadKey(id) {
     return ""
 }
 
-function badge(id, unread) {
+function capped(n) { return n > 99 ? "99+" : String(n) }
+
+function classesOf(id, apps) {
+    var key = id.toLowerCase()
+    if (key.indexOf("class:") === 0) return [key.slice(6)]
+    var e = (apps || {})[id]
+    return [key, CLASS_OF[key], ((e || {}).startupClass || "").toLowerCase()].filter(Boolean)
+}
+
+function notificationNames(id, apps) {
+    var names = classesOf(id, apps), key = id.toLowerCase()
+    if (key.indexOf("class:") !== 0) {
+        var e = (apps || {})[id], last = key.split(".").filter(function (s) { return s && s !== "desktop" }).pop()
+        if (last) names.push(last)
+        if (e && e.name) names.push(String(e.name).toLowerCase())
+    }
+    return names
+}
+
+function notifiedAt(id, apps, notifications, fallback) {
+    var names = notificationNames(id, apps), latest = 0, key = id.toLowerCase()
+    var known = Object.create(null)
+    Object.keys(apps || {}).forEach(function (other) { known[other.toLowerCase()] = true })
+    ;(notifications || []).forEach(function (n) {
+        if (!n || n.tier === "quiet" || n.tier === "hidden") return
+        var from = [n.desktop_entry, n.app_name].map(function (v) { return String(v || "").toLowerCase().replace(/\.desktop$/, "") })
+        if (from[0] && known[from[0]]) { if (from[0] !== key) return }
+        else if (!from.some(function (v) { return v && names.indexOf(v) >= 0 })) return
+        latest = Math.max(latest, n.time > 0 ? n.time : (fallback || 0))
+    })
+    return latest
+}
+
+function seenAt(id, apps, seen, since) {
+    return classesOf(id, apps).reduce(function (latest, cls) { return Math.max(latest, (seen || {})[cls] || 0) }, since || 0)
+}
+
+function badge(id, unread, notified, apps) {
     var key = unreadKey(id)
-    if (!key || !unread) return ""
-    var n = Number(unread[key]) || 0
-    if (n > 0) return n > 99 ? "99+" : String(n)
-    return key === "slack" && unread.slack_dot ? "dot" : ""
+    unread = unread || {}
+    var count = key ? Number(unread[key]) || 0 : 0
+    if (count > 0) return capped(count)
+    if (key === "slack" && unread.slack_dot) return "dot"
+    if (key && Object.prototype.hasOwnProperty.call(unread, key)) return ""
+    var launcher = unread.launcher || {}
+    var own = [id.toLowerCase()].concat(classesOf(id, apps)).reduce(function (highest, alias) {
+        return Math.max(highest, Number(launcher[alias]) || 0)
+    }, 0)
+    if (own > 0) return capped(own)
+    return notified ? "dot" : ""
 }

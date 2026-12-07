@@ -16,13 +16,13 @@ Rectangle {
     border.width: ongoing ? 1 : 0
     border.color: ShellLayout.blend(Colors.lightBackground, tint, 0.45)
     Rectangle {
-        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: Shared.DesktopStyle.px(10) }
-        width: Shared.DesktopStyle.px(3); radius: Shared.DesktopStyle.px(3) / 2; color: root.tint
+        anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: Shared.DesktopStyle.space3 }
+        width: Shared.DesktopStyle.px(3); radius: Shared.DesktopStyle.radiusBadge; color: root.tint
     }
     ColumnLayout {
         id: content
-        anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: Shared.DesktopStyle.px(24); rightMargin: Shared.DesktopStyle.px(12); topMargin: Shared.DesktopStyle.px(12) }
-        spacing: Shared.DesktopStyle.px(5)
+        anchors { left: parent.left; right: parent.right; top: parent.top; leftMargin: Shared.DesktopStyle.space6; rightMargin: Shared.DesktopStyle.space3; topMargin: Shared.DesktopStyle.space3 }
+        spacing: Shared.DesktopStyle.space1
         RowLayout {
             Layout.fillWidth: true
             UiLabel {
@@ -46,9 +46,9 @@ Rectangle {
         }
         Rectangle {
             visible: root.ongoing
-            Layout.fillWidth: true; implicitHeight: Shared.DesktopStyle.px(3); radius: Shared.DesktopStyle.px(3) / 2; color: Colors.selection
+            Layout.fillWidth: true; implicitHeight: Shared.DesktopStyle.px(3); radius: Shared.DesktopStyle.radiusBadge; color: Colors.selection
             Rectangle {
-                height: parent.height; radius: Shared.DesktopStyle.px(3) / 2; color: root.tint
+                height: parent.height; radius: Shared.DesktopStyle.radiusBadge; color: root.tint
                 width: parent.width * Math.max(0, Math.min(1, (root.now - Date.parse(root.event.s)) / (Calendar.endTime(root.event) - Date.parse(root.event.s))))
                 Behavior on width { NumberAnimation { duration: Shared.DesktopStyle.normal } }
             }

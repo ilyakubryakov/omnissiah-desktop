@@ -107,7 +107,7 @@ Item {
     Rectangle {
         visible: root.drop !== null
         x: root.drop ? Math.max(0, root.drop.x - Shared.DesktopStyle.px(2)) : 0
-        y: Shared.DesktopStyle.px(4); z: 2; width: Shared.DesktopStyle.px(2); height: root.height - Shared.DesktopStyle.px(8); radius: Shared.DesktopStyle.px(1)
+        y: Shared.DesktopStyle.px(4); z: 2; width: Shared.DesktopStyle.px(2); height: root.height - Shared.DesktopStyle.px(8); radius: Shared.DesktopStyle.radiusPanel
         color: Colors.accent
     }
 
@@ -132,7 +132,7 @@ Item {
         function run(action) { dismiss(); action() }
         anchorItem: root.popupAnchor || root
         barWindow: root.bar
-        cardWidth: Shared.DesktopStyle.px(360)
+        cardWidth: Shared.DesktopStyle.cardNarrow
         triggerHovered: !!root.popupAnchor && root.popupAnchor.minimized > 0 && root.popupAnchor.hovered && !root.dragging
         onAnchorItemChanged: if (opened && anchorItem) place()
         UiLabel {
@@ -159,7 +159,7 @@ Item {
                     onClicked: windowsPopup.run(() => Minimized.show(windowRow.modelData))
                 }
                 UiButton {
-                    glyph: "\u{F00D}"
+                    glyph: "\u{F0156}"
                     Accessible.name: "Close " + Minimized.title(windowRow.modelData)
                     onClicked: Minimized.close(windowRow.modelData)
                 }

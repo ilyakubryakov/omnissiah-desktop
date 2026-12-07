@@ -19,7 +19,7 @@ Item {
                 required property int index
                 readonly property real level: root.live ? (Spectrum.levels[index] || 0) / 100 : 0
                 anchors.verticalCenter: parent.verticalCenter
-                width: Shared.DesktopStyle.px(3); radius: Shared.DesktopStyle.px(3) / 2
+                width: Shared.DesktopStyle.px(3); radius: Shared.DesktopStyle.radiusPanel
                 height: Math.max(Shared.DesktopStyle.px(3), root.height * level)
                 color: root.tone
                 opacity: root.live ? 0.45 + 0.55 * level : 0.3

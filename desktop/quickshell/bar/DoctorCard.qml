@@ -14,7 +14,7 @@ ColumnLayout {
     readonly property color tone: doctor.level === "fail" ? Colors.statusUrgent
         : doctor.level === "warn" || doctor.level === "stale" ? Colors.statusWarning
         : doctor.level === "ok" ? Colors.green : Colors.muted
-    spacing: Shared.DesktopStyle.px(10)
+    spacing: Shared.DesktopStyle.space3
 
     component Note: UiLabel {
         Layout.fillWidth: true
@@ -32,7 +32,7 @@ ColumnLayout {
         Rectangle {
             visible: detail.dot.a > 0
             Layout.alignment: Qt.AlignTop
-            Layout.topMargin: Shared.DesktopStyle.px(5)
+            Layout.topMargin: Shared.DesktopStyle.space1
             implicitWidth: Shared.DesktopStyle.px(7)
             implicitHeight: implicitWidth
             radius: width / 2
@@ -56,7 +56,8 @@ ColumnLayout {
         Layout.fillWidth: true
         color: root.tone
         font.weight: Font.DemiBold
-        text: root.doctor.label
+        text: ({ok: "The Machine Spirit is appeased", warn: "The Machine Spirit is restless",
+            fail: "The Machine Spirit is wrathful", stale: "The auguries have fallen silent"})[root.doctor.level] || root.doctor.label
     }
 
     Flickable {
@@ -71,8 +72,8 @@ ColumnLayout {
         ScrollBar.vertical: ScrollBar {}
         ColumnLayout {
             id: checks
-            width: Math.max(0, details.width - Shared.DesktopStyle.px(10))
-            spacing: Shared.DesktopStyle.px(5)
+            width: Math.max(0, details.width - Shared.DesktopStyle.space3)
+            spacing: Shared.DesktopStyle.space1
             Repeater {
                 model: root.doctor.rows
                 Detail {

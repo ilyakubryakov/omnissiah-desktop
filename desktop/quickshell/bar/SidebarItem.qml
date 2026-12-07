@@ -9,9 +9,10 @@ Rectangle {
     property color tone: Colors.accent
     property bool selected: false
     signal clicked()
-    implicitHeight: Shared.DesktopStyle.px(34)
-    radius: Shared.DesktopStyle.radiusSmall
-    color: selected ? Colors.selection : mouse.containsMouse || activeFocus ? Qt.alpha(Colors.selection, 0.5) : "transparent"
+    implicitHeight: Shared.DesktopStyle.controlHeight
+    radius: Shared.DesktopStyle.radiusControl
+    color: selected ? Colors.stateOn : "transparent"
+    border.width: activeFocus ? Shared.DesktopStyle.focusWidth : 0; border.color: Colors.accent
     Behavior on color { ColorAnimation { duration: Shared.DesktopStyle.fast } }
     activeFocusOnTab: true
     Accessible.role: Accessible.Button
@@ -19,23 +20,23 @@ Rectangle {
     Accessible.onPressAction: clicked()
     Keys.onReturnPressed: clicked()
     Keys.onSpacePressed: clicked()
+    Rectangle {
+        anchors.fill: parent; radius: parent.radius
+        color: mouse.pressed ? Colors.statePressed : mouse.containsMouse && !root.selected ? Colors.stateHover : "transparent"
+    }
     RowLayout {
-        anchors { fill: parent; leftMargin: Shared.DesktopStyle.px(6); rightMargin: Shared.DesktopStyle.px(8) }
-        spacing: Shared.DesktopStyle.px(10)
+        anchors { fill: parent; leftMargin: Shared.DesktopStyle.space2; rightMargin: Shared.DesktopStyle.space2 }
+        spacing: Shared.DesktopStyle.space2
         Rectangle {
-            implicitWidth: Shared.DesktopStyle.px(24); implicitHeight: implicitWidth
-            radius: Shared.DesktopStyle.px(6)
+            implicitWidth: Shared.DesktopStyle.iconLarge; implicitHeight: implicitWidth
+            radius: Shared.DesktopStyle.radiusBadge
             color: root.tone
-            Text {
-                anchors.centerIn: parent
-                text: root.glyph
-                color: Colors.background
-                font.family: Colors.iconFont; font.pixelSize: Shared.DesktopStyle.px(13)
-            }
+            UiIcon { anchors.centerIn: parent; text: root.glyph; color: Colors.background; size: Shared.DesktopStyle.iconSmall }
         }
         UiLabel {
             Layout.fillWidth: true
             text: root.text; elide: Text.ElideRight; wrapMode: Text.NoWrap
+            color: root.selected ? Colors.onText : Colors.foreground
             font.weight: root.selected ? Font.DemiBold : Font.Normal
         }
     }

@@ -34,29 +34,48 @@ PanelWindow {
     MouseArea { anchors.fill: parent; onClicked: root.opened = false }
     Rectangle {
         id: surface
-        width: Math.min(Shared.DesktopStyle.px(440), root.width - Shared.DesktopStyle.px(24))
-        anchors { top: parent.top; bottom: parent.bottom; right: parent.right; rightMargin: Shared.DesktopStyle.spaceUnit * 2; topMargin: PanelStyle.barHeight + PanelStyle.outerGap + Shared.DesktopStyle.px(8); bottomMargin: PanelStyle.barHeight + PanelStyle.outerGap + Shared.DesktopStyle.px(8) }
+        readonly property int edge: PanelStyle.barHeight + PanelStyle.outerGap + Shared.DesktopStyle.space2
+        readonly property int chrome: header.implicitHeight + column.spacing + 2 * Shared.DesktopStyle.cardPadding
+        readonly property int tallest: Math.max(Shared.DesktopStyle.px(240), root.height - 2 * edge)
+        readonly property int leftDockInset: ShellLayout.dockEdgeClearanceFor(root.screen?.name, "left")
+        readonly property int rightDockInset: ShellLayout.dockEdgeClearanceFor(root.screen?.name, "right")
+        width: Math.min(Shared.DesktopStyle.px(440), Math.max(Shared.DesktopStyle.px(8),
+            root.width - leftDockInset - rightDockInset - Shared.DesktopStyle.space6))
+        height: Math.min(tallest, chrome + Math.ceil(center.implicitHeight))
+        anchors { top: parent.top; right: parent.right; rightMargin: surface.rightDockInset + Shared.DesktopStyle.space2; topMargin: edge }
         MouseArea { anchors.fill: parent }
         radius: Shared.DesktopStyle.radiusCard
-        color: Colors.background; border.width: 1; border.color: Colors.selection
+        color: Colors.surface; border.width: Shared.DesktopStyle.stroke; border.color: Colors.windowOutline
         opacity: root.opened ? 1 : 0
-        transform: Translate { x: root.opened ? 0 : surface.width + Shared.DesktopStyle.px(12); Behavior on x { NumberAnimation { duration: Shared.DesktopStyle.slow; easing.type: Easing.OutCubic } } }
+        transform: Translate { x: root.opened ? 0 : surface.width + Shared.DesktopStyle.space3; Behavior on x { NumberAnimation { duration: Shared.DesktopStyle.slow; easing.type: Easing.OutCubic } } }
         Behavior on opacity { NumberAnimation { duration: Shared.DesktopStyle.normal; easing.type: Easing.OutCubic } }
         FocusScope {
             id: content
             anchors.fill: parent
             Keys.onEscapePressed: root.opened = false
             ColumnLayout {
-                anchors.fill: parent; anchors.margins: Shared.DesktopStyle.cardPadding; spacing: Shared.DesktopStyle.px(16)
+                id: column
+                anchors.fill: parent; anchors.margins: Shared.DesktopStyle.cardPadding; spacing: Shared.DesktopStyle.space2
                 RowLayout {
-                    UiLabel { text: "Notifications"; font.pixelSize: Shared.DesktopStyle.px(19); font.bold: true; Layout.fillWidth: true }
-                    UiButton { glyph: "\u{F00D}"; Accessible.name: "Close notifications"; onClicked: root.opened = false }
+                    id: header
+                    Layout.fillWidth: true; spacing: Shared.DesktopStyle.space1
+                    UiLabel { text: "Notifications"; font.pixelSize: Shared.DesktopStyle.textHeadline; font.weight: Font.DemiBold; Layout.fillWidth: true }
+                    UiButton {
+                        subtle: true; glyph: "\u{F0493}"; Accessible.name: "Notification settings"
+                        onClicked: center.settingsRequested("")
+                    }
+                    UiButton { subtle: true; glyph: "\u{F0156}"; Accessible.name: "Close notifications"; onClicked: root.opened = false }
                 }
                 ScrollView {
                     id: messages
                     Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 0
                     contentWidth: availableWidth; clip: true
-                    NotificationCenter { width: messages.availableWidth; onActionInvoked: root.opened = false }
+                    NotificationCenter {
+                        id: center
+                        width: messages.availableWidth
+                        onActionInvoked: root.opened = false
+                        onSettingsRequested: target => { root.opened = false; DesktopData.notificationSettingsRequested(target) }
+                    }
                 }
             }
         }
