@@ -1,8 +1,8 @@
-{ lib, runCommand, nodejs, python3, lua5_4, nix, bash, qt6, ruff, shellcheck, ffmpeg-headless, quickshell }:
+{ lib, runCommand, nodejs, python3, lua5_4, nix, bash, qt6, ruff, shellcheck, ffmpeg-headless, quickshell, util-linux }:
 let
   src = lib.cleanSource ../.;
 in
-runCommand "oninix-checks" { nativeBuildInputs = [ nodejs python3 lua5_4 nix bash qt6.qtdeclarative ruff shellcheck ffmpeg-headless quickshell ]; } ''
+runCommand "oninix-checks" { nativeBuildInputs = [ nodejs python3 lua5_4 nix bash qt6.qtdeclarative ruff shellcheck ffmpeg-headless quickshell util-linux ]; } ''
   cp -r ${src} repo
   chmod -R u+w repo
   cd repo
@@ -12,6 +12,10 @@ runCommand "oninix-checks" { nativeBuildInputs = [ nodejs python3 lua5_4 nix bas
     TZ=Europe/Vilnius node "$test"
   done
   python3 -IB nix/tests/test_desktop_scripts.py
+  HOME=$TMPDIR python3 -IB nix/tests/test_core_hypr.py
+  for test in nix/tests/*.test.lua; do
+    HOME=$TMPDIR lua "$test"
+  done
   for tool in oninix-install nix/layer/oninix-layer-* desktop/bin/* desktop/hypr/scripts/*; do
     case "$(head -1 "$tool")" in
       *python*) python3 -I -m py_compile "$tool" ;;
@@ -45,7 +49,8 @@ runCommand "oninix-checks" { nativeBuildInputs = [ nodejs python3 lua5_4 nix bas
   spec.loader.exec_module(m)
   answers = {'device': '/dev/vda', 'encrypt': True, 'luks': 'x', 'fullname': 'Demo "Quoted" User', 'user': 'demo',
              'password': 'p', 'hostname': 'oninix', 'timezone': 'Europe/Vilnius', 'layout': 'us,ru', 'gpu': 'amd',
-             'laptop': True, 'virt': "", 'features': ['gaming', 'ai']}
+             'laptop': True, 'virt': "", 'features': ['gaming', 'ai', 'unity']}
+  assert 'unity = true;' in m.settings(answers)
   for text in (m.settings(answers), m.disko_config('/dev/vda', True), m.disko_config('/dev/nvme0n1', False)):
       subprocess.run(['nix-instantiate', '--readonly-mode', '--parse', '-'], input=text, text=True, check=True, stdout=subprocess.DEVNULL)
   disk = {'type': 'disk', 'path': '/dev/vda', 'model': str(), 'size': 64000000000, 'ro': False, 'mountpoints': [None]}

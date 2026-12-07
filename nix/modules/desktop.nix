@@ -1,7 +1,7 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.oninix;
-  share = pkgs.callPackage ../pkgs/share.nix { };
+  share = pkgs.callPackage ../pkgs/share.nix { inherit (cfg.desktop) monoIcons; };
   autoLogin = config.services.displayManager.autoLogin;
   keyboardLayout = config.services.xserver.xkb.layout;
   browserThemeInput = "${config.users.users.${cfg.user.name}.home}/.local/state/theme/chrome-policy.json";
@@ -65,18 +65,26 @@ lib.mkIf cfg.enable {
   programs.hyprland = {
     enable = true;
     withUWSM = true;
+    package = lib.mkDefault (pkgs.hyprland.overrideAttrs (old: {
+      patches = (old.patches or [ ]) ++ [ ../pkgs/hyprland-x11-moveresize.patch ];
+    }));
   };
   services.displayManager.sessionPackages = [ session ];
   services.xserver.xkb.layout = lib.mkDefault "us,ru";
+  systemd.tmpfiles.rules = [ "x /tmp/.X11-unix/X*" "r! /tmp/.X11-unix/X*" ];
   environment.pathsToLink = [ "/share/oninix" "/share/hunspell" "/share/gsettings-schemas" ];
   environment.profileRelativeSessionVariables.XDG_DATA_DIRS = [
     "/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}"
   ];
   environment.sessionVariables = {
     ONINIX_SHARE = "/run/current-system/sw/share/oninix";
+    ONINIX_DESKTOP_STYLE = cfg.desktop.defaultStyle;
+    ONINIX_HYPR_EFFECTS = cfg.desktop.defaultEffects;
     DICPATH = "/run/current-system/sw/share/hunspell";
     ONINIX_XKB_LAYOUT = keyboardLayout;
     ONINIX_LAPTOP = if cfg.hardware.laptop then "1" else "0";
+    ONINIX_LAPTOP_POWER = if cfg.laptopPower.enable then "1" else "0";
+    ONINIX_MUSIC_VISUALIZER = if cfg.desktop.musicVisualizer then "1" else "0";
   };
   environment.extraInit = lib.mkAfter ''
     case ":$PATH:" in
@@ -88,14 +96,33 @@ lib.mkIf cfg.enable {
     PATH=$PATH:$HOME/.local/bin
   '';
   programs.hyprlock.enable = true;
+  programs.gpu-screen-recorder.enable = lib.mkDefault cfg.desktop.gpuRecording;
+  services.hypridle.enable = true;
   programs.dconf.enable = lib.mkDefault true;
   systemd.user.services.hypridle = {
-    environment.ONINIX_LAPTOP = if cfg.hardware.laptop then "1" else "0";
+    environment = {
+      inherit (config.environment.sessionVariables) ONINIX_LAPTOP ONINIX_LAPTOP_POWER ONINIX_MUSIC_VISUALIZER;
+    };
     path = [ config.services.hypridle.package pkgs.python3 pkgs.util-linux "/run/current-system/sw" ];
     serviceConfig = {
       ExecStart = [ "" "${share}/share/oninix/hypr/scripts/idle.sh" ];
       Restart = "always";
       RestartSec = "3s";
+    };
+  };
+  systemd.user.services.mako = {
+    description = "Notification state and actions for OniNix";
+    wantedBy = [ "graphical-session.target" ];
+    partOf = [ "graphical-session.target" ];
+    after = [ "wayland-session-waitenv.service" "oninix-theme.service" ];
+    wants = [ "oninix-theme.service" ];
+    serviceConfig = {
+      Type = "dbus";
+      BusName = "org.freedesktop.Notifications";
+      ExecStart = "${share}/bin/oninix-mako";
+      ExecReload = "${lib.getExe' pkgs.mako "makoctl"} reload";
+      Restart = "on-failure";
+      RestartSec = "2s";
     };
   };
   systemd.user.services.oninix-notify-log = {
@@ -158,9 +185,13 @@ lib.mkIf cfg.enable {
   systemd.user.services.oninix-panel = {
     description = "OniNix panels, Control Station and desktop overlays";
     partOf = [ "graphical-session.target" ];
-    after = [ "graphical-session.target" "oninix-theme.service" ];
-    wants = [ "oninix-theme.service" ];
+    after = [ "graphical-session.target" "oninix-theme.service" "mako.service" ];
+    wants = [ "oninix-theme.service" "mako.service" "oninix-wallpaper.service" ];
     path = [ "/run/wrappers" "/run/current-system/sw" ];
+    environment = {
+      inherit (config.environment.sessionVariables)
+        ONINIX_DESKTOP_STYLE ONINIX_LAPTOP_POWER ONINIX_MUSIC_VISUALIZER;
+    };
     serviceConfig = {
       ExecStart = "${share}/bin/oninix-shell -n";
       Restart = "on-failure";
@@ -180,6 +211,22 @@ lib.mkIf cfg.enable {
       oninix-theme
       oninix-theme-schedule
     '';
+  };
+  systemd.user.services.oninix-callwatch = lib.mkIf cfg.desktop.automaticCall {
+    description = "Switch to Call mode when a call application uses the microphone";
+    wantedBy = [ "graphical-session.target" ];
+    partOf = [ "graphical-session.target" ];
+    after = [ "pipewire.service" "wayland-session-waitenv.service" ];
+    path = [ "/run/current-system/sw" ];
+    serviceConfig = {
+      ExecStart = "${share}/bin/oninix-callwatch";
+      UMask = "0077";
+      NoNewPrivileges = true;
+      Restart = "on-failure";
+      RestartSec = "5s";
+      Nice = 5;
+      MemoryMax = "128M";
+    };
   };
   systemd.user.services.oninix-notebook-reminders = {
     description = "Deliver OniNix Notebook reminders and timers";
@@ -395,8 +442,19 @@ lib.mkIf cfg.enable {
     libnotify
     glib
     gsettings-desktop-schemas
-    cava
+    libcanberra
+    sound-theme-freedesktop
     swappy
     wf-recorder
-  ] ++ lib.optional config.hardware.sane.enable pkgs.kdePackages.skanpage;
+  ] ++ lib.optional cfg.desktop.musicVisualizer pkgs.cava
+    ++ lib.optional config.hardware.sane.enable pkgs.kdePackages.skanpage;
+  environment.etc."oninix/brand-icons.json" = lib.mkIf cfg.desktop.monoIcons {
+    source = "${share}/share/oninix/brand-icons.json";
+  };
+  environment.etc."oninix/mono-icons-python" = lib.mkIf cfg.desktop.monoIcons {
+    source = "${share}/libexec/mono-icons-python";
+  };
+  environment.etc."oninix/mono-icons-magick" = lib.mkIf cfg.desktop.monoIcons {
+    source = "${share}/libexec/mono-icons-magick";
+  };
 }

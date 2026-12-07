@@ -22,9 +22,13 @@ in
 
   config = lib.mkIf (cfg.enable && cfg.titlebars.enable) {
     environment.etc."oninix/titlebars-enabled".text = key + "\n" + out + "/lib/omarchy-hyprland-titlebars/titlebars.so\n";
+    systemd.timers.oninix-titlebars-build = {
+      wantedBy = [ "timers.target" ];
+      restartTriggers = [ recipe ];
+      timerConfig.OnActiveSec = "30s";
+    };
     systemd.services.oninix-titlebars-build = {
       description = "Build the Hyprland titlebars plugin for the installed Hyprland";
-      wantedBy = [ "multi-user.target" ];
       after = [ "nix-daemon.socket" "network-online.target" ];
       wants = [ "network-online.target" ];
       restartTriggers = [ recipe ];

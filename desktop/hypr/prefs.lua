@@ -1,5 +1,7 @@
 local M = {}
-local dir = (os.getenv("XDG_STATE_HOME") or (os.getenv("HOME") .. "/.local/state")) .. "/oninix/"
+local state = os.getenv("XDG_STATE_HOME")
+if not state or state == "" then state = os.getenv("HOME") .. "/.local/state" end
+local dir = state .. "/oninix/"
 
 function M.lines(name)
     local out = {}

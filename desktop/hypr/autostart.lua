@@ -8,6 +8,6 @@ hl.on("hyprland.start", function()
 	else
 		hl.exec_cmd("systemctl --user start --no-block oninix-panel.service oninix-theme-schedule.timer")
 	end
-	start("wl-paste --watch cliphist store")
+	start("wl-paste --watch oninix-clip-keep")
 	start("wl-paste --type text/uri-list --watch sh -c 'oninix-desktop shelf-clip >/dev/null 2>&1'")
 end)

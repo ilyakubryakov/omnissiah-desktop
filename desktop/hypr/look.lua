@@ -2,6 +2,10 @@
 hl.env("XCURSOR_THEME", "Breeze_Light")
 hl.env("XCURSOR_SIZE", "24")
 
+if os.getenv("ONINIX_SOFTWARE_CURSOR") == "1" then
+	hl.config({ cursor = { no_hardware_cursors = true } })
+end
+
 hl.config({
 	general = {
 		gaps_in = 0,
@@ -48,6 +52,7 @@ hl.config({
 		no_donation_nag = true,
 	},
 	misc = {
+		focus_on_activate = false,
 		on_focus_under_fullscreen = 1,
 		disable_hyprland_logo = true,
 		disable_splash_rendering = true,

@@ -39,7 +39,10 @@ bind("SUPER + CTRL + C", panel("controls"), "control center: quick toggles and s
 bind("SUPER + comma", panel("settings"), "settings (Control Station)")
 bind("SUPER + slash", hl.dsp.exec_cmd("oninix-shell ipc call keys toggle"), "shortcuts you use every day")
 bind("SUPER + CTRL + A", panel("appearance"), "appearance: palettes and wallpapers")
-bind("SUPER + CTRL + U", panel("notifications"), "notification history")
+bind("SUPER + CTRL + U", panel("notifications"), "notification centre")
+if os.getenv("ONINIX_MUSIC_VISUALIZER") ~= "0" then
+    bind("SUPER + CTRL + V", hl.dsp.exec_cmd("oninix-shell ipc call visualizer toggle"), "music visualizer")
+end
 bind("SUPER + CTRL + Tab", panel("overview"), "window and workspace overview")
 local switcher_prefix = os.time() .. "c" .. math.floor(os.clock() * 1000) .. "x" .. tostring({}):gsub("%W", "")
 local switcher_sequence = 0
@@ -95,14 +98,25 @@ bind("SUPER + SHIFT + E", hl.dsp.exec_cmd(scripts .. "power-menu.sh --logout"), 
 bind("SUPER + SHIFT + P", hl.dsp.dpms({ action = "toggle" }), "displays off / on")
 bind("SUPER + CTRL + I", hl.dsp.exec_cmd(scripts .. "keep-awake.sh"), "keep awake on / off")
 bind("SUPER + CTRL + N", hl.dsp.exec_cmd("oninix-theme-schedule --nightlight toggle"), "night light on / off")
+if installed("oninix-retype") then
+    bind("SUPER + CTRL + R", hl.dsp.exec_cmd("oninix-retype"), "retype the last word in the other layout")
+end
+bind("Escape", hl.dsp.event("oninix-dismiss-passive-card"), "dismiss the open panel card", { non_consuming = true })
 
 bind("SUPER + Q", hl.dsp.window.close(), "close window")
 bind("SUPER + SHIFT + W", function() require("minimize").minimize() end, "minimize window to the panel")
 bind("SUPER + CTRL + W", function() require("minimize").minimize_app() end, "minimize all windows of the app")
 bind("SUPER + CTRL + D", function() require("minimize").toggle_desktop() end, "show desktop / bring windows back")
 bind("SUPER + V", function()
-    if require("windowmode").floating_ws(hl.get_active_workspace()) then return end
+    local windowmode = require("windowmode")
+    local window = hl.get_active_window()
+    if window and windowmode.floating_ws(window.workspace) then
+        if window.floating then windowmode.tile_window("address:" .. window.address)
+        else windowmode.float_window("address:" .. window.address) end
+        return
+    end
     hl.dispatch(hl.dsp.window.float({ action = "toggle" }))
+    if window then require("appsizes").later(window) end
 end, "float / tile window")
 bind("SUPER + F", hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" }), "maximize")
 bind("SUPER + SHIFT + F", hl.dsp.window.fullscreen({ mode = "fullscreen", action = "toggle" }), "fullscreen")
@@ -146,6 +160,7 @@ bind("SUPER + T", function()
 		end
 	end
 	hl.workspace_rule({ workspace = workspace_key(ws), layout = next_layout })
+	hl.dispatch(hl.dsp.event("oninix-tiling-layout"))
 	announce("Layout: " .. next_layout)
 end, "next layout: dwindle, master, scrolling, monocle")
 
@@ -195,6 +210,6 @@ hl.bind("XF86AudioNext", hl.dsp.exec_cmd("playerctl next"), locked)
 hl.bind("XF86AudioPrev", hl.dsp.exec_cmd("playerctl previous"), locked)
 
 if os.getenv("ONINIX_LAPTOP") == "1" then
-    bind("XF86MonBrightnessUp", app("brightnessctl -c backlight set +5%"), "brightness up", { repeating = true, locked = true })
-    bind("XF86MonBrightnessDown", app("brightnessctl -c backlight -n 5 set 5%-"), "brightness down", { repeating = true, locked = true })
+    bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("brightnessctl -c backlight set +5%"), "brightness up", { repeating = true, locked = true })
+    bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("brightnessctl -c backlight -n 5 set 5%-"), "brightness down", { repeating = true, locked = true })
 end

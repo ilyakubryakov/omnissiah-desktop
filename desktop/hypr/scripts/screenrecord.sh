@@ -29,6 +29,10 @@ case "${1:-}" in
     *) geom= ;;
 esac
 monitor=$(hyprctl -j monitors | jq -r '.[] | select(.focused) | .name')
+if [ -z "$geom" ] && [ -z "$monitor" ]; then
+    notify-send -a Screencast "No active display to record"
+    exit 1
+fi
 dir="$HOME/Videos/Screencasts"
 mkdir -p "$dir" || exit 1
 out="$dir/Screencast $(date '+%Y-%m-%d %H.%M.%S.%N').mp4"
@@ -68,8 +72,11 @@ fi
 notify-send -a Screencast "Recording" "Press the capture key again to stop"
 if systemd-run --user --quiet --wait --collect --unit="$unit" --service-type=exec \
     --property=PartOf=graphical-session.target --property=KillSignal=SIGINT -- "$@" && [ -s "$out" ]; then
-    action=$(notify-send -a Screencast -A default="Open folder" "Recording saved" "${out##*/}")
-    if [ "$action" = default ]; then xdg-open "$dir"; fi
+    action=$(notify-send -a Screencast -A default="Open folder" -A play=Play "Recording saved" "${out##*/}")
+    case "$action" in
+        default) xdg-open "$dir" ;;
+        play) xdg-open "$out" ;;
+    esac
 else
     notify-send -a Screencast "Recording failed" "See the oninix-screenrecord journal"
     exit 1

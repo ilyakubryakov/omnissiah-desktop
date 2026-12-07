@@ -1,0 +1,124 @@
+diff -ru a/src/desktop/view/window/X11Backend.cpp b/src/desktop/view/window/X11Backend.cpp
+--- a/src/desktop/view/window/X11Backend.cpp
++++ b/src/desktop/view/window/X11Backend.cpp
+@@ -215,6 +215,17 @@
+     });
+     m_listeners.activate    = surface->m_events.activate.listen([this] { m_events.activationRequest.emit(); });
+     m_listeners.pong        = surface->m_events.pong.listen([this] { m_events.pong.emit(); });
++    m_listeners.move        = surface->m_events.moveRequest.listen([this] { m_events.moveRequest.emit(); });
++    m_listeners.resize      = surface->m_events.resizeRequest.listen([this](uint32_t direction) {
++        static constexpr std::array<eBackendResizeEdge, 8> EDGES = {
++            eBackendResizeEdge::BACKEND_RESIZE_EDGE_TOP_LEFT,     eBackendResizeEdge::BACKEND_RESIZE_EDGE_TOP,
++            eBackendResizeEdge::BACKEND_RESIZE_EDGE_TOP_RIGHT,    eBackendResizeEdge::BACKEND_RESIZE_EDGE_RIGHT,
++            eBackendResizeEdge::BACKEND_RESIZE_EDGE_BOTTOM_RIGHT, eBackendResizeEdge::BACKEND_RESIZE_EDGE_BOTTOM,
++            eBackendResizeEdge::BACKEND_RESIZE_EDGE_BOTTOM_LEFT,  eBackendResizeEdge::BACKEND_RESIZE_EDGE_LEFT,
++        };
++        if (direction < EDGES.size())
++            m_events.resizeRequest.emit(EDGES[direction]);
++    });
+ }
+
+ void CX11Backend::attach(PHLWINDOWREF window) {
+diff -ru a/src/desktop/view/window/X11Backend.hpp b/src/desktop/view/window/X11Backend.hpp
+--- a/src/desktop/view/window/X11Backend.hpp
++++ b/src/desktop/view/window/X11Backend.hpp
+@@ -82,6 +82,8 @@
+             CHyprSignalListener setGeometry;
+             CHyprSignalListener activate;
+             CHyprSignalListener pong;
++            CHyprSignalListener move;
++            CHyprSignalListener resize;
+         } m_listeners;
+     };
+ }
+diff -ru a/src/managers/input/InputManager.cpp b/src/managers/input/InputManager.cpp
+--- a/src/managers/input/InputManager.cpp
++++ b/src/managers/input/InputManager.cpp
+@@ -1925,6 +1925,10 @@
+     return !m_currentlyHeldButtons.empty();
+ }
+
++bool CInputManager::isButtonHeld(uint32_t button) {
++    return std::ranges::any_of(m_currentlyHeldButtons, [button](const auto& held) { return held.button == button; });
++}
++
+ void CInputManager::updateCapabilities() {
+     uint32_t caps = 0;
+
+diff -ru a/src/managers/input/InputManager.hpp b/src/managers/input/InputManager.hpp
+--- a/src/managers/input/InputManager.hpp
++++ b/src/managers/input/InputManager.hpp
+@@ -135,6 +135,7 @@
+     bool               isConstrained();
+     bool               isLocked();
+     bool               hasHeldButtons();
++    bool               isButtonHeld(uint32_t button);
+
+     bool               anyHidHasCap(eHIDCapabilityType type);
+
+diff -ru a/src/protocols/core/Seat.cpp b/src/protocols/core/Seat.cpp
+--- a/src/protocols/core/Seat.cpp
++++ b/src/protocols/core/Seat.cpp
+@@ -194,5 +194,6 @@
+     if (!PROTO::data->dndActive()) {
+-        for (auto const& b : m_pressedButtons) {
++        const auto PRESSED = m_pressedButtons;
++        for (auto const& b : PRESSED) {
+             sendButton(Time::millis(Time::steadyNow()), b, WL_POINTER_BUTTON_STATE_RELEASED);
+         }
+     }
+diff -ru a/src/xwayland/XSurface.hpp b/src/xwayland/XSurface.hpp
+--- a/src/xwayland/XSurface.hpp
++++ b/src/xwayland/XSurface.hpp
+@@ -60,6 +60,8 @@
+         CSignalT<>     pong;
+
+         CSignalT<>     activate;
++        CSignalT<>         moveRequest;
++        CSignalT<uint32_t> resizeRequest;
+     } m_events;
+
+     struct {
+diff -ru a/src/xwayland/XWM.cpp b/src/xwayland/XWM.cpp
+--- a/src/xwayland/XWM.cpp
++++ b/src/xwayland/XWM.cpp
+@@ -17,6 +17,8 @@
+ #include "../protocols/core/Seat.hpp"
+ #include "../managers/eventLoop/EventLoopManager.hpp"
+ #include "../managers/SeatManager.hpp"
++#include "../managers/input/InputManager.hpp"
++#include <linux/input-event-codes.h>
+ #include "../helpers/env/Env.hpp"
+ #include "../helpers/string/StringUtils.hpp"
+ #include "../protocols/XWaylandShell.hpp"
+@@ -507,6 +509,30 @@
+         m_dndDataOffers.at(0)->getSource()->sendDndFinished();
+
+         LOG(Log::DEBUG, "[xwm] XdndFinished");
++    } else if (e->type == HYPRATOMS["_NET_WM_MOVERESIZE"]) {
++        if (e->format != 32) {
++            LOG(Log::DEBUG, "[xwm] Ignoring _NET_WM_MOVERESIZE with format {}", e->format);
++            return;
++        }
++        const uint32_t DIRECTION = e->data.data32[2];
++        const uint32_t XBUTTON = e->data.data32[3];
++        const bool     HELD    = XBUTTON == 0 ? g_pInputManager->hasHeldButtons() :
++                                 XBUTTON == 1 ? g_pInputManager->isButtonHeld(BTN_LEFT) :
++                                 XBUTTON == 2 ? g_pInputManager->isButtonHeld(BTN_MIDDLE) :
++                                 XBUTTON == 3 ? g_pInputManager->isButtonHeld(BTN_RIGHT) :
++                                 XBUTTON == 8 ? g_pInputManager->isButtonHeld(BTN_SIDE) :
++                                 XBUTTON == 9 ? g_pInputManager->isButtonHeld(BTN_EXTRA) :
++                                 XBUTTON == 10 ? g_pInputManager->isButtonHeld(BTN_FORWARD) :
++                                                false;
++        if (!XSURF->m_surface || g_pSeatManager->m_state.pointerFocus != XSURF->m_surface || !HELD) {
++            LOG(Log::DEBUG, "[xwm] Ignoring _NET_WM_MOVERESIZE {} without button {} held on the window", DIRECTION, XBUTTON);
++            return;
++        }
++        if (DIRECTION == 8)
++            XSURF->m_events.moveRequest.emit();
++        else if (DIRECTION < 8)
++            XSURF->m_events.resizeRequest.emit(DIRECTION);
++
+     } else {
+         LOG(Log::TRACE, "[xwm] Unhandled message prop {} -> {}", e->type, propName);
+         return;
