@@ -59,5 +59,5 @@ class NotificationsTest(unittest.TestCase):
         self.assertEqual(command.call_args.kwargs['input'], b'198432')
 
     def test_qml_watches_the_same_marker(self):
-        panel = PATH.parents[1] / 'quickshell/bar/ActionNotifications.qml'
+        panel = PATH.parents[1] / 'quickshell/bar/NotificationPopups.qml'
         self.assertIn('Quickshell.env("XDG_RUNTIME_DIR") + "/oninix-mako-notify"', panel.read_text())

@@ -1,0 +1,26 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const logic = vm.createContext({});
+const read = name => fs.readFileSync(__dirname + '/../bar/' + name, 'utf8');
+vm.runInContext(read('AgentsLogic.js').replace('.pragma library', ''), logic);
+
+const ready = {installed: true, signedIn: true};
+const absent = {installed: false, signedIn: false};
+const state = {agent: 'claude', claude: ready, codex: absent};
+const status = logic.readStatus(JSON.stringify(state));
+assert.equal(status.agent, 'claude');
+assert.equal(logic.accountStatus(status.accounts[0]), 'Signed in');
+assert.equal(logic.accountStatus(status.accounts[1]), 'Not installed');
+assert.equal(logic.readStatus('bad data'), null);
+assert.equal(logic.readStatus(JSON.stringify({...state, agent: 'other'})), null);
+assert.equal(logic.readStatus(JSON.stringify({...state, claude: {installed: true, signedIn: 1}})), null);
+assert.equal(logic.needsConfirm({id: 'claude', installed: true, signedIn: false}), false);
+assert.equal(logic.needsConfirm({id: 'claude', ...ready}), true);
+assert.equal(logic.needsConfirm({id: 'codex', installed: true, signedIn: false}), true);
+assert.deepEqual(Array.from(logic.quotaWindows([{id: 'claude', stale: true, windows: [{usedPercent: 4}]}], 'claude')), []);
+assert.deepEqual(Array.from(logic.quotaWindows([{id: 'claude', windows: [{usedPercent: '20'}, {usedPercent: 25}]}], 'claude'), w => w.usedPercent), [25]);
+const page = read('AgentsPage.qml');
+assert.match(page, /command: \["oninix-spirit", "status"\]/);
+assert.match(page, /command: \["oninix-spirit", "use", root.pending\]/);
+assert.match(page, /pending !== next.agent/);
