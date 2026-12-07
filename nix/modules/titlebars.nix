@@ -24,6 +24,7 @@ in
     environment.etc."oninix/titlebars-enabled".text = key + "\n" + out + "/lib/omarchy-hyprland-titlebars/titlebars.so\n";
     systemd.timers.oninix-titlebars-build = {
       wantedBy = [ "timers.target" ];
+      restartTriggers = [ recipe ];
       timerConfig.OnActiveSec = "30s";
     };
     systemd.services.oninix-titlebars-build = {

@@ -5,10 +5,20 @@ writeShellScriptBin "oninix-mako" ''
   dir="''${XDG_RUNTIME_DIR:?}"
   state="''${XDG_STATE_HOME:-$HOME/.local/state}"
   config=$(${coreutils}/bin/mktemp "$dir/oninix-mako.XXXXXX")
+  theme="$state/theme/mako.conf"
   trap '${coreutils}/bin/rm -f -- "$config"' EXIT
+  if [ ! -e "$theme" ] && [ ! -L "$theme" ]; then
+    (
+      ${coreutils}/bin/mkdir -p "$state/theme" || exit
+      fallback=$(${coreutils}/bin/mktemp "$state/theme/.mako-default.XXXXXX") || exit
+      trap '${coreutils}/bin/rm -f -- "$fallback"' EXIT
+      printf '%s\n' 'max-history=50' > "$fallback" || exit
+      ${coreutils}/bin/ln -T -- "$fallback" "$theme"
+    ) 2>/dev/null || true
+  fi
   {
-    if [ -r "$state/theme/mako.conf" ]; then
-      printf 'include=%s/theme/mako.conf\n' "$state"
+    if [ -f "$theme" ] && [ -r "$theme" ]; then
+      printf 'include=%s\n' "$theme"
     else
       printf '%s\n' 'max-history=50'
     fi

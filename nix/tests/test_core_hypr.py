@@ -47,7 +47,8 @@ exit 3
         self.assertEqual(done.returncode, 3, done.stderr)
         self.assertIn('source = ', done.stdout)
         self.assertIn('/hyprlock-metrics.conf', done.stdout)
-        self.assertIn('$lock_levels = ', done.stdout)
+        self.assertNotIn('$lock_levels = ', done.stdout)
+        self.assertNotIn('/lock-viz.conf', done.stdout)
         self.assertEqual((self.temp / 'oninix-desktop/locked').read_text(), '0')
         self.assertFalse(list(self.temp.glob('oninix-hyprlock.*.*')))
 

@@ -52,8 +52,10 @@ fi
     if [ -r "$state/theme/current/hyprlock-metrics.conf" ]; then
         printf 'source = %s/hyprlock-metrics.conf\n' "$state/theme/current"
     fi
-    printf '$lock_levels = %s\n' "$levels"
     printf 'source = %s/hyprlock.conf\n' "$hypr"
+    if [ -n "$viz" ]; then
+        printf '$lock_levels = %s\nsource = %s/lock-viz.conf\n' "$levels" "$hypr"
+    fi
 } > "$runtime/hyprlock.conf"
 
 hyprlock --config "$runtime/hyprlock.conf"

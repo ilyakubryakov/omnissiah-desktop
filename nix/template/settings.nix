@@ -10,6 +10,8 @@
       laptop = false;
     };
     desktop = {
+      defaultStyle = "classic";
+      defaultEffects = "classic";
       musicVisualizer = true;
       monoIcons = true;
       gpuRecording = false;

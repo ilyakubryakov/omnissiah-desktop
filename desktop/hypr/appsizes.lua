@@ -2,6 +2,14 @@
 local M = {}
 
 M.sizes = {}
+for _, entry in ipairs(require("prefs").lines("app-sizes")) do
+    local width, height = entry[2]:match("^(%d+)x(%d+)$")
+    width, height = tonumber(width), tonumber(height)
+    if width and height and width >= 100 and height >= 80 and width <= 8192 and height <= 8192 then
+        local class = "^" .. entry[1]:gsub("([^%w])", "%%%1") .. "$"
+        M.sizes[#M.sizes + 1] = { class = class, w = width, h = height }
+    end
+end
 
 local MARGIN = 10
 

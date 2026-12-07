@@ -46,16 +46,18 @@ hl.window_rule({ match = { class = "^(org\\.quickshell)$", title = "^(Launchpad)
 hl.layer_rule({ match = { namespace = "^oninix-launchpad$" }, blur = true, xray = false, ignore_alpha = 0.5, no_anim = true })
 hl.layer_rule({ match = { namespace = "^oninix-(card|calendar|notebook|notifications|notification-popups|dock-reservation|desktop|desktop-menu)$" }, no_anim = true })
 do
-    local state = os.getenv("XDG_STATE_HOME") or (os.getenv("HOME") .. "/.local/state")
+    local state = os.getenv("XDG_STATE_HOME")
+    if not state or state == "" then state = os.getenv("HOME") .. "/.local/state" end
     local sf = io.open(state .. "/theme/shell.json", "r")
+    local raw = ""
     if sf then
-        local raw = sf:read("a") or ""
+        raw = sf:read("a") or ""
         sf:close()
-        local is_omarchy = raw:find('"layout"%s*:%s*"omarchy"') ~= nil
-        local glass_off = raw:find('"dockGlassPopups"%s*:%s*false') ~= nil
-        if is_omarchy and not glass_off then
-            hl.layer_rule({ match = { namespace = "^oninix-(card|audio-osd|switcher|desktop-menu)$" }, blur = true, ignore_alpha = 0.05 })
-        end
+    end
+    local style = raw:match('"layout"%s*:%s*"([%a]+)"') or os.getenv("ONINIX_DESKTOP_STYLE")
+    local glass_off = raw:find('"dockGlassPopups"%s*:%s*false') ~= nil
+    if style == "omarchy" and not glass_off then
+        hl.layer_rule({ match = { namespace = "^oninix-(card|audio-osd|switcher|desktop-menu)$" }, blur = true, ignore_alpha = 0.05 })
     end
 end
 

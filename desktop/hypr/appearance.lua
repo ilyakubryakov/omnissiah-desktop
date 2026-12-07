@@ -9,7 +9,7 @@ local prefs = {
     outer = "0",
     motion = "off",
     density = "compact",
-    effects = "classic",
+    effects = os.getenv("ONINIX_HYPR_EFFECTS") == "omarchy" and "omarchy" or "classic",
     effects_anim = "spring",
     effects_border = "gradient",
     effects_blur = "glass",
@@ -31,11 +31,13 @@ end
 
 local function on_battery()
     if os.getenv("ONINIX_LAPTOP_POWER") ~= "1" then return false end
-    local f = io.open((os.getenv("XDG_RUNTIME_DIR") or "") .. "/oninix-power/state.json", "r")
+    local runtime = os.getenv("XDG_RUNTIME_DIR")
+    if not runtime or runtime == "" then return false end
+    local f = io.open(runtime .. "/oninix-power/state.json", "r")
     if not f then return false end
     local body = f:read("a") or ""
     f:close()
-    return body:find('"on_battery":true', 1, true) ~= nil
+    return body:find('"on_battery"%s*:%s*true') ~= nil
 end
 
 local corners = prefs.window_corners

@@ -72,7 +72,7 @@ in
     networking.networkmanager.settings.connection."wifi.powersave" = lib.mkDefault 1;
 
     systemd.user.services = lib.mapAttrs (name: seconds: {
-      serviceConfig.ExecCondition = "${gate} %t ${name} ${toString seconds}";
+      serviceConfig.ExecCondition = [ "${gate} %t ${name} ${toString seconds}" ];
     }) batteryIntervals // {
       oninix-power-policy = {
         description = "Laptop power policy and battery history";

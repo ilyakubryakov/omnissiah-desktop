@@ -66,6 +66,7 @@ stdenvNoCC.mkDerivation {
     done
     makeWrapper ${quickshell}/bin/quickshell $out/bin/oninix-shell \
       --add-flags "-p $share/quickshell/shell.qml" \
+      --set-default ONINIX_MONO_ICONS "${if monoIcons then "1" else "0"}" \
       ${lib.optionalString softwareRendering "--set-default QT_QUICK_BACKEND software"}
     runHook postInstall
   '';

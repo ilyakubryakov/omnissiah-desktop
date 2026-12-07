@@ -78,6 +78,8 @@ lib.mkIf cfg.enable {
   ];
   environment.sessionVariables = {
     ONINIX_SHARE = "/run/current-system/sw/share/oninix";
+    ONINIX_DESKTOP_STYLE = cfg.desktop.defaultStyle;
+    ONINIX_HYPR_EFFECTS = cfg.desktop.defaultEffects;
     DICPATH = "/run/current-system/sw/share/hunspell";
     ONINIX_XKB_LAYOUT = keyboardLayout;
     ONINIX_LAPTOP = if cfg.hardware.laptop then "1" else "0";
@@ -186,6 +188,10 @@ lib.mkIf cfg.enable {
     after = [ "graphical-session.target" "oninix-theme.service" "mako.service" ];
     wants = [ "oninix-theme.service" "mako.service" "oninix-wallpaper.service" ];
     path = [ "/run/wrappers" "/run/current-system/sw" ];
+    environment = {
+      inherit (config.environment.sessionVariables)
+        ONINIX_DESKTOP_STYLE ONINIX_LAPTOP_POWER ONINIX_MUSIC_VISUALIZER;
+    };
     serviceConfig = {
       ExecStart = "${share}/bin/oninix-shell -n";
       Restart = "on-failure";
