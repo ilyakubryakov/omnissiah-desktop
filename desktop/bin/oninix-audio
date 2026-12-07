@@ -30,7 +30,7 @@ def read_state():
 
 def music_quantum():
     try:
-        value = json.loads((Path.home()/'.local/state/oninix-studio/audio.json').read_text()).get('music_quantum',128)
+        value = json.loads((Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'oninix-studio/audio.json').read_text()).get('music_quantum',128)
         return value if type(value) is int and value in (32,64,128,256,512) else 128
     except (OSError,ValueError,AttributeError):
         return 128
@@ -125,6 +125,52 @@ def control(card, name):
         return None
     return found[1] if found else None
 
+SYSTEM_SOUNDS_KEY = 'restore.stream.Output/Audio.media.role:Notification'
+GSETTINGS = ('org.gnome.desktop.sound',)
+
+def system_sounds_saved():
+    output = run('pw-metadata', '-n', 'route-settings', '0')
+    if not re.search(r'^Found "route-settings" metadata \d+$', output, re.MULTILINE):
+        raise ValueError('System sounds are unavailable until WirePlumber publishes route-settings')
+    match = re.search(r"key:'" + re.escape(SYSTEM_SOUNDS_KEY) + r"' value:'([^']*)'", output)
+    if not match:
+        return {}
+    try:
+        value = json.loads(match.group(1))
+    except ValueError:
+        value = None
+    if not isinstance(value, dict):
+        raise ValueError('WirePlumber returned an invalid system sounds setting')
+    return value
+
+def system_sounds_status():
+    return {'on': not system_sounds_saved().get('mute', False)}
+
+def system_sounds(on):
+    value = system_sounds_saved() or {'volume': 1.0, 'volumes': [1.0, 1.0], 'channels': ['FL', 'FR']}
+    value['mute'] = not on
+    run('pw-metadata', '-n', 'route-settings', '0', SYSTEM_SOUNDS_KEY, json.dumps(value), 'Spa:String:JSON')
+    if system_sounds_saved().get('mute') is not (not on):
+        raise RuntimeError('WirePlumber did not keep the system sounds setting; try again')
+    try:
+        nodes = json.loads(run('pw-dump'))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        nodes = []
+    for node in nodes:
+        props = (node.get('info') or {}).get('props') or {}
+        if node.get('type') == 'PipeWire:Interface:Node' and props.get('media.role') == 'Notification' \
+                and str(props.get('media.class', '')).startswith('Stream/Output'):
+            try:
+                run('wpctl', 'set-mute', str(node['id']), '0' if on else '1')
+            except (OSError, subprocess.SubprocessError):
+                pass
+    try:
+        subprocess.run(['gsettings', 'set', *GSETTINGS, 'event-sounds', 'true' if on else 'false'],
+                       timeout=6, check=False, capture_output=True)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return system_sounds_status()
+
 def main():
     os.umask(0o077)
     args = sys.argv[1:]
@@ -135,6 +181,11 @@ def main():
             result = scarlett(int(args[1]), int(args[2]))
         elif args == ['status']:
             result = status()
+        elif args == ['system-sounds', 'status']:
+            result = system_sounds_status()
+        elif args in [['system-sounds', 'on'], ['system-sounds', 'off'], ['system-sounds', 'toggle']]:
+            on = not system_sounds_status()['on'] if args[1] == 'toggle' else args[1] == 'on'
+            result = system_sounds(on)
         elif args in [['music', 'on'], ['music', 'off']]:
             music(args[1] == 'on')
             result = {'ok': True}
@@ -142,7 +193,7 @@ def main():
             quantum(int(args[1]))
             result = {'ok': True}
         else:
-            raise ValueError('Usage: oninix-audio status | music on|off | quantum 0|32|64|128|256|512 | scarlett | gain 1|2 0..70')
+            raise ValueError('Usage: oninix-audio status | music on|off | quantum 0|32|64|128|256|512 | scarlett | gain 1|2 0..70 | system-sounds on|off|toggle|status')
         print(json.dumps(result))
     except Exception as error:
         message = ('Scarlett controls are unavailable or the action failed' if args and args[0] in {'scarlett', 'gain'}

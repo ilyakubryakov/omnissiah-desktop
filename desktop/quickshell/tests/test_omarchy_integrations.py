@@ -1,17 +1,13 @@
-import importlib.machinery
-import importlib.util
+import sys
 import json
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-def load(name, path):
-    spec = importlib.util.spec_from_loader(name, importlib.machinery.SourceFileLoader(name, str(path)))
-    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module); return module
-desktop = load('desktop', ROOT / 'bin/oninix-desktop')
+sys.path.insert(0, str(ROOT / 'lib'))
+from oninix_desktop import network as desktop
 
-@unittest.skipUnless(hasattr(desktop.notes, "update_marker"), "requires the ported desktop backend")
 class NetworkIntegrationTests(unittest.TestCase):
     def test_network_uses_lowest_metric_physical_default_and_paired_counters(self):
         def connection(iface, kind, gateway):

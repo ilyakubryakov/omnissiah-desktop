@@ -1,30 +1,74 @@
 #!/usr/bin/env python3
 from collections import Counter
+import fcntl
+import html
 import os
 from pathlib import Path
 import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
-from oninix_health import command, coredumps, crash_name, event_time, tooling_crash
-from oninix_shell import atomic, state
+from oninix_files import atomic_write, read_json, write_json
+from oninix_health import CACHE, command, coredumps, crash_name, event_time, journal, session_compositor, tooling_crash
+from oninix_oom import HISTORY, JOURNAL_MATCHES, batch, place, same_place
+from oninix_shell import state
 
-cursor = state() / 'oninix/crash-watch'
-now = int(time.time())
-try:
-    last = min(int(cursor.read_text()), now)
-except (OSError, ValueError):
-    last = now - 300
+def owned(entry):
+    return str(entry.get('COREDUMP_UID')) == str(os.getuid())
 
-ok, entries = coredumps(f'@{last}')
-if not ok:
-    sys.exit(0)
-names = Counter(crash_name(entry) for entry in entries
-                if str(entry.get('COREDUMP_UID')) == str(os.getuid())
-                and last <= event_time(entry) < now and not tooling_crash(entry))
-if names:
-    summary = ', '.join(f'{name} x{count}' for name, count in names.most_common(6))
-    result = command('notify-send', '--app-name=OniNix Doctor', 'Application crash', summary, timeout=5)
-    if result.returncode:
-        sys.exit(0)
-atomic(cursor, str(now))
+def was_oom(entry, events):
+    pid = str(entry.get('COREDUMP_PID'))
+    paths, ids = place(entry.get('COREDUMP_CGROUP') or None)
+    if not ids and entry.get('COREDUMP_USER_UNIT'):
+        ids = {('user', str(os.getuid()), entry['COREDUMP_USER_UNIT'])}
+    return any(abs(event['wall'] - event_time(entry)) <= 5 and
+               (pid in event['pids'] or same_place(event, {'paths': paths, 'ids': ids})) for event in events)
+
+def notify(title, body):
+    result = command('notify-send', '--app-name=OniNix Doctor', '--', title, html.escape(body), timeout=5)
+    return result.returncode == 0
+
+def check(cursor):
+    now = int(time.time())
+    try:
+        last = min(int(cursor.read_text()), now)
+    except (OSError, ValueError):
+        last = now - 300
+    available, entries = coredumps(f'@{last}')
+    if not available:
+        return
+    _, rows = journal(*JOURNAL_MATCHES[1:], since=f'@{last - 5}',
+                      fields=['MESSAGE_ID', 'MESSAGE', 'UNIT', 'USER_UNIT', '_UID', '_TRANSPORT', '_SYSTEMD_UNIT'],
+                      limit=None)
+    events, watch = batch([row for row in rows if event_time(row) < now], os.getuid())
+    seen = read_json(CACHE / 'oom.json', [], value_type=list)
+    for event in events:
+        if not last <= event['wall'] < now:
+            continue
+        record = {'at': int(event['wall']), 'name': watch.name(event),
+                  'pids': sorted(event['pids']), 'units': sorted(event['units'])}
+        if record in seen:
+            continue
+        if not notify('Out of memory', f'{record["name"]}: {watch.detail(event)}'):
+            return
+        seen.append(record)
+        write_json(CACHE / 'oom.json', seen[-HISTORY:])
+    valid = [entry for entry in entries if owned(entry) and last <= event_time(entry) < now
+             and not tooling_crash(entry) and not was_oom(entry, events)]
+    if any(session_compositor(entry) for entry in valid):
+        if not notify('Hyprland crashed', 'See OniNix Doctor for the session crash.'):
+            return
+    names = Counter(crash_name(entry) for entry in valid if not session_compositor(entry))
+    if names and not notify('Application crash', ', '.join(f'{name} x{count}' for name, count in names.most_common(6))):
+        return
+    atomic_write(cursor, str(now))
+
+def main():
+    cursor = state() / 'oninix/crash-watch'
+    cursor.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with cursor.with_suffix('.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        check(cursor)
+
+if __name__ == '__main__':
+    main()

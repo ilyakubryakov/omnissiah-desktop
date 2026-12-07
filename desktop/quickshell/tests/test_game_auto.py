@@ -1,18 +1,14 @@
+import sys
 #!/usr/bin/env python3
-import importlib.machinery
-import importlib.util
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-PATH = Path(__file__).resolve().parents[2] / 'bin/oninix-desktop'
-spec = importlib.util.spec_from_loader('desktop', importlib.machinery.SourceFileLoader('desktop', str(PATH)))
-desktop = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(desktop)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'lib'))
+from oninix_desktop import modes as desktop
 
-@unittest.skipUnless(hasattr(desktop, "game_closed"), "requires automatic Game mode")
 class GameModeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

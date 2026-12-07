@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
-import importlib.machinery
-import importlib.util
 import json
 import os
+import sys
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
 PATH = Path(__file__).resolve().parents[2] / 'bin/oninix-desktop'
-spec = importlib.util.spec_from_loader('desktop', importlib.machinery.SourceFileLoader('desktop', str(PATH)))
-desktop = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(desktop)
+sys.path.insert(0, str(PATH.parents[1] / 'lib'))
+from oninix_desktop import cli, common, notifications as desktop
 
-@unittest.skipUnless(hasattr(desktop.notes, "update_marker"), "requires the notification logging backend")
 class NotificationsTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -23,11 +20,19 @@ class NotificationsTest(unittest.TestCase):
         self.current = [{'id': 3, 'summary': 'Actionable', 'actions': {'default': 'Open'}}]
         self.history = [{'id': 1}, {'id': 2}]
         self.calls = []
-        self.runner = patch.object(desktop, 'run', self.fake_run)
+        self.runner = patch.object(common, 'run', self.fake_run)
         self.runner.start()
+        self.cli_runner = patch.object(cli, 'run', self.fake_run)
+        self.cli_runner.start()
+        self.mode = patch.object(desktop.modes, 'modes', return_value=[])
+        self.mode.start()
 
     def tearDown(self):
-        self.runner.stop(); self.env.stop(); self.tmp.cleanup()
+        self.mode.stop()
+        self.cli_runner.stop()
+        self.runner.stop()
+        self.env.stop()
+        self.tmp.cleanup()
 
     def fake_run(self, args, *a, **kw):
         self.calls.append(args)
@@ -49,15 +54,18 @@ class NotificationsTest(unittest.TestCase):
         os.utime(marker, (1000, 1000))
         desktop.notifications(popup_only=True)
         self.assertEqual(marker.stat().st_mtime, 1000)
-        self.assertFalse(any(c[0] == 'busctl' for c in self.calls))
+        self.assertTrue(any(c[0] == 'busctl' for c in self.calls))
 
     def test_copy_code_is_sensitive_and_uses_stdin(self):
         self.current = [{'id': 3, 'summary': 'Verification code', 'body': 'Your code is 198432'}]
         with patch.object(desktop.subprocess, 'run') as command:
-            desktop.action('notification-copy-code', ['3'])
+            cli.action('notification-copy-code', ['3'])
         self.assertEqual(command.call_args.args, (['wl-copy', '--sensitive'],))
         self.assertEqual(command.call_args.kwargs['input'], b'198432')
 
     def test_qml_watches_the_same_marker(self):
-        panel = PATH.parents[1] / 'quickshell/bar/ActionNotifications.qml'
+        bar = PATH.parents[1] / 'quickshell/bar'
+        panel = bar / 'NotificationPopups.qml'
+        if not panel.is_file():
+            panel = bar / 'ActionNotifications.qml'
         self.assertIn('Quickshell.env("XDG_RUNTIME_DIR") + "/oninix-mako-notify"', panel.read_text())

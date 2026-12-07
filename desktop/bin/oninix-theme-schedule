@@ -10,6 +10,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+import oninix_hypr
+
 HOME = Path.home()
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "theme-schedule.conf"
 STATE_DIR = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "theme"
@@ -185,11 +188,11 @@ def nightlight(cfg, now):
         subprocess.Popen(["oninix-app", "hyprsunset"], stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True)
         for _ in range(20):
-            if subprocess.run(["hyprctl", "hyprsunset", "identity"], capture_output=True).returncode == 0:
+            if oninix_hypr.run("hyprsunset", "identity", capture_output=True).returncode == 0:
                 break
             __import__("time").sleep(0.25)
     cmd = ["temperature", str(kelvin)] if night else ["identity"]
-    subprocess.run(["hyprctl", "hyprsunset", *cmd], check=False,
+    oninix_hypr.run("hyprsunset", *cmd, check=False,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 def status(cfg, now):

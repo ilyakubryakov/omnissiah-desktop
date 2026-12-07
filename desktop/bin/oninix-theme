@@ -4,7 +4,7 @@ set -eu
 if [[ ${1:-} == -h || ${1:-} == --help ]]; then
     cat <<'USAGE'
 Usage: oninix-theme [render | render-only | check | diff | list | set PALETTE]
-       oninix-theme [metrics | metrics-apply | icons-resolve | icons FAMILY]
+       oninix-theme [metrics | metrics-apply | icons-resolve | icons-mono | icons FAMILY]
        oninix-theme wallpaper <shared|light|dark|palette> PATH
        oninix-theme wallpaper-path [PALETTE]
        oninix-theme wallpaper-config
@@ -18,15 +18,9 @@ self=$(readlink -f "$0" 2>/dev/null || python3 -c 'import os,sys;print(os.path.r
 REPO="${ONINIX_THEME_ROOT:-${ONINIX_SHARE:-/run/current-system/sw/share/oninix}}"
 [ -d "$REPO/themes/templates" ] || { echo "Cannot find OniNix themes in $REPO" >&2; exit 1; }
 
-case "$(uname -s)" in
-Darwin) OS=macos ;;
-Linux) OS=linux ;;
-*) OS=other ;;
-esac
-
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/theme"
 needs_lock=yes
-case "${1:-render}" in icons-resolve | wallpaper-path | wallpaper-config | list) needs_lock=no ;; esac
+case "${1:-render}" in icons-resolve | icons-mono | wallpaper-path | wallpaper-config | list | -h | --help) needs_lock=no ;; esac
 if [ "$needs_lock" = yes ] && [ "${ONINIX_THEME_LOCKED:-}" != "$self" ]; then
     exec python3 - "$self" "$STATE" "$@" <<'PY'
 import fcntl, os, pathlib, subprocess, sys
@@ -41,13 +35,7 @@ unset ONINIX_THEME_LOCKED
 LAYER=${ONINIX_LAYER:-0}
 NAME_FILE="$STATE/name"
 CURRENT_LINK="$STATE/current"
-DEFAULT_THEME=kanagawa-dragon
-
-LIGHT_THEME=kanagawa-lotus
-DARK_THEME=kanagawa-dragon
-[ "$OS" = linux ] && DARK_THEME=omnissiah
-DEFAULT_THEME=$DARK_THEME
-
+DEFAULT_THEME=omnissiah
 current_name() {
     n=""
     [ -r "$NAME_FILE" ] && read -r n <"$NAME_FILE" 2>/dev/null || true
@@ -63,77 +51,6 @@ save_name() {
 
 palette_file() { printf '%s/themes/%s/colors.toml' "$REPO" "$1"; }
 out_dir() { printf '%s/themes/%s/out' "$REPO" "$1"; }
-
-PAL=""
-load_palette() {
-    _file=$1
-    [ -r "$_file" ] || { echo "No such palette: $_file" >&2; exit 1; }
-    PAL=":$(sed -e 's/^#.*//' -e 's/[[:space:]]#.*//' -e 's/"//g' -e 's/[[:space:]]//g' \
-             -e '/^$/d' "$_file" | tr '\n' ':')"
-}
-
-color() {
-    _rest=${PAL#*:"$1"=}
-    if [ "$_rest" = "$PAL" ]; then
-        case "$1" in
-            status_warning) color yellow; return ;;
-            status_available) color green; return ;;
-            status_urgent) color red; return ;;
-        esac
-        return 1
-    fi
-    printf '%s' "${_rest%%:*}"
-}
-
-hex_to_rgb() {
-    _h=${1#\#}
-    printf '%d,%d,%d' "0x${_h:0:2}" "0x${_h:2:2}" "0x${_h:4:2}"
-}
-
-hex_to_sgr() {
-    _h=${1#\#}
-    printf '%d;%d;%d' "0x${_h:0:2}" "0x${_h:2:2}" "0x${_h:4:2}"
-}
-
-hex_to_iterm() {
-    _h=${1#\#}
-    awk -v r=$((0x${_h:0:2})) -v g=$((0x${_h:2:2})) -v b=$((0x${_h:4:2})) 'BEGIN {
-        printf "{ \"Red Component\": %.6f, \"Green Component\": %.6f, \"Blue Component\": %.6f, \"Color Space\": \"sRGB\" }", r/255, g/255, b/255 }'
-}
-
-render() {
-    _tpl=$1
-    _metrics_block=no
-    while IFS= read -r line || [ -n "$line" ]; do
-        case "$line" in
-            '/* theme:metrics-begin */') _metrics_block=yes; continue ;;
-            '/* theme:metrics-end */') _metrics_block=no; continue ;;
-        esac
-        [ "$_metrics_block" = no ] || continue
-        case "$line" in *theme:out=* | *theme:comment=*) continue ;; esac
-        while [[ $line =~ \{\{([a-z_]+)(:rgb|:sgr|:iterm|:hex)?\}\} ]]; do
-            key=${BASH_REMATCH[1]}
-            rest=${BASH_REMATCH[2]:-}
-            value=$(color "$key") \
-                || { echo "Template $_tpl wants an undefined colour: $key" >&2; exit 1; }
-            case "$rest" in
-            :rgb) value=$(hex_to_rgb "$value") ;;
-            :sgr) value=$(hex_to_sgr "$value") ;;
-            :iterm) value=$(hex_to_iterm "$value") ;;
-            :hex) value=${value#\#} ;;
-            esac
-            line=${line/"${BASH_REMATCH[0]}"/$value}
-        done
-        printf '%s\n' "$line"
-    done <"$_tpl"
-}
-
-template_out() { sed -n 's|^[#;]* *theme:out= *||p' "$1" | head -1; }
-
-template_comment() {
-    _c=$(sed -n 's|^[#;]* *theme:comment= *||p' "$1" | head -1)
-    printf '%s' "${_c:-#}"
-}
 
 wallpaper_settings() {
     python3 "$REPO/lib/oninix_wallpaper.py" "$1" "$(current_name)" "${@:2}"
@@ -186,26 +103,16 @@ install_state() {
         ln -s "$CURRENT_LINK/starship.toml" "$starship_config"
     fi
 
-    if [ "$OS" != macos ]; then
-        mkdir -p "$HOME/.config/MangoHud"
-        hud="$HOME/.config/MangoHud/MangoHud.conf"
-        if [ -e "$hud" ] && [ ! -L "$hud" ]; then
-            mv "$hud" "$hud.bak-$(date +%Y%m%d-%H%M%S)"
-        fi
-        ln -sfn "$CURRENT_LINK/MangoHud.conf" "$hud"
-        mkdir -p "$HOME/.config/REAPER"
-        ln -sfn "$CURRENT_LINK/libSwell-user.colortheme" "$HOME/.config/REAPER/libSwell-user.colortheme"
-        install_policy "$CURRENT_LINK/chrome-policy.json" "$STATE/chrome-policy.json"
-        if [ -L /etc/opt/chrome/policies/recommended/oninix-theme.json ] && [ "$STATE" != "$HOME/.local/state/theme" ]; then
-            mkdir -p "$HOME/.local/state/theme"
-            install_policy "$CURRENT_LINK/chrome-policy.json" "$HOME/.local/state/theme/chrome-policy.json"
-        fi
+    mkdir -p "$HOME/.config/MangoHud"
+    hud="$HOME/.config/MangoHud/MangoHud.conf"
+    if [ -e "$hud" ] && [ ! -L "$hud" ]; then
+        mv "$hud" "$hud.bak-$(date +%Y%m%d-%H%M%S)"
     fi
-
-    if [ "$OS" = macos ] && [ -d /Applications/iTerm.app ]; then
-        profiles="$HOME/Library/Application Support/iTerm2/DynamicProfiles"
-        mkdir -p "$profiles"
-        install_policy "$CURRENT_LINK/iterm2.json" "$profiles/oninix.json"
+    ln -sfn "$CURRENT_LINK/MangoHud.conf" "$hud"
+    install_policy "$CURRENT_LINK/chrome-policy.json" "$STATE/chrome-policy.json"
+    if [ -L /etc/opt/chrome/policies/recommended/oninix-theme.json ] && [ "$STATE" != "$HOME/.local/state/theme" ]; then
+        mkdir -p "$HOME/.local/state/theme"
+        install_policy "$CURRENT_LINK/chrome-policy.json" "$HOME/.local/state/theme/chrome-policy.json"
     fi
 }
 
@@ -225,6 +132,13 @@ reload_tmux() {
 reload_chrome() {
     pgrep -x chrome >/dev/null 2>&1 || return 0
     command -v google-chrome-stable >/dev/null 2>&1 || return 0
+    managed=/etc/opt/chrome/policies/managed/oninix-theme.json
+    tries=20
+    while [ "$tries" -gt 0 ] && [ -f "$STATE/chrome-policy.json" ] \
+        && ! cmp -s "$STATE/chrome-policy.json" "$managed" 2>/dev/null; do
+        sleep 0.1
+        tries=$((tries - 1))
+    done
     google-chrome-stable --refresh-platform-policy --no-startup-window >/dev/null 2>&1 \
         && echo "reloaded chrome policy" || true
 }
@@ -256,8 +170,8 @@ build_folder_icons() {
         [ -r "$d/index.theme" ] && { src=$(readlink -f "$d"); break; }
     done
     [ -n "$src" ] || return 1
-    load_palette "$(palette_file "$palette")"
-    front=$(color accent); back=$(color orange); emblem=$(color selection)
+    icon_colors=$(python3 "$REPO/themes/render.py" colors "$palette") || return 1
+    read -r front back emblem <<<"$icon_colors"
     name="$base-$palette"
     dest="$HOME/.local/share/icons/$name"
     stamp="v2 $src $front $back $emblem"
@@ -295,39 +209,40 @@ install_gtk3_theme() {
         if [ -r "$d/$2/gtk-3.0/gtk.css" ]; then gtk_base="$d/$2/gtk-3.0/gtk.css"; break; fi
     done
     [ -n "$gtk_base" ] || return 1
-    gtk_source="$(out_dir "$1")/gtk.css"
-    gtk_revision=$(cat "$gtk_source" "$STATE/gtk-metrics.css" | cksum | awk '{print $1}')
+    gtk_revision=$(cat "$(out_dir "$1")/gtk.css" "$STATE/gtk-metrics.css" | cksum | awk '{print $1}')
     gtk_mode=$(sed -n 's/^mode *= *"\(.*\)"/\1/p' "$(palette_file "$1")")
     gtk_name="OniNix-$1-$gtk_revision-$gtk_mode"
     gtk_target="${XDG_DATA_HOME:-$HOME/.local/share}/themes/$gtk_name/gtk-3.0"
     mkdir -p "$gtk_target"
-    python3 - "$gtk_base" "$gtk_source" "$STATE/gtk-metrics.css" >"$gtk_target/gtk.css" <<'GTKCSS'
-from pathlib import Path
-import sys
-for source in sys.argv[1:]:
-    print(f'@import url("{Path(source).absolute().as_uri()}");')
-GTKCSS
-    ln -sf gtk.css "$gtk_target/gtk-dark.css"
     gtk_root=${gtk_target%/gtk-3.0}
     gtk_base_root=${gtk_base%/gtk-3.0/gtk.css}
+    python3 - "$gtk_base_root" "$gtk_root" "$(out_dir "$1")" "$STATE" <<'GTKCSS'
+from pathlib import Path
+import os
+import sys
+base, dest, palette, state = map(Path, sys.argv[1:])
+for version, stem in ('3.0', 'gtk'), ('4.0', 'gtk4'):
+    original = base / f'gtk-{version}' / 'gtk.css'
+    if version == '4.0' and not os.access(original, os.R_OK):
+        continue
+    target = dest / f'gtk-{version}'
+    target.mkdir(parents=True, exist_ok=True)
+    sources = original, palette / f'{stem}.css', state / f'{stem}-metrics.css'
+    (target / 'gtk.css').write_text(''.join(f'@import url("{p.absolute().as_uri()}");\n' for p in sources))
+    link = target / 'gtk-dark.css'
+    link.unlink(missing_ok=True)
+    link.symlink_to('gtk.css')
+GTKCSS
     if [ -d "$gtk_base_root/gtk-2.0" ]; then
         ln -sfn "$gtk_base_root/gtk-2.0" "$gtk_root/gtk-2.0"
-    fi
-    if [ -r "$gtk_base_root/gtk-4.0/gtk.css" ]; then
-        mkdir -p "$gtk_root/gtk-4.0"
-        python3 - "$gtk_base_root/gtk-4.0/gtk.css" "$(out_dir "$1")/gtk4.css" "$STATE/gtk4-metrics.css" >"$gtk_root/gtk-4.0/gtk.css" <<'GTKCSS'
-from pathlib import Path
-import sys
-for source in sys.argv[1:]:
-    print(f'@import url("{Path(source).absolute().as_uri()}");')
-GTKCSS
-        ln -sf gtk.css "$gtk_root/gtk-4.0/gtk-dark.css"
     fi
     printf '%s' "$gtk_name"
 }
 
 apply_desktop() {
-    python3 "$REPO/themes/ui_metrics.py" apply
+    if [ "${2:-}" != metrics-ready ]; then
+        python3 "$REPO/themes/ui_metrics.py" apply
+    fi
     if [ "$LAYER" = 1 ]; then
         icon_mode=$(sed -n 's/^mode *= *"\(.*\)"/\1/p' "$(palette_file "$1")")
         icontheme=$(python3 "$REPO/themes/icons.py" variant "${icon_mode:-dark}")
@@ -340,23 +255,13 @@ apply_desktop() {
     ui_mono_font=$(sed -n 's/^fixed=//p' "$STATE/kde-fonts.ini")
     qt_ui_font=$(sed -n 's/^general=//p' "$STATE/qt-fonts.ini")
     qt_mono_font=$(sed -n 's/^fixed=//p' "$STATE/qt-fonts.ini")
-    ui_gtk_font=$(python3 - "$STATE/ui-metrics.json" <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1]))
-print(f"{d['font_family']} {d['font_size']}")
-PY
-)
-    ui_gtk_mono=$(python3 - "$STATE/ui-metrics.json" <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1]))
-print(f"{d['mono_family']} {d['mono_size']}")
-PY
-)
-    if [ "$OS" = linux ]; then
-        fontconfig_dir="${XDG_CONFIG_HOME:-$HOME/.config}/fontconfig/conf.d"
-        mkdir -p "$fontconfig_dir"
-        ln -sfn "$STATE/ui-fontconfig.conf" "$fontconfig_dir/50-oninix-ui.conf"
-    fi
+    IFS=, read -r gtk_family gtk_size _ <<<"$ui_font"
+    IFS=, read -r gtk_mono_family gtk_mono_size _ <<<"$ui_mono_font"
+    ui_gtk_font="$gtk_family $gtk_size"
+    ui_gtk_mono="$gtk_mono_family $gtk_mono_size"
+    fontconfig_dir="${XDG_CONFIG_HOME:-$HOME/.config}/fontconfig/conf.d"
+    mkdir -p "$fontconfig_dir"
+    ln -sfn "$STATE/ui-fontconfig.conf" "$fontconfig_dir/50-oninix-ui.conf"
     conf="$REPO/themes/$1/desktop.conf"
     [ -r "$conf" ] || return 0
 
@@ -473,29 +378,8 @@ PY
 
     if [ -n "$gtktheme" ]; then
         [ -z "$gtk3_named" ] || gtktheme=$gtk3_named
-        sleep 1
-        for v in 3.0 4.0; do
-            ini="${XDG_CONFIG_HOME:-$HOME/.config}/gtk-$v/settings.ini"
-            if [ ! -f "$ini" ]; then
-                mkdir -p "${ini%/*}"
-                printf '[Settings]\ngtk-theme-name=%s\n' "$gtktheme" >"$ini"
-            fi
-            if grep -q '^gtk-theme-name=' "$ini"; then
-                sed -i.bak -e "s|^gtk-theme-name=.*|gtk-theme-name=$gtktheme|" "$ini" && rm -f "$ini.bak"
-            else
-                printf 'gtk-theme-name=%s\n' "$gtktheme" >>"$ini"
-            fi
-            if grep -q '^gtk-font-name=' "$ini"; then
-                sed -i.bak "s/^gtk-font-name=.*/gtk-font-name=$ui_gtk_font/" "$ini" && rm -f "$ini.bak"
-            else
-                printf 'gtk-font-name=%s\n' "$ui_gtk_font" >>"$ini"
-            fi
-            if [ -n "$icontheme" ]; then
-                grep -q '^gtk-icon-theme-name=' "$ini" \
-                    && sed -i.bak -e "s|^gtk-icon-theme-name=.*|gtk-icon-theme-name=$icontheme|" "$ini" && rm -f "$ini.bak" \
-                    || printf 'gtk-icon-theme-name=%s\n' "$icontheme" >>"$ini"
-            fi
-        done
+        python3 "$REPO/themes/ui_metrics.py" gtk-settings "${XDG_CONFIG_HOME:-$HOME/.config}" \
+            "$gtktheme" "$ui_gtk_font" "$icontheme"
         command -v gsettings >/dev/null 2>&1 && \
             { gsettings set org.gnome.desktop.interface font-name "$ui_gtk_font" &&
               gsettings set org.gnome.desktop.interface monospace-font-name "$ui_gtk_mono" &&
@@ -514,14 +398,6 @@ PY
     fi
 }
 
-macos_variant() {
-    if [ "$(defaults read -g AppleInterfaceStyle 2>/dev/null || echo Light)" = Dark ]; then
-        printf '%s' "$DARK_THEME"
-    else
-        printf '%s' "$LIGHT_THEME"
-    fi
-}
-
 mode=${1:-render}
 case "$mode" in
 metrics)
@@ -534,6 +410,12 @@ metrics-apply)
     ;;
 icons-resolve)
     python3 "$REPO/themes/icons.py" catalog
+    exit 0
+    ;;
+icons-mono)
+    mono_python=${ONINIX_MONO_ICONS_PYTHON:-/etc/oninix/mono-icons-python}
+    [ -x "$mono_python" ] || mono_python=python3
+    "$mono_python" "$REPO/themes/mono_icons.py" resolve
     exit 0
     ;;
 icons)
@@ -573,11 +455,6 @@ set)
     [ -f "$(palette_file "$want")" ] || { echo "No palette: $want (see: oninix-theme list)" >&2; exit 1; }
     mode='set'
     ;;
-sync)
-    [ "$OS" = macos ] || { echo "theme sync needs a system that has an opinion; use: theme set" >&2; exit 1; }
-    want=$(macos_variant)
-    mode='set'
-    ;;
 render | render-only | check | diff) ;;
 *)
     echo "Unknown command: $mode" >&2
@@ -585,71 +462,15 @@ render | render-only | check | diff) ;;
     ;;
 esac
 
-stale=0
-if [ -w "$REPO/themes" ]; then
 case "$mode" in
-    check) python3 "$REPO/themes/ui_metrics.py" check || stale=1 ;;
-    diff) python3 "$REPO/themes/ui_metrics.py" check || true ;;
-    *) python3 "$REPO/themes/ui_metrics.py" render-defaults ;;
+check | diff) exec python3 "$REPO/themes/render.py" "$mode" ;;
+render-only) exec python3 "$REPO/themes/render.py" render ;;
 esac
-for pdir in "$REPO"/themes/*/; do
-    palette=$(basename "$pdir")
-    [ -f "$pdir/colors.toml" ] || continue
-    load_palette "$pdir/colors.toml"
-    dest_dir=$(out_dir "$palette")
-
-    for tpl in "$REPO"/themes/templates/*.tpl; do
-        [ -f "$tpl" ] || continue
-        grep -q '^# theme:scope=metrics$' "$tpl" && continue
-        out=$(template_out "$tpl")
-        [ -n "$out" ] || { echo "Template has no theme:out header: $tpl" >&2; exit 1; }
-        case "$out" in */*) echo "theme:out must be a bare filename: $tpl" >&2; exit 1 ;; esac
-        dest="$dest_dir/$out"
-
-        tmp=$(mktemp)
-        {
-            comment=$(template_comment "$tpl")
-            if [ "$comment" = '/*' ]; then
-                printf '/* GENERATED by theme from themes/%s/colors.toml - do not edit. */\n' "$palette"
-            else
-                printf '%s GENERATED by `theme` from themes/%s/colors.toml - do not edit.\n' "$comment" "$palette"
-            fi
-            render "$tpl"
-        } >"$tmp"
-
-        if [ -f "$dest" ] && cmp -s "$tmp" "$dest"; then
-            rm -f "$tmp"
-            continue
-        fi
-
-        case "$mode" in
-        check)
-            echo "stale: themes/$palette/out/$out"
-            stale=1
-            rm -f "$tmp"
-            ;;
-        diff)
-            diff -u "$dest" "$tmp" 2>/dev/null | sed "s|$tmp|themes/$palette/out/$out (new)|" || true
-            rm -f "$tmp"
-            ;;
-        *)
-            mkdir -p "$dest_dir"
-            mv "$tmp" "$dest"
-            chmod 644 "$dest"
-            printf 'wrote themes/%s/out/%s\n' "$palette" "$out"
-            ;;
-        esac
-    done
-done
-
+if [ -w "$REPO/themes" ]; then
+    python3 "$REPO/themes/render.py" render --apply-metrics "$STATE"
+else
+    python3 "$REPO/themes/ui_metrics.py" apply
 fi
-
-if [ "$mode" = check ]; then
-    [ "$stale" -eq 0 ] && echo "all generated files are current"
-    exit "$stale"
-fi
-[ "$mode" = diff ] && exit 0
-[ "$mode" = render-only ] && exit 0
 
 name=${want:-$(current_name)}
 install_state "$name"
@@ -657,55 +478,48 @@ if [ "$LAYER" != 1 ]; then
     reload_terminals
     reload_tmux
 fi
-case "$OS" in
-linux)
-    if command -v systemctl >/dev/null 2>&1; then
-        while IFS='=' read -r key value; do
-            case "$key" in
-                HYPRLAND_INSTANCE_SIGNATURE) [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || export HYPRLAND_INSTANCE_SIGNATURE="$value" ;;
-                WAYLAND_DISPLAY) [ -n "${WAYLAND_DISPLAY:-}" ] || export WAYLAND_DISPLAY="$value" ;;
-            esac
-        done < <(systemctl --user show-environment 2>/dev/null || true)
-    fi
-    apply_desktop "$name"
-    save_name "$name"
-    reload_wallpaper
-    if [ "$LAYER" != 1 ]; then
-        restart_slack
-        reload_chrome
-        pkill -USR2 -x btop 2>/dev/null && echo "reloaded btop" || true
-    fi
-    if [ "$LAYER" != 1 ] && command -v gsettings >/dev/null 2>&1; then
-        scheme=$(sed -n 's/^mode *= *"\(.*\)"/\1/p' "$(palette_file "$name")")
-        gsettings set org.gnome.desktop.interface color-scheme "prefer-${scheme:-dark}" 2>/dev/null || true
-    fi
-    mako_dir="${XDG_CONFIG_HOME:-$HOME/.config}/mako"
-    rules="${XDG_STATE_HOME:-$HOME/.local/state}/oninix/notification-rules.conf"
-    oninix-desktop notification-render >/dev/null 2>&1 || true
-    (
-        temp_mako=$(mktemp "$STATE/.mako.conf.XXXXXX")
-        trap 'rm -f -- "$temp_mako"' EXIT
-        {
-            printf 'include=%s/mako.conf\n' "$CURRENT_LINK"
-            [ ! -f "$rules" ] || printf 'include=%s\n' "$rules"
-        } >"$temp_mako"
-        mv -f -- "$temp_mako" "$STATE/mako.conf"
-    )
-    if [ "$LAYER" != 1 ] && [ ! -e "$mako_dir/config" ] && [ ! -L "$mako_dir/config" ]; then
-        mkdir -p "$mako_dir"
-        ln -s "$STATE/mako.conf" "$mako_dir/config"
-    fi
-    if command -v makoctl >/dev/null 2>&1; then
-        makoctl reload >/dev/null 2>&1 || true
-    fi
-    if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && command -v hyprctl >/dev/null 2>&1; then
-        hyprctl reload >/dev/null && echo "hyprland reloaded"
-        oninix-shell ipc call colors reload >/dev/null 2>&1 && echo "reloaded bar" || true
-    fi
-    ;;
-macos)
-    save_name "$name"
-    ;;
-esac
+if command -v systemctl >/dev/null 2>&1; then
+    while IFS='=' read -r key value; do
+        case "$key" in
+            HYPRLAND_INSTANCE_SIGNATURE) [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || export HYPRLAND_INSTANCE_SIGNATURE="$value" ;;
+            WAYLAND_DISPLAY) [ -n "${WAYLAND_DISPLAY:-}" ] || export WAYLAND_DISPLAY="$value" ;;
+        esac
+    done < <(systemctl --user show-environment 2>/dev/null || true)
+fi
+apply_desktop "$name" metrics-ready
+save_name "$name"
+reload_wallpaper
+if [ "$LAYER" != 1 ]; then
+    restart_slack
+    reload_chrome
+    pkill -USR2 -x btop 2>/dev/null && echo "reloaded btop" || true
+fi
+if [ "$LAYER" != 1 ] && command -v gsettings >/dev/null 2>&1; then
+    scheme=$(sed -n 's/^mode *= *"\(.*\)"/\1/p' "$(palette_file "$name")")
+    gsettings set org.gnome.desktop.interface color-scheme "prefer-${scheme:-dark}" 2>/dev/null || true
+fi
+mako_dir="${XDG_CONFIG_HOME:-$HOME/.config}/mako"
+rules="${XDG_STATE_HOME:-$HOME/.local/state}/oninix/notification-rules.conf"
+oninix-desktop notification-render >/dev/null 2>&1 || true
+(
+    temp_mako=$(mktemp "$STATE/.mako.conf.XXXXXX")
+    trap 'rm -f -- "$temp_mako"' EXIT
+    {
+        printf 'invisible=1\ninclude=%s/mako.conf\n' "$CURRENT_LINK"
+        if [ -f "$rules" ]; then printf 'include=%s\n' "$rules"; fi
+    } >"$temp_mako"
+    mv -f -- "$temp_mako" "$STATE/mako.conf"
+)
+if [ "$LAYER" != 1 ] && [ ! -e "$mako_dir/config" ] && [ ! -L "$mako_dir/config" ]; then
+    mkdir -p "$mako_dir"
+    ln -s "$STATE/mako.conf" "$mako_dir/config"
+fi
+if command -v makoctl >/dev/null 2>&1; then
+    makoctl reload >/dev/null 2>&1 || true
+fi
+if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && command -v hyprctl >/dev/null 2>&1; then
+    hyprctl reload >/dev/null && echo "hyprland reloaded"
+    oninix-shell ipc call colors reload >/dev/null 2>&1 && echo "reloaded bar" || true
+fi
 echo "theme: $name"
 exit 0

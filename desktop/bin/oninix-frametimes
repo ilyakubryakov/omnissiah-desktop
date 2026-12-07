@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+import argparse
+import csv
+from datetime import datetime, timezone
+import json
+import math
+import os
+from pathlib import Path
+import re
+from statistics import mean, median
+import subprocess
+import sys
+from tempfile import mkdtemp
+
+LOG_NAME = re.compile(r"(.+)_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$")
+LABELS = ("system_commit", "nvidia_driver", "scx_mode")
+STUTTER_MIN_MS = 18
+STUTTER_MEDIAN_FACTOR = 2.25
+METRICS = {
+    "samples": "Samples",
+    "avg_fps": "Average FPS",
+    "low_1_fps": "1% low FPS",
+    "low_0_1_fps": "0.1% low FPS",
+    "p99_ms": "Frame time p99 (ms)",
+    "stutters_per_1000_frames": "Stutters/1000 frames",
+}
+
+def log_root():
+    return (Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+            / "oninix/frametimes").absolute()
+
+def read_label(path):
+    try:
+        return Path(path).read_text().strip() or None
+    except OSError:
+        return None
+
+def probe(*command):
+    try:
+        return subprocess.check_output(command, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       timeout=2, text=True).strip()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ""
+
+def system_commit():
+    try:
+        return json.loads(probe("nixos-version", "--json")).get("configurationRevision")
+    except (AttributeError, ValueError):
+        return None
+
+def scx_mode():
+    if read_label("/sys/kernel/sched_ext/state") == "disabled":
+        return "disabled"
+    scheduler = read_label("/sys/kernel/sched_ext/root/ops")
+    if not scheduler:
+        return None
+    prop = ("busctl", "--system", "--timeout=1s", "get-property",
+            "org.scx.Loader", "/org/scx/Loader", "org.scx.Loader")
+    name = probe(*prop, "CurrentScheduler")
+    mode = probe(*prop, "SchedulerMode")
+    if name == 's "scx_lavd"' and scheduler.startswith("lavd_"):
+        if probe(*prop, "CurrentSchedulerArgs") == "as 0":
+            return {"u 0": "scx_lavd/auto", "u 1": "scx_lavd/gaming"}.get(mode) or scheduler
+    return scheduler
+
+def launch_settings(root, game):
+    now = datetime.now(timezone.utc)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    run = Path(mkdtemp(prefix=now.strftime("%Y%m%dT%H%M%SZ-"), dir=root))
+    env = os.environ.copy()
+    metadata = {
+        "game": game,
+        "launched_at": now.isoformat(),
+        "system_commit": env.get("ONINIX_SYSTEM_COMMIT") or system_commit(),
+        "nvidia_driver": env.get("ONINIX_NVIDIA_DRIVER") or read_label("/sys/module/nvidia/version"),
+        "scx_mode": env.get("ONINIX_SCX_MODE") or scx_mode(),
+    }
+    (run / "session.json").write_text(json.dumps(metadata, ensure_ascii=False) + "\n")
+    folder = str(run).translate(str.maketrans({char: "\\" + char for char in ",:;="}))
+    original = env.get("MANGOHUD_CONFIG", "")
+    overrides = [original, "read_cfg=1", f"output_folder={folder}", "log_interval=0",
+                 "log_duration=0", "autostart_log=0", "no_display=0", "permit_upload=0", "upload_logs=0"]
+    env["MANGOHUD_CONFIG"] = ",".join(value for value in overrides if value)
+    return env
+
+def frame_times(path):
+    driver = None
+    with path.open(encoding="utf-8-sig", newline="") as source:
+        rows = csv.reader(source)
+        for row in rows:
+            header = [column.strip().lower() for column in row]
+            if "driver" in header and "gpu" in header:
+                values = next(rows, [])
+                if len(values) == len(header) and "nvidia" in values[header.index("gpu")].lower():
+                    driver = values[header.index("driver")] or None
+            if "frametime" in header:
+                column = header.index("frametime")
+                width = len(row)
+                break
+        else:
+            raise ValueError(f"{path.name}: no MangoHud frame-time header")
+
+        frames = []
+        for row in rows:
+            if len(row) == width:
+                try:
+                    ms = float(row[column])
+                except ValueError:
+                    continue
+                if 0 < ms and math.isfinite(ms):
+                    frames.append(ms)
+    if not frames:
+        raise ValueError(f"{path.name}: no valid frame-time samples")
+    return frames, driver
+
+def metrics(frames):
+    ordered = sorted(frames)
+    count = len(ordered)
+    slow_1 = ordered[-math.ceil(count / 100):]
+    slow_0_1 = ordered[-math.ceil(count / 1000):]
+    stutter_threshold = max(STUTTER_MIN_MS, STUTTER_MEDIAN_FACTOR * median(ordered))
+    stutters = sum(ms > stutter_threshold for ms in ordered)
+    return {
+        "samples": count,
+        "avg_fps": 1000 / mean(ordered),
+        "low_1_fps": 1000 / mean(slow_1),
+        "low_0_1_fps": 1000 / mean(slow_0_1),
+        "p99_ms": ordered[math.ceil(count * 0.99) - 1],
+        "stutters": stutters,
+        "stutters_per_1000_frames": 1000 * stutters / count,
+    }
+
+def raw_csv(path):
+    return path.is_file() and path.suffix.lower() == ".csv" and not path.stem.endswith("_summary")
+
+def logs(root):
+    return sorted(path for path in root.rglob("*.csv") if raw_csv(path))
+
+def describe(root, path):
+    try:
+        log_id = str(path.relative_to(root))
+    except ValueError:
+        log_id = str(path)
+    match = LOG_NAME.fullmatch(path.stem)
+    result = {"log": log_id, "game": match[1] if match else None}
+    result.update(dict.fromkeys((*LABELS, "launched_at")))
+    if path.parent.parent == root:
+        try:
+            metadata = json.loads((path.parent / "session.json").read_text())
+        except FileNotFoundError:
+            return result
+        for key in ("game", *LABELS, "launched_at"):
+            if key in metadata:
+                result[key] = metadata[key]
+    return result
+
+def resolve(root, value):
+    path = Path(value).expanduser()
+    for candidate in (root / path, path):
+        if raw_csv(candidate):
+            return candidate.absolute()
+    if path.name == value:
+        matches = [item for item in logs(root) if item.name == value]
+        if len(matches) == 1:
+            return matches[0]
+        if matches:
+            raise ValueError(f"Multiple logs named {value}; use the path from list")
+    raise ValueError(f"No frame-time log found for {value}")
+
+def read_log(root, value):
+    path = resolve(root, value)
+    result = describe(root, path)
+    frames, driver = frame_times(path)
+    result["nvidia_driver"] = result["nvidia_driver"] or driver
+    result["metrics"] = metrics(frames)
+    return result
+
+def compare(a, b):
+    if not a["game"] or not b["game"] or a["game"].casefold() != b["game"].casefold():
+        raise ValueError("Comparison requires two logs for the same game")
+    ma, mb = a["metrics"], b["metrics"]
+    return {"a": a, "b": b, "delta": {key: mb[key] - ma[key] for key in METRICS}}
+
+def print_metadata(item):
+    print(item["game"] or "Unknown game", item["log"])
+    for label in LABELS:
+        print(" ", label.replace("_", " "), item[label] or "-")
+
+def main():
+    parser = argparse.ArgumentParser(description="MangoHud frame-time sessions",
+                                     epilog=(f"Stutters exceed both {STUTTER_MIN_MS} ms and "
+                                             f"{STUTTER_MEDIAN_FACTOR} times the session median."))
+    commands = parser.add_subparsers(dest="action", required=True)
+    run = commands.add_parser("run", help="Prepare a game launch for manual recording")
+    run.add_argument("game")
+    run.add_argument("command", nargs=argparse.REMAINDER)
+    listing = commands.add_parser("list", help="List raw logs by game")
+    listing.add_argument("game", nargs="?")
+    show = commands.add_parser("show", help="Summarize a game log")
+    show.add_argument("log")
+    diff = commands.add_parser("compare", help="Compare two logs from the same game")
+    diff.add_argument("a")
+    diff.add_argument("b")
+    for command in (listing, show, diff):
+        command.add_argument("--json", action="store_true")
+
+    args = parser.parse_args()
+    if args.action == "run":
+        game, cmd = args.game.strip(), args.command
+        if cmd[:1] == ["--"]:
+            cmd = cmd[1:]
+        if not game or not cmd:
+            run.error("expected GAME -- COMMAND")
+        try:
+            env = launch_settings(log_root(), game)
+        except Exception:
+            os.execvp(cmd[0], cmd)
+            return
+        os.execvpe(cmd[0], cmd, env)
+        return
+
+    root = log_root()
+    if args.action == "list":
+        items = [describe(root, path) for path in logs(root)]
+        if args.game:
+            items = [item for item in items if (item["game"] or "").casefold() == args.game.casefold()]
+        items.sort(key=lambda item: ((item["game"] or "").casefold(), item["log"]))
+        if args.json:
+            print(json.dumps(items, ensure_ascii=False))
+        elif items:
+            for item in items:
+                print(item["game"] or "Unknown game", item["log"], sep="\t")
+        else:
+            print("No frame-time logs. Use oninix-frametimes run GAME -- COMMAND to prepare a capture.")
+    elif args.action == "show":
+        result = read_log(root, args.log)
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False))
+        else:
+            print_metadata(result)
+            for key, label in {**METRICS, "stutters": "Stutters"}.items():
+                value = result["metrics"][key]
+                print(f"{label:<21} {value:>10.2f}" if isinstance(value, float) else f"{label:<21} {value:>10d}")
+    else:
+        result = compare(read_log(root, args.a), read_log(root, args.b))
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False))
+        else:
+            print_metadata(result["a"])
+            print_metadata(result["b"])
+            print(f'{"Metric":<21} {"A":>10} {"B":>10} {"B - A":>10}')
+            for key, label in METRICS.items():
+                a, b, delta = result["a"]["metrics"][key], result["b"]["metrics"][key], result["delta"][key]
+                fmt = ".2f" if isinstance(a, float) else "d"
+                print(f"{label:<21} {a:>10{fmt}} {b:>10{fmt}} {delta:>+10{fmt}}")
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, csv.Error) as error:
+        sys.exit(f"oninix-frametimes: {error}")

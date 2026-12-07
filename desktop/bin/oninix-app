@@ -1,6 +1,8 @@
-#!/bin/sh
+#!/usr/bin/env bash
 set -eu
 if [ "${ONINIX_LAYER_DIRECT:-0}" = 1 ] || ! command -v uwsm >/dev/null 2>&1; then
     exec "$@"
 fi
-exec uwsm app -- "$@"
+args=()
+for arg in "$@"; do args+=("${arg//\$/\$\$}"); done
+exec uwsm app -- "${args[@]}"

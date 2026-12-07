@@ -1,0 +1,305 @@
+from .common import runtime
+from .common import run
+from .common import read_json
+from .modes import nightlight
+from . import modes as modes_module
+from .settings import capture_settings
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import time
+import subprocess
+
+from oninix_power import PPD_NAMES
+import tempfile
+
+def split_nm(line):
+    fields, field, escaped = [], '', False
+    for char in line:
+        if escaped:
+            field += char
+            escaped = False
+        elif char == chr(92):
+            escaped = True
+        elif char == ':':
+            fields.append(field)
+            field = ''
+        else:
+            field += char
+    fields.append(field)
+    return fields
+
+def battery_watts(battery):
+    try:
+        if (battery / 'power_now').exists():
+            return round(int((battery / 'power_now').read_text()) / 1e6, 1)
+        return round(int((battery / 'current_now').read_text()) * int((battery / 'voltage_now').read_text()) / 1e12, 1)
+    except (OSError, ValueError):
+        return None
+
+def laptop_state():
+    result = {'battery': None, 'brightness': None, 'profile': None, 'profiles': []}
+    for battery in Path('/sys/class/power_supply').glob('*'):
+        try:
+            if (battery / 'type').read_text().strip() != 'Battery':
+                continue
+            if (battery / 'scope').exists() and (battery / 'scope').read_text().strip() == 'Device':
+                continue
+            scope = battery / 'scope'
+            if scope.exists() and scope.read_text().strip() == 'Device':
+                continue
+            result['battery'] = {'percent': int((battery / 'capacity').read_text()),
+                                 'status': (battery / 'status').read_text().strip(),
+                                 'watts': battery_watts(battery)}
+            break
+        except (OSError, ValueError):
+            continue
+    try:
+        result['brightness'] = round(int(run(['brightnessctl', '-c', 'backlight', 'get'])) * 100 /
+                                     int(run(['brightnessctl', '-c', 'backlight', 'max'])))
+    except (OSError, ValueError, ZeroDivisionError, subprocess.SubprocessError):
+        pass
+    for destination in PPD_NAMES:
+        bus = ['busctl', '--system', '--json=short', 'get-property', *destination]
+        try:
+            active = json.loads(run([*bus, 'ActiveProfile'], timeout=2))
+            raw = json.loads(run([*bus, 'Profiles'], timeout=2))
+            result.update(profile=active['data'], profiles=[item['Profile']['data'] for item in raw['data']])
+            break
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            continue
+    return result
+
+def network_counters(device):
+    stats = Path('/sys/class/net', device, 'statistics')
+    def counter(name):
+        try:
+            return int((stats / name).read_text())
+        except (OSError, ValueError):
+            return None
+    return {'received': counter('rx_bytes'), 'sent': counter('tx_bytes')}
+
+def networkmanager_state():
+    fields = ['GENERAL.DEVICE', 'GENERAL.TYPE', 'GENERAL.STATE', 'GENERAL.CONNECTION', 'GENERAL.CON-UUID',
+              'IP4.ADDRESS', 'IP4.GATEWAY', 'IP4.DNS', 'IP6.ADDRESS', 'IP6.GATEWAY', 'IP6.DNS']
+    details = run(['nmcli', '-t', '-f', ','.join(fields), 'device', 'show']).decode().splitlines()
+    devices, values = {}, None
+    for line in details:
+        key, _, raw = line.partition(':')
+        if not raw:
+            continue
+        value = split_nm(raw)[0]
+        if key == 'GENERAL.DEVICE':
+            values = devices.setdefault(value, {})
+        elif values is not None:
+            values.setdefault(key.split('[')[0], []).append(value)
+
+    def first(values, key):
+        return next(iter(values.get(key, [])), '')
+
+    active = {device: values for device, values in devices.items()
+              if first(values, 'GENERAL.TYPE') in {'ethernet', 'wifi'}
+              and first(values, 'GENERAL.STATE').split(' ', 1)[0] == '100'}
+    primary, gateway, family = None, None, 4
+    ip = shutil.which('ip') or '/usr/sbin/ip'
+    for version in (4, 6) if active else ():
+        try:
+            routes = json.loads(run([ip, '-j', f'-{version}', 'route', 'show', 'default'], timeout=2))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+        candidates = [route for route in routes
+                      if route.get('dev') in active and 'linkdown' not in route.get('flags', [])]
+        if candidates:
+            route = min(candidates, key=lambda row: row.get('metric', 0))
+            primary, gateway, family = route['dev'], route.get('gateway'), version
+            break
+    if primary is None and active:
+        primary = min(active, key=lambda device: first(active[device], 'GENERAL.TYPE') != 'ethernet')
+
+    links = []
+    for device, values in active.items():
+        prefix = f'IP{family if device == primary else 4}'
+        links.append({'device': device, 'name': first(values, 'GENERAL.CONNECTION'),
+                      'type': first(values, 'GENERAL.TYPE'), 'uuid': first(values, 'GENERAL.CON-UUID'),
+                      'address': first(values, prefix + '.ADDRESS'),
+                      'gateway': (gateway if device == primary else None) or first(values, prefix + '.GATEWAY'),
+                      'dns': values.get('IP4.DNS', []) + values.get('IP6.DNS', []),
+                      **network_counters(device)})
+    links.sort(key=lambda link: link['device'] != primary)
+    connectivity = run(['nmcli', '-t', '-f', 'CONNECTIVITY', 'general']).decode().strip()
+    return {'manager': 'NetworkManager', 'editor': bool(shutil.which('nm-connection-editor')),
+            'connectivity': connectivity, 'links': links}
+
+def system_network_state():
+    try:
+        data = json.loads(run(['networkctl', '--json=short', '--no-pager', 'list'], timeout=2))
+        managed = {link['Name']: link for link in data['Interfaces'] if link.get('NetworkFile')}
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        managed = {}
+    ip = shutil.which('ip') or '/usr/sbin/ip'
+    routes = {}
+    for family, flag in [('inet', '-4'), ('inet6', '-6')]:
+        rows = json.loads(run([ip, '-j', flag, 'route', 'show', 'default'], timeout=2))
+        for row in sorted(rows, key=lambda r: r.get('metric', 0)):
+            if row.get('dev') and 'linkdown' not in row.get('flags', []):
+                routes.setdefault((row['dev'], family), row.get('gateway', ''))
+    links = []
+    routed = set()
+    for link in json.loads(run([ip, '-j', 'address', 'show', 'up'], timeout=2)):
+        if {'LOOPBACK', 'NO-CARRIER'} & set(link['flags']):
+            continue
+        device = link['ifname']
+        addresses = [a for a in link.get('addr_info', []) if a['scope'] in {'global', 'site'} and not a.get('tentative')]
+        if not addresses:
+            continue
+        address = min(addresses, key=lambda a: ((device, a['family']) not in routes, a['family'] != 'inet'))
+        route = (device, address['family'])
+        if route in routes:
+            routed.add(device)
+        wireless = Path('/sys/class/net', device, 'phy80211').exists()
+        kind = 'wifi' if wireless else 'ethernet' if link['link_type'] == 'ether' else 'other'
+        links.append({'device': device, 'name': device, 'type': kind, 'uuid': '',
+                      'address': f"{address['local']}/{address['prefixlen']}", 'gateway': routes.get(route, ''),
+                      'dns': [server['AddressString'] for server in managed.get(device, {}).get('DNS', [])
+                              if server.get('AddressString')], **network_counters(device)})
+    links.sort(key=lambda link: link['device'] not in routed)
+    networkd = links[0]['device'] in managed if links else bool(managed)
+    return {'manager': 'systemd-networkd' if networkd else 'system',
+            'connectivity': 'full' if routed else 'limited' if links else 'none', 'links': links}
+
+def network_state():
+    try:
+        state = networkmanager_state()
+    except (OSError, subprocess.SubprocessError):
+        state = None
+    if state is None:
+        state = system_network_state()
+    elif not state['links']:
+        try:
+            fallback = system_network_state()
+            if fallback['connectivity'] == 'full':
+                state = fallback
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            pass
+    primary = next((link['device'] for link in state['links']), None)
+    return {**state, 'primary': primary, 'timestamp': time.monotonic()}
+
+def network_dns(provider, uuid):
+    state = network_state()
+    link = next((x for x in state['links'] if uuid and x['uuid'] == uuid), None)
+    if not link:
+        raise ValueError('Connection is no longer active')
+    servers = {'dhcp': '', 'cloudflare': '1.1.1.1,1.0.0.1', 'google': '8.8.8.8,8.8.4.4'}.get(provider)
+    if servers is None:
+        raise ValueError('Unknown DNS provider')
+    run(['nmcli', 'connection', 'modify', 'uuid', uuid,
+         'ipv4.ignore-auto-dns', 'no' if provider == 'dhcp' else 'yes', 'ipv4.dns', servers,
+         'ipv6.ignore-auto-dns', 'no' if provider == 'dhcp' else 'yes', 'ipv6.dns', ''])
+    run(['nmcli', 'device', 'reapply', link['device']])
+
+def controls():
+    result = {'mode': read_json(runtime() / 'mode.json', {}).get('name', 'normal'), 'capture': capture_settings()}
+    if os.environ.get('ONINIX_LAPTOP') == '1':
+        result['laptop'] = laptop_state()
+    for key, fn in [('dnd', lambda: 'do-not-disturb' in modes_module.modes()), ('nightlight', nightlight)]:
+        try:
+            result[key] = fn()
+        except Exception:
+            result[key] = None
+    try:
+        lines = run(['nmcli', '-t', '-f', 'UUID,NAME,TYPE,ACTIVE', 'connection', 'show']).decode().splitlines()
+        result['connections'] = [dict(zip(['uuid', 'name', 'type', 'active'], split_nm(line))) for line in lines]
+    except Exception:
+        result['connections'] = None
+    try:
+        result['network'] = network_state()
+    except Exception:
+        result['network'] = None
+    try:
+        status = json.loads(run(['tailscale', 'status', '--json'], timeout=2))
+        state = status.get('BackendState', 'Unknown')
+        result['tailscale'] = {
+            'state': state,
+            'online': state == 'Running' and status.get('Self', {}).get('Online', False),
+            'ips': status.get('TailscaleIPs') or [],
+        }
+    except Exception:
+        result['tailscale'] = {'state': 'Unavailable', 'online': False, 'ips': []}
+    try:
+        run(['systemctl', '--user', 'is-active', '--quiet', 'oninix-keep-awake.service'])
+        result['awake'] = True
+    except subprocess.CalledProcessError:
+        result['awake'] = False
+    except Exception:
+        result['awake'] = None
+    return result
+
+def wifi_device():
+    for fields in map(split_nm, run(['nmcli', '-t', '-f', 'DEVICE,TYPE,STATE', 'device']).decode().splitlines()):
+        if len(fields) >= 3 and fields[1] == 'wifi' and fields[2] != 'unmanaged':
+            return fields[0]
+    return None
+
+def wifi():
+    device = wifi_device()
+    if not device:
+        return {'device': None, 'enabled': False, 'networks': []}
+    enabled = run(['nmcli', '-t', '-f', 'WIFI', 'radio']).decode().strip() == 'enabled'
+    known = {}
+    for fields in map(split_nm, run(['nmcli', '-t', '-f', 'UUID,TYPE', 'connection', 'show']).decode().splitlines()):
+        if len(fields) >= 2 and fields[1] == '802-11-wireless':
+            ssid = run(['nmcli', '-g', '802-11-wireless.ssid', 'connection', 'show', 'uuid', fields[0]]).decode().strip()
+            known.setdefault(ssid.replace(chr(92) + ':', ':'), fields[0])
+    networks = {}
+    if enabled:
+        listing = run(['nmcli', '-t', '-f', 'IN-USE,SSID,SIGNAL,SECURITY', 'device', 'wifi', 'list',
+                       'ifname', device, '--rescan', 'no']).decode().splitlines()
+        for fields in map(split_nm, listing):
+            if len(fields) < 4 or not fields[1]:
+                continue
+            row = {'ssid': fields[1], 'signal': int(fields[2] or 0), 'security': fields[3].strip(),
+                   'active': fields[0] == '*', 'known': known.get(fields[1])}
+            best = networks.get(row['ssid'])
+            if not best or row['active'] or (not best['active'] and row['signal'] > best['signal']):
+                networks[row['ssid']] = row
+    rows = sorted(networks.values(), key=lambda r: (not r['active'], r['known'] is None, -r['signal']))
+    return {'device': device, 'enabled': enabled, 'networks': rows[:30]}
+
+def wifi_connect(ssid, password):
+    state = wifi()
+    net = next((n for n in state['networks'] if n['ssid'] == ssid), None)
+    if net is None:
+        raise ValueError('Network not found; scan again')
+    security = net['security'] if net['security'] != '--' else ''
+    if net['known'] and not password:
+        try:
+            run(['nmcli', 'connection', 'up', 'uuid', net['known']], timeout=60)
+        except subprocess.SubprocessError:
+            raise ValueError('Could not connect to ' + ssid)
+        return
+    if not security:
+        run(['nmcli', 'device', 'wifi', 'connect', ssid, 'ifname', state['device']], timeout=60)
+        return
+    if '802.1X' in security:
+        raise ValueError('Enterprise network: use Network settings')
+    if not password:
+        raise ValueError('Password required')
+    if any(char in password for char in '\r\n\0'):
+        raise ValueError('Password must be a single line')
+    uuid, created = net['known'], False
+    if not uuid:
+        key = 'sae' if 'WPA3' in security and 'WPA2' not in security else 'wpa-psk'
+        out = run(['nmcli', 'connection', 'add', 'type', 'wifi', 'ifname', state['device'], 'con-name', ssid,
+                   'ssid', ssid, 'wifi-sec.key-mgmt', key]).decode()
+        uuid, created = re.search(r'\(([0-9a-f-]{36})\)', out).group(1), True
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', prefix='wifi-', dir=runtime()) as secret:
+            secret.write(f'802-11-wireless-security.psk:{password}\n')
+            secret.flush()
+            run(['nmcli', 'connection', 'up', 'uuid', uuid, 'passwd-file', secret.name], timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        if created:
+            run(['nmcli', 'connection', 'delete', 'uuid', uuid])
+        raise ValueError('Could not connect: check the password') from None

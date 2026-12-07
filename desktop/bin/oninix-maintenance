@@ -11,7 +11,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
-from oninix_shell import atomic
+from oninix_files import atomic_write as atomic, read_json, write_json
+from oninix_notify import send
 
 FLAKE = Path(os.environ.get('ONINIX_FLAKE', '/etc/nixos'))
 LAYER_PROFILE = os.environ.get('ONINIX_LAYER_PROFILE')
@@ -35,15 +36,6 @@ def resolve_online(args, report=False):
     )):
         raise RuntimeError('Could not refresh the OniNix input from its source.')
     return result.stdout
-
-def read_json(path, default):
-    try:
-        return json.loads(path.read_text())
-    except (OSError, ValueError):
-        return default
-
-def write_json(path, value):
-    atomic(path, json.dumps(value))
 
 def oninix_input(file):
     lock = json.loads(file.read_text())
@@ -227,9 +219,9 @@ def daily():
         if time.time() - read_json(reminder, {}).get('notifiedAt', 0) < RENOTIFY:
             return
         try:
-            result = subprocess.run([notify, '-a', 'OniNix', '--icon=system-software-update',
-                                     '--expire-time=' + str(REMINDER_LIFETIME_MS),
-                                     'Time to update OniNix', cached['assessment']['summary']], timeout=10)
+            result = send('-a', 'OniNix', '--icon=system-software-update',
+                          '--expire-time=' + str(REMINDER_LIFETIME_MS),
+                          'Time to update OniNix', cached['assessment']['summary'], binary=notify, timeout=10)
         except (OSError, subprocess.TimeoutExpired):
             return
         if result.returncode == 0:

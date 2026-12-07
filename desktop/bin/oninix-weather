@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+from oninix_files import read_json, write_json
+
+CURRENT = 'temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m,is_day'
+HOURLY = 'temperature_2m,weather_code,precipitation_probability,wind_speed_10m,is_day'
+DAILY = 'temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max,sunrise,sunset'
+
+def coordinates(text):
+    parts = [part.strip() for part in text.split(',')]
+    if len(parts) != 2 or not all(re.fullmatch(r'[+-]?(?:\d+(?:\.\d+)?|\.\d+)', part) for part in parts):
+        raise ValueError('Enter latitude and longitude')
+    lat, lon = map(float, parts)
+    if not -90 <= lat <= 90 or not -180 <= lon <= 180:
+        raise ValueError('Coordinates are out of range')
+    return f'{lat:.4f},{lon:.4f}'
+
+def normalize(data):
+    current, daily, hourly = (data[key] for key in ('current', 'daily', 'hourly'))
+    def rows(section, names):
+        times = section['time']
+        if not isinstance(times, list) or not times or not all(isinstance(t, str) for t in times):
+            raise ValueError('Incomplete forecast')
+        return [dict(zip(names, values, strict=True))
+                for values in zip(*(section[key] for key in names.values()), strict=True)]
+    days = rows(daily, {'date': 'time', 'tempMax': 'temperature_2m_max', 'tempMin': 'temperature_2m_min',
+                        'code': 'weather_code', 'precipProb': 'precipitation_probability_max',
+                        'sunrise': 'sunrise', 'sunset': 'sunset'})
+    hours = rows(hourly, {'time': 'time', 'temp': 'temperature_2m', 'code': 'weather_code',
+                          'day': 'is_day', 'rain': 'precipitation_probability', 'wind': 'wind_speed_10m'})
+    return {'updatedAt': int(time.time() * 1000), 'current': {
+        'time': current['time'], 'temp': current['temperature_2m'],
+        'feelsLike': current['apparent_temperature'], 'day': current['is_day'],
+        'code': current['weather_code'], 'windMs': current['wind_speed_10m'],
+        'windDeg': current['wind_direction_10m'], 'precipProb': days[0]['precipProb']},
+        'daily': days, 'hourly': hours, 'utcOffset': data['utc_offset_seconds']}
+
+def fetch(location):
+    lat, lon = location.split(',')
+    query = urllib.parse.urlencode(dict(latitude=lat, longitude=lon, timezone='auto',
+                                        forecast_days=4, wind_speed_unit='ms',
+                                        current=CURRENT, hourly=HOURLY, daily=DAILY))
+    with urllib.request.urlopen('https://api.open-meteo.com/v1/forecast?' + query, timeout=12) as result:
+        return normalize(json.loads(result.read(1024 * 1024)))
+
+def snapshot(location, cache, force=False):
+    cache.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with cache.with_suffix('.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        value = read_json(cache, {}, value_type=dict)
+        checked = value.get('updatedAt')
+        if (value.get('location') == location and type(checked) is int
+                and 0 <= time.time() * 1000 - checked < (30 if force else 900) * 1000):
+            return value
+        result = {**fetch(location), 'location': location}
+        write_json(cache, result, allow_nan=False)
+        return result
+
+def main():
+    parser = argparse.ArgumentParser(description='Read the configured four-day weather forecast')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--weather', action='store_true')
+    mode.add_argument('--weather-refresh', action='store_true')
+    args = parser.parse_args()
+    state = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state')
+    cache = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache')
+    try:
+        location = coordinates((state / 'oninix-weather').read_text())
+        print(json.dumps(snapshot(location, cache / 'oninix-weather.json', args.weather_refresh), allow_nan=False))
+        return 0
+    except FileNotFoundError:
+        print(json.dumps({'error': 'Choose a weather location'}))
+    except (OSError, KeyError, TypeError, ValueError):
+        print(json.dumps({'error': 'Forecast unavailable'}))
+    return 1
+
+if __name__ == '__main__':
+    sys.exit(main())

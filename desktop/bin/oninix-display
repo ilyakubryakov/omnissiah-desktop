@@ -9,7 +9,8 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
-from oninix_shell import atomic as write_atomic
+import oninix_hypr
+from oninix_files import atomic_write as write_atomic
 
 STATE = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state')))
 OVERLAY = STATE / 'oninix/monitors.conf'
@@ -44,10 +45,11 @@ def lua_string(value):
     return json.dumps(value, ensure_ascii=False)
 
 def monitors(everything=False):
-    return json.loads(subprocess.check_output(['hyprctl', 'monitors'] + (['all'] if everything else []) + ['-j'], text=True))
+    args = ('monitors', 'all') if everything else ('monitors',)
+    return oninix_hypr.query(*args, json_last=True, text=True)
 
 def hypr_eval(expr):
-    if subprocess.check_output(['hyprctl', 'eval', expr], text=True).strip() != 'ok':
+    if oninix_hypr.check_output('eval', expr, text=True).strip() != 'ok':
         raise RuntimeError('Hyprland rejected the display change')
 
 def apply(rule):
@@ -119,7 +121,7 @@ def profile(name):
     if name == 'extended' and not any(m['name'] == tv for m in connected):
         raise ValueError('TV is not connected')
     if name == 'desk':
-        clients = json.loads(subprocess.check_output(['hyprctl', 'clients', '-j'], text=True))
+        clients = oninix_hypr.query('clients', json_last=True, text=True)
         tv_id = next((m['id'] for m in active if m['name'] == tv), None)
         for client in clients:
             minimized = (client.get('workspace') or {}).get('name') == 'special:minimized'
@@ -276,7 +278,7 @@ def commit(text, before, tv_on=None, primary=None):
         if tv_on is not None:
             profile('extended' if tv_on else 'desk')
         write_atomic(OVERLAY, text)
-        subprocess.run(['hyprctl', 'reload'], check=True, stdout=subprocess.DEVNULL)
+        oninix_hypr.run('reload', check=True, stdout=subprocess.DEVNULL)
         schedule_revert()
     except BaseException:
         try:
@@ -359,7 +361,7 @@ def revert():
     restore_file(OVERLAY, before.get('overlay'))
     restore_file(PROFILE, before.get('profile'))
     REVERT.unlink(missing_ok=True)
-    subprocess.run(['hyprctl', 'reload'], check=True, stdout=subprocess.DEVNULL)
+    oninix_hypr.run('reload', check=True, stdout=subprocess.DEVNULL)
     gather_workspaces(before.get('primary'))
     fit_control_station()
 
@@ -396,7 +398,7 @@ def main():
                 raise SystemExit('Main display is not connected')
 
             def dpms(action):
-                subprocess.run(['hyprctl', 'eval', 'hl.dispatch(hl.dsp.dpms({ action = ' + lua_string(action) + ', monitor = ' + lua_string(output) + ' }))'], check=True)
+                oninix_hypr.run('eval', 'hl.dispatch(hl.dsp.dpms({ action = ' + lua_string(action) + ', monitor = ' + lua_string(output) + ' }))', check=True)
             try:
                 dpms('disable')
                 time.sleep(1)

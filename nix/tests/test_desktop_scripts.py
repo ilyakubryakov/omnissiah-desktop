@@ -20,7 +20,6 @@ import oninix_meetings as meetings
 import oninix_notifications as notifications
 import oninix_shell as shell
 
-
 def load(name):
     loader = importlib.machinery.SourceFileLoader(name, str(DESKTOP / 'bin' / f'oninix-{name}'))
     spec = importlib.util.spec_from_loader(name, loader)
@@ -28,9 +27,9 @@ def load(name):
     loader.exec_module(module)
     return module
 
+from oninix_desktop import modes as desktop, network
 
-desktop, doctor, keywatch = map(load, ('desktop', 'doctor', 'keywatch'))
-
+doctor, keywatch = map(load, ('doctor', 'keywatch'))
 
 class GameModeTests(unittest.TestCase):
     def setUp(self):
@@ -44,11 +43,11 @@ class GameModeTests(unittest.TestCase):
                             modes=lambda: [], nightlight=lambda: False, set_dnd=Mock(),
                             run=Mock(), game_closed=Mock(), games_running=lambda: True), \
                 patch.object(desktop.gaming, 'enter', return_value={}):
-            desktop.action('game-started', [])
+            desktop.game_started()
             state = desktop.read_json(self.path, {})
             self.assertEqual(state['name'], 'game')
             self.assertEqual(state['auto']['from'], 'work')
-            desktop.action('mode', ['game'])
+            desktop.profile('game')
             self.assertIsNone(desktop.auto_of(desktop.read_json(self.path, {})))
 
     def test_automatic_entry_requires_a_running_game(self):
@@ -61,7 +60,7 @@ class GameModeTests(unittest.TestCase):
                                     run=Mock(), game_closed=Mock()), \
                         patch.object(desktop, 'games_running', return_value=running), \
                         patch.object(desktop.gaming, 'enter', return_value={}) as enter:
-                    desktop.action('game-started', [])
+                    desktop.game_started()
                     enter.assert_not_called()
                     desktop.run.assert_not_called()
                     desktop.game_closed.assert_not_called()
@@ -72,7 +71,7 @@ class GameModeTests(unittest.TestCase):
         result = subprocess.CompletedProcess([], 0, '123\ndefault\n', '')
         with patch.object(desktop.subprocess, 'run', return_value=result) as notify, \
                 patch.object(desktop, 'profile') as profile, patch.object(desktop, 'game_closed') as closed:
-            desktop.action('game-started', [])
+            desktop.game_started()
         self.assertIn('--urgency=critical', notify.call_args.args[0])
         self.assertEqual(profile.call_args.args, ('game',))
         self.assertTrue(profile.call_args.kwargs['game_prompt'])
@@ -93,7 +92,7 @@ class GameModeTests(unittest.TestCase):
                 patch.object(desktop.time, 'sleep') as sleep, \
                 patch.object(desktop.subprocess, 'run', side_effect=notify_and_repeat_close) as notify, \
                 patch.object(desktop, 'profile') as profile, patch.object(desktop, 'run'):
-            desktop.action('game-closed', [])
+            desktop.game_closed()
         self.assertEqual(sleep.call_count, 5)
         notify.assert_called_once()
         self.assertIn('--action=default=Return to Normal', notify.call_args.args[0])
@@ -106,10 +105,9 @@ class GameModeTests(unittest.TestCase):
                 patch.object(desktop.time, 'monotonic', side_effect=range(8)), \
                 patch.object(desktop.time, 'sleep') as sleep, \
                 patch.object(desktop, 'profile', side_effect=lambda name, expect: expect(state)) as profile:
-            desktop.action('game-closed', [])
+            desktop.game_closed()
         self.assertEqual(sleep.call_count, 7)
         self.assertEqual(profile.call_args.args, ('music',))
-
 
 class DoctorTests(unittest.TestCase):
     def test_only_generic_tooling_crashes_are_filtered(self):
@@ -165,7 +163,6 @@ class DoctorTests(unittest.TestCase):
                                                       return_value=subprocess.CompletedProcess([], 0, stdout, '')):
                 self.assertEqual(doctor.kernel()[0], expected)
 
-
 class VoiceAndSessionTests(unittest.TestCase):
     def test_calendar_exposes_supported_https_join_links(self):
         start = {'dateTime': '2026-11-27T10:00:00'}
@@ -195,15 +192,15 @@ GENERAL.TYPE:tun
 GENERAL.STATE:100 (connected)
 '''
         ipv6 = json.dumps([{'dev': 'wireless', 'metric': 100, 'gateway': '2001:db8::1'}]).encode()
-        with patch.object(desktop, 'run', side_effect=[details.encode(), b'[{"dev":"tun"}]', ipv6, b'full']):
-            net = desktop.network_state()
+        with patch.object(network, 'run', side_effect=[details.encode(), b'[{"dev":"tun"}]', ipv6, b'full']):
+            net = network.network_state()
         self.assertEqual(net['primary'], 'wireless')
         self.assertEqual(net['links'][0]['name'], 'Wi:Fi')
         self.assertEqual(net['links'][0]['address'], '2001:db8::2/64')
         fallback = {'manager': 'systemd-networkd', 'links': [{'device': 'eth0'}], 'connectivity': 'full'}
-        with patch.object(desktop, 'networkmanager_state', side_effect=FileNotFoundError), \
-                patch.object(desktop, 'system_network_state', return_value=fallback):
-            net = desktop.network_state()
+        with patch.object(network, 'networkmanager_state', side_effect=FileNotFoundError), \
+                patch.object(network, 'system_network_state', return_value=fallback):
+            net = network.network_state()
         self.assertEqual(net['manager'], 'systemd-networkd')
         self.assertEqual(net['primary'], 'eth0')
     def test_paste_shortcuts_use_the_window_class(self):
@@ -264,7 +261,6 @@ GENERAL.STATE:100 (connected)
             self.assertEqual(marker.stat().st_mtime, 123)
             notifications.update_marker(changed=True)
             self.assertGreater(marker.stat().st_mtime, 123)
-
 
 class KeywatchTests(unittest.TestCase):
     def test_printable_keys_are_anonymous_and_snapshots_are_private(self):
@@ -337,7 +333,6 @@ class KeywatchTests(unittest.TestCase):
             self.assertIsNone(recorder.snapshot('requested'))
             context.assert_called_once()
         write.assert_not_called()
-
 
 if __name__ == '__main__':
     unittest.main()

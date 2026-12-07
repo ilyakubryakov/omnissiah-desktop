@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import threading
+import time
+
+LIMIT = 16 * 1024 * 1024
+SECRET_SCAN = 64 * 1024
+TEXT_TYPE = 'text/plain;charset=utf-8'
+TEXT_TYPES = {'text/plain', TEXT_TYPE, 'UTF8_STRING', 'STRING', 'TEXT', 'text/plain;charset=UTF-8'}
+SENSITIVE = 'x-kde-passwordManagerHint'
+IMAGES = ((b'\x89PNG\r\n\x1a\n', 'image/png'), (b'\xff\xd8\xff', 'image/jpeg'),
+          (b'GIF87a', 'image/gif'), (b'GIF89a', 'image/gif'))
+PASSWORD_MANAGERS = re.compile(r'1password|keepass|bitwarden|proton.?pass|enpass|seahorse|kwalletmanager', re.I)
+DEADLINE = float(os.environ.get('ONINIX_CLIP_KEEP_DEADLINE', '15'))
+EMPTY = 'Nothing is copied'
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+import oninix_hypr
+
+def looks_secret(text):
+    try:
+        from oninix_shelf import looks_secret as check
+        return bool(check(text[:SECRET_SCAN]))
+    except Exception:
+        return True
+
+def runtime():
+    base = Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}') / 'oninix-clip-keep'
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return base
+
+def quiet(command, **kwargs):
+    try:
+        return subprocess.run(command, capture_output=True, **kwargs)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+def history(stdin):
+    try:
+        return subprocess.Popen(['cliphist', 'store'], stdin=stdin, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+
+def offered_types():
+    done = quiet(['wl-paste', '--list-types'], stdin=subprocess.DEVNULL, timeout=2)
+    if done is None:
+        return None
+    if done.returncode == 0:
+        return done.stdout.decode(errors='replace').split()
+    return [] if EMPTY in done.stderr.decode(errors='replace') else None
+
+def process_start(pid):
+    try:
+        stat = Path(f'/proc/{int(pid)}/stat').read_text()
+        return stat.rsplit(')', 1)[1].split()[19]
+    except (OSError, ValueError, IndexError, TypeError):
+        return None
+
+def focused_window():
+    done = quiet(oninix_hypr.argv('activewindow', '-j'), stdin=subprocess.DEVNULL, timeout=1)
+    try:
+        window = json.loads(done.stdout) if done and done.returncode == 0 else {}
+    except ValueError:
+        return {}
+    return window if isinstance(window, dict) else {}
+
+def password_manager(window):
+    return bool(PASSWORD_MANAGERS.search(
+        f"{window.get('class', '')} {window.get('initialClass', '')} {window.get('title', '')}"))
+
+def kind_of(data, types):
+    if not data or len(data) > LIMIT or types is None or SENSITIVE in types:
+        return None
+    for magic, mime in IMAGES:
+        if data.startswith(magic):
+            return mime if any(t.startswith('image/') for t in types) else None
+    if data.startswith(b'RIFF') and data[8:12] == b'WEBP':
+        return 'image/webp' if any(t.startswith('image/') for t in types) else None
+    if b'\0' in data or not TEXT_TYPES & set(types):
+        return None
+    try:
+        text = data.decode('utf-8')
+    except UnicodeDecodeError:
+        return None
+    return None if looks_secret(text) else TEXT_TYPE
+
+def capture(store, source=None, window=None):
+    source = source or sys.stdin.buffer
+    window = window if window is not None else {}
+    result = []
+
+    def work():
+        kept = bytearray()
+        target = store.stdin if store else None
+        while True:
+            chunk = source.read1(1 << 16) if hasattr(source, 'read1') else source.read(1 << 16)
+            if not chunk:
+                break
+            if len(kept) <= LIMIT:
+                kept.extend(chunk[:LIMIT + 1 - len(kept)])
+            if target:
+                try:
+                    target.write(chunk)
+                except (BrokenPipeError, OSError, ValueError):
+                    target = None
+        if store:
+            try:
+                if store.stdin:
+                    store.stdin.close()
+                store.wait()
+            except (OSError, ValueError):
+                pass
+        data = bytes(kept)
+        mime = kind_of(data, offered_types()) if window else None
+        pid = window.get('pid')
+        start = process_start(pid) if mime and isinstance(pid, int) and pid > 0 else None
+        if mime and (password_manager(window) or start is None):
+            mime = None
+        result.append((data, mime, dict(pid=pid, start=start, address=window.get('address', ''))))
+
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
+    worker.join(DEADLINE)
+    if worker.is_alive() or not result:
+        if store and store.poll() is None:
+            store.kill()
+        return None
+    return result[0]
+
+class Keeper:
+    def __init__(self, base):
+        self.base = base
+        self.payload = base / 'payload'
+        self.meta = base / 'meta.json'
+
+    def read_meta(self):
+        try:
+            meta = json.loads(self.meta.read_text())
+            return meta if isinstance(meta, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def write_meta(self, meta):
+        tmp = self.meta.with_suffix('.tmp')
+        tmp.write_text(json.dumps(meta))
+        os.replace(tmp, self.meta)
+
+    def forget(self):
+        self.payload.unlink(missing_ok=True)
+        self.meta.unlink(missing_ok=True)
+
+    def keep(self, data, mime, origin):
+        digest = hashlib.sha256(data).hexdigest()
+        meta = self.read_meta()
+        if meta.get('sha') == digest and self.payload.exists():
+            return
+        fd = os.open(self.base / 'payload.tmp', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'wb') as handle:
+            handle.write(data)
+        os.replace(self.base / 'payload.tmp', self.payload)
+        self.write_meta(dict(sha=digest, mime=mime, at=time.time(), offers=[], source=origin))
+
+    def source_gone(self, meta):
+        source = meta.get('source') or {}
+        if not source.get('pid') or not source.get('start'):
+            return False
+        return process_start(source['pid']) != source['start']
+
+    def on_empty(self):
+        meta = self.read_meta()
+        if not meta.get('mime'):
+            return False
+        if not self.source_gone(meta):
+            self.forget()
+            return False
+        if meta.get('offers'):
+            self.forget()
+            return False
+        try:
+            payload = open(self.payload, 'rb')
+        except OSError:
+            return False
+        env = dict(os.environ, TMPDIR=str(self.base))
+        with payload:
+            if offered_types() != []:
+                return False
+            try:
+                done = subprocess.run(['wl-copy', '--type', meta['mime']], stdin=payload, env=env,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+            except (OSError, subprocess.SubprocessError):
+                return False
+        if done.returncode:
+            return False
+        self.write_meta(dict(meta, offers=[time.time()]))
+        return True
+
+class Order:
+
+    def __init__(self, base):
+        self.path = base / 'order.json'
+
+    def read(self):
+        try:
+            data = json.loads(self.path.read_text())
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def write(self, data):
+        tmp = self.path.with_suffix('.tmp')
+        tmp.write_text(json.dumps(data))
+        os.replace(tmp, self.path)
+
+    def ticket(self):
+        data = self.read()
+        number = int(data.get('next', 0)) + 1
+        self.write(dict(data, next=number))
+        return number
+
+    def apply(self, number):
+        data = self.read()
+        if int(data.get('applied', 0)) > number:
+            return False
+        self.write(dict(data, applied=number))
+        return True
+
+def main():
+    state = os.environ.get('CLIPBOARD_STATE', 'data')
+    base = runtime()
+    keeper = Keeper(base)
+    order = Order(base)
+    captured = None
+    with open(base / 'lock', 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        number = order.ticket()
+    if state == 'data':
+        window = focused_window()
+        captured = capture(history(subprocess.PIPE), window=window)
+    else:
+        store = history(sys.stdin.buffer)
+        if store:
+            try:
+                store.wait(timeout=DEADLINE)
+            except subprocess.SubprocessError:
+                store.kill()
+    with open(base / 'lock', 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        applied = order.apply(number)
+        if not applied:
+            return 0
+        if state == 'data':
+            if captured and captured[1]:
+                keeper.keep(*captured)
+            else:
+                keeper.forget()
+        elif state in ('sensitive', 'clear'):
+            keeper.forget()
+        elif state == 'nil':
+            keeper.on_empty()
+    return 0
+
+if __name__ == '__main__':
+    code = main()
+    sys.stdout.flush()
+    os._exit(code)
