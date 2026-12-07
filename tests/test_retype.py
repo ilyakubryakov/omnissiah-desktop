@@ -1,9 +1,20 @@
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'desktop/lib'))
 import oninix_retype as r
+
+class UsageTest(unittest.TestCase):
+    def test_usage_with_arguments(self):
+        script = Path(__file__).resolve().parents[1] / 'desktop/bin/oninix-retype'
+        for argument, status in (('--help', 0), ('unexpected', 2)):
+            with self.subTest(argument=argument):
+                result = subprocess.run([sys.executable, script, argument], text=True, capture_output=True)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertTrue(result.stdout.startswith('Usage: oninix-retype'))
+                self.assertEqual(result.stderr, '')
 
 class FakeDesktop:
 

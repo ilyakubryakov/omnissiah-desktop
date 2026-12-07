@@ -9,7 +9,7 @@ import oninix_retype
 
 os.umask(0o077)
 if len(sys.argv) > 1:
-    print(__doc__.strip())
+    print('Usage: oninix-retype [-h | --help]')
     sys.exit(0 if sys.argv[1] in ('-h', '--help') else 2)
 base = os.environ.get('XDG_RUNTIME_DIR')
 if not base:

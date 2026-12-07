@@ -49,6 +49,12 @@ class ShelfCase(unittest.TestCase):
         return shelf.listing()['items']
 
 class StorageTest(ShelfCase):
+    def test_notification_treats_the_title_and_body_as_positional_arguments(self):
+        with patch.dict(os.environ, ONINIX_SHELF_NOTIFY='1'), patch.object(shelf, 'QUIET', False), \
+                patch.object(shelf.oninix_notify, 'send') as send:
+            shelf.notify('--help', '-Document')
+        self.assertEqual(send.call_args.args[-3:], ('--', '--help', '-Document'))
+
     def test_unique_paths_and_capacity_by_count(self):
         shot = self.file('Screenshot.png')
         first = shelf.add_paths([str(shot)], copy=True)[0]

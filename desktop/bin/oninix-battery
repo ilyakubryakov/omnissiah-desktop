@@ -16,6 +16,8 @@ import oninix_hypr
 import oninix_power as sp
 import oninix_charge as sc
 
+USAGE = 'Usage: oninix-battery {status|history|sleep-report|limit|measure|idle|gate|daemon}'
+
 RETRY_PREFIX = 'oninix-idle-suspend-retry'
 RETRY_AFTER_S = 300
 
@@ -257,7 +259,7 @@ class Daemon:
         if self.inhibitor is None or self.inhibitor.poll() is not None:
             try:
                 self.inhibitor = subprocess.Popen(
-                    ['systemd-inhibit', '--what=sleep', '--mode=delay', '--who=Station battery',
+                    ['systemd-inhibit', '--what=sleep', '--mode=delay', '--who=OniNix battery',
                      '--why=Record battery energy before sleep', 'sleep', 'infinity'],
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except OSError:
@@ -423,10 +425,10 @@ class Daemon:
             self.release_delay_lock()
 
 def main(argv):
+    if not argv or argv[0] in ('-h', '--help'):
+        print(USAGE)
+        return 0 if argv else 2
     paths = sp.Paths()
-    if not argv:
-        print(__doc__)
-        return 2
     cmd, rest = argv[0], argv[1:]
     as_json = '--json' in rest
     if cmd == 'status':
@@ -460,7 +462,7 @@ def main(argv):
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
         Daemon(paths).run()
     else:
-        print(__doc__)
+        print(USAGE)
         return 2
     return 0
 

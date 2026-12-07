@@ -2,6 +2,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -19,6 +20,15 @@ SPEC = importlib.util.spec_from_loader('oninix_battery', importlib.machinery.Sou
     'oninix_battery', str(SCRIPT)))
 cli = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(cli)
+
+class UsageTest(unittest.TestCase):
+    def test_usage_for_help_no_action_and_unknown_action(self):
+        for arguments, status in ((['--help'], 0), ([], 2), (['unknown'], 2)):
+            with self.subTest(arguments=arguments):
+                result = subprocess.run([sys.executable, SCRIPT, *arguments], text=True, capture_output=True)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertIn('status|history|sleep-report|limit|measure|idle|gate|daemon', result.stdout)
+                self.assertEqual(result.stderr, '')
 
 def prop(kind, value):
     return {'type': kind, 'data': value}

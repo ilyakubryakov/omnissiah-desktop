@@ -141,7 +141,7 @@ def notify(title, body=''):
     if QUIET or os.environ.get('ONINIX_SHELF_NOTIFY', '1') == '0':
         return
     try:
-        oninix_notify.send('-a', 'Shelf', '-i', 'folder-bookmark', title, body, binary=tool('notify-send'),
+        oninix_notify.send('-a', 'Shelf', '-i', 'folder-bookmark', '--', title, body, binary=tool('notify-send'),
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
     except (OSError, subprocess.SubprocessError):
         pass
