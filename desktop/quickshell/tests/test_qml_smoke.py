@@ -41,11 +41,23 @@ class QmlSmokeTest(unittest.TestCase):
             result = subprocess.run(command + list(map(str, files)), text=True, capture_output=True, timeout=40)
             report = json.loads(result.stdout)
             self.assertEqual(len(report["files"]), len(files))
-            failures = [
-                f"{Path(file['filename']).relative_to(source)}:{issue.get('line', '?')}: {issue['message']}"
-                for file in report["files"] for issue in file["warnings"]
-                if issue["type"] == "error" or issue["id"] == "syntax"
-            ]
+            failures = []
+            for file in report["files"]:
+                path = Path(file["filename"])
+                source_utf16 = path.read_text().encode("utf-16-le")
+                for issue in file["warnings"]:
+                    message = issue["message"]
+                    if issue["id"] in {"unqualified", "unresolved-type"}:
+                        start = issue.get("charOffset", 0) * 2
+                        length = issue.get("length", 0) * 2
+                        name = source_utf16[start:start + length].decode("utf-16-le", errors="replace")
+                        if re.fullmatch(r"[A-Z][A-Za-z0-9_]*", name):
+                            message = f"Unresolved QML singleton or type {name}: {message}"
+                        else:
+                            continue
+                    elif issue["type"] != "error" and issue["id"] != "syntax":
+                        continue
+                    failures.append(f"{path.relative_to(source)}:{issue.get('line', '?')}: {message}")
             self.assertEqual(failures, [])
             self.assertEqual(result.returncode, 0, result.stderr)
 

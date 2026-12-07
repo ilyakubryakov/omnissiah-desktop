@@ -299,52 +299,20 @@ Item {
     }
     Component {
         id: notifications
-        RowLayout {
-            id: notificationGroup
-            spacing: Shared.DesktopStyle.px(3)
-            readonly property bool watching: visible && root.bar.visible
-            readonly property var dpms: root.bar.screen ? Hyprland.monitorFor(root.bar.screen)?.lastIpcObject?.dpmsStatus : false
-            readonly property bool outputActive: watching && dpms !== false && dpms !== 0
-            property bool counted: false
-            function syncInbox() {
-                if (counted === outputActive) return
-                counted = outputActive
-                AgentInboxData.viewers += counted ? 1 : -1
-            }
-            onOutputActiveChanged: syncInbox()
-            Component.onCompleted: syncInbox()
-            Component.onDestruction: if (counted) AgentInboxData.viewers--
-            Seg {
-                visible: AgentInboxData.age !== ""
-                label: AgentInboxData.age
-                toolTip: "Agent inbox · oldest item " + label + " ago"
-                tint: Colors.statusWarning
-                preserveTint: true
-                iconComponent: Component {
-                    Rectangle {
-                        implicitWidth: Shared.DesktopStyle.px(6)
-                        implicitHeight: implicitWidth
-                        radius: width / 2
-                        color: Colors.statusWarning
-                    }
-                }
-                onClicked: AgentInboxData.openMenu()
-            }
-            Seg {
-                id: notificationSeg
-                glyph: "\u{F009A}"
-                badge: DesktopData.unreadCount === 0 ? "transparent" : DesktopData.controls.dnd ? Colors.muted : Colors.statusUrgent
-                tint: DesktopData.controls.dnd ? Colors.muted : Colors.foreground
-                onClicked: { notificationPopup.dismiss(); root.bar.openPanel("notifications") }
-                BarPopup {
-                    id: notificationPopup
-                    anchorItem: notificationSeg; barWindow: root.bar
-                    triggerHovered: notificationSeg.hovered && !DesktopData.notificationsOpen
-                    cardWidth: Shared.DesktopStyle.cardDefault
-                    onOpenedChanged: if (opened) DesktopData.readNotifications()
-                    Timer { interval: 5000; repeat: true; running: notificationPopup.opened; onTriggered: DesktopData.readNotifications() }
-                    NotificationCard { Layout.fillWidth: true; onDetailsRequested: root.bar.openPanel("notifications") }
-                }
+        Seg {
+            id: notificationSeg
+            glyph: "\u{F009A}"
+            badge: DesktopData.unreadCount === 0 ? "transparent" : DesktopData.controls.dnd ? Colors.muted : Colors.statusUrgent
+            tint: DesktopData.controls.dnd ? Colors.muted : Colors.foreground
+            onClicked: { notificationPopup.dismiss(); root.bar.openPanel("notifications") }
+            BarPopup {
+                id: notificationPopup
+                anchorItem: notificationSeg; barWindow: root.bar
+                triggerHovered: notificationSeg.hovered && !DesktopData.notificationsOpen
+                cardWidth: Shared.DesktopStyle.cardDefault
+                onOpenedChanged: if (opened) DesktopData.readNotifications()
+                Timer { interval: 5000; repeat: true; running: notificationPopup.opened; onTriggered: DesktopData.readNotifications() }
+                NotificationCard { Layout.fillWidth: true; onDetailsRequested: root.bar.openPanel("notifications") }
             }
         }
     }

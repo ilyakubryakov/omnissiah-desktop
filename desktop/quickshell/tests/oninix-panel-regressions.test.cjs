@@ -108,4 +108,4 @@ function load(source, names, context) {
     assert.match(network, /text: "Connection settings"/);
 }
 
-console.log('Station panel: reserved-strip dismissal, bottom groups and audio chips passed');
+console.log('OniNix panel: reserved-strip dismissal, bottom groups and audio chips passed');
