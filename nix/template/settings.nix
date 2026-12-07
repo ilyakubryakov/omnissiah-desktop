@@ -1,3 +1,4 @@
+{ config, ... }:
 {
   oninix = {
     enable = true;
@@ -17,6 +18,7 @@
       gpuRecording = false;
     };
     laptopPower.runtimePM = false;
+    titlebars.x11MoveResizePatch = config.oninix.titlebars.enable && config.oninix.features.gaming;
     features = {
       gaming = false;
       coding = false;
