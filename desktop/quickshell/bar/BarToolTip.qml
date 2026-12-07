@@ -10,7 +10,7 @@ PopupWindow {
     property bool shown: false
     property bool side: false
 
-    readonly property var barWindow: target.QsWindow.window
+    readonly property var barWindow: target ? target.QsWindow.window : null
     readonly property bool above: barWindow && barWindow.edge === "bottom"
 
     anchor.item: target
@@ -22,7 +22,7 @@ PopupWindow {
     implicitWidth: Math.min(Shared.DesktopStyle.px(360), Math.max(Shared.DesktopStyle.px(120), measure.implicitWidth + Shared.DesktopStyle.px(28)))
     implicitHeight: label.implicitHeight + Shared.DesktopStyle.px(20)
     color: "transparent"
-    visible: ready && text !== ""
+    visible: barWindow !== null && ready && text !== ""
 
     property bool ready: false
     onShownChanged: shown ? delay.restart() : (delay.stop(), ready = false)
