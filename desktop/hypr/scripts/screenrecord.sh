@@ -72,7 +72,7 @@ fi
 notify-send -a Screencast "Recording" "Press the capture key again to stop"
 if systemd-run --user --quiet --wait --collect --unit="$unit" --service-type=exec \
     --property=PartOf=graphical-session.target --property=KillSignal=SIGINT -- "$@" && [ -s "$out" ]; then
-    action=$(notify-send -a Screencast -A default="Open folder" -A play=Play "Recording saved" "${out##*/}")
+    action=$(notify-send -a Screencast -A default="Open folder" -A play=Play -- "Recording saved" "${out##*/}")
     case "$action" in
         default) xdg-open "$dir" ;;
         play) xdg-open "$out" ;;

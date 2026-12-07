@@ -108,7 +108,7 @@ class Desktop:
                        stderr=subprocess.DEVNULL, timeout=3, check=True)
 
     def notify(self, body):
-        oninix_notify.send('-a', 'OniNix', '-t', '3000', 'Retype', body, stdin=subprocess.DEVNULL,
+        oninix_notify.send('-a', 'OniNix', '-t', '3000', '--', 'Retype', body, stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
 
     def shortcut(self, address, mods, key):

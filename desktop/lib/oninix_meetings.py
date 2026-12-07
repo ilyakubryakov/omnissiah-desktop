@@ -384,7 +384,7 @@ class Meetings:
             pick = lambda kind: next((n['name'] for n in nodes if n['kind'] == kind and n['default']), '')
             self.handle(dict(op='start', title=event['title'], output=pick('output'), mic=pick('mic')), event=event)
         except Exception as exc:
-            send('--app-name=OniNix Meetings', 'Recording did not start', str(exc)[:200], timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            send('--app-name=OniNix Meetings', '--', 'Recording did not start', str(exc)[:200], timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def jobs(self):
         return sorted([read(p) for p in STATE.glob('*/job.json')], key=lambda j: j['created'], reverse=True)

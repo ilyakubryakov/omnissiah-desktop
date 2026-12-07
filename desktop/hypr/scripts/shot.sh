@@ -46,7 +46,7 @@ if [ "$save" = save ]; then
 fi
 (
     if [ -n "$saved" ]; then
-        action=$(notify-send -a Screenshot -i "$saved" -A default=Edit -A folder="Open folder" "Screenshot saved and copied" "${saved##*/}")
+        action=$(notify-send -a Screenshot -i "$saved" -A default=Edit -A folder="Open folder" -- "Screenshot saved and copied" "${saved##*/}")
     else
         action=$(notify-send -a Screenshot -i "$file" -A default=Edit -A save=Save "Screenshot copied" "Click to edit")
     fi

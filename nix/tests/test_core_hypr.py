@@ -30,6 +30,18 @@ class LockTests(unittest.TestCase):
         path.chmod(0o755)
         return path
 
+    def test_capture_keeps_recognized_text_out_of_notification_options(self):
+        self.tool('slurp', 'printf "%s" "0,0 1x1"')
+        self.tool('grim', 'printf "%s" image')
+        self.tool('wl-copy', 'cat > "$HOME/clipboard"')
+        self.tool('notify-send', 'printf "%s\\n" "$@"')
+        for mode, reader, title in [('text', 'tesseract', 'Text copied'), ('qr', 'zbarimg', 'QR copied')]:
+            with self.subTest(mode=mode):
+                self.tool(reader, 'cat >/dev/null; printf "%s" "--wait"')
+                out = subprocess.check_output(['sh', HYPR / 'scripts/capture.sh', mode], env=self.env, text=True)
+                self.assertEqual(out.splitlines(), ['-a', 'Capture', '--', title, '--wait'])
+                self.assertEqual((self.temp / 'clipboard').read_text(), '--wait')
+
     def test_unlock_and_resume_enable_all_displays(self):
         self.tool('hypridle', 'cat "$2"')
         for power in ('0', '1'):

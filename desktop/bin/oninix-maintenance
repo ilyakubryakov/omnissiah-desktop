@@ -221,7 +221,7 @@ def daily():
         try:
             result = send('-a', 'OniNix', '--icon=system-software-update',
                           '--expire-time=' + str(REMINDER_LIFETIME_MS),
-                          'Time to update OniNix', cached['assessment']['summary'], binary=notify, timeout=10)
+                          '--', 'Time to update OniNix', cached['assessment']['summary'], binary=notify, timeout=10)
         except (OSError, subprocess.TimeoutExpired):
             return
         if result.returncode == 0:

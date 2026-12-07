@@ -177,7 +177,7 @@ def game_started():
                    and games_running() is True, auto=auto):
         return
     try:
-        run(['notify-send', '--app-name=Game mode', '--icon=input-gaming', 'Game mode on',
+        run(['notify-send', '--app-name=Game mode', '--icon=input-gaming', '--', 'Game mode on',
              f'Turned on for the game. {name.capitalize()} mode comes back when it closes.'])
     except (OSError, subprocess.SubprocessError):
         pass
@@ -251,7 +251,7 @@ def game_offer(target, *, session=None):
     options = ['--urgency=critical'] if entering and session is not None else ['--expire-time=15000']
     try:
         result = subprocess.run(['notify-send', '--app-name=Game mode', '--icon=input-gaming', '--wait',
-                                 '--print-id', *options, '--action=default=' + action, title, body],
+                                 '--print-id', *options, '--action=default=' + action, '--', title, body],
                                 capture_output=True, text=True, env=ENV, timeout=GAME_OFFER_SECONDS)
         lines = result.stdout.split()
     except subprocess.TimeoutExpired as error:
