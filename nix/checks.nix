@@ -53,6 +53,11 @@ runCommand "oninix-checks" { nativeBuildInputs = [ nodejs python3 lua5_4 nix bas
   assert 'unity = true;' in m.settings(answers)
   for text in (m.settings(answers), m.disko_config('/dev/vda', True), m.disko_config('/dev/nvme0n1', False)):
       subprocess.run(['nix-instantiate', '--readonly-mode', '--parse', '-'], input=text, text=True, check=True, stdout=subprocess.DEVNULL)
+  summary_answers = dict(answers, disk_label='/dev/vda', wired_profiles=[])
+  with patch.object(m, 'collect', return_value=summary_answers), patch.object(m, 'confirm', return_value=False), patch.object(m, 'say') as say, patch.object(m, 'install') as install:
+      assert m.interactive_install() is None
+      say.assert_called_with('Nothing was changed.', m.BRASS)
+      install.assert_not_called()
   disk = {'type': 'disk', 'path': '/dev/vda', 'model': str(), 'size': 64000000000, 'ro': False, 'mountpoints': [None]}
   mounted = {**disk, 'path': '/dev/vdb', 'children': [{'mountpoints': [None], 'children': [{'mountpoints': ['/iso']}]}]}
   with patch.object(subprocess, 'check_output', return_value=json.dumps({'blockdevices': [disk, mounted]})):

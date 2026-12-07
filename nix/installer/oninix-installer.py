@@ -387,7 +387,8 @@ def interactive_install():
     if answers['wired_profiles']:
         print('  Network     Keep static Ethernet on ' + ', '.join(device for _, device, _ in answers['wired_profiles']))
     if not confirm('Erase the disk and install OniNix?', default=False):
-        raise SystemExit('Nothing was changed.')
+        say('Nothing was changed.', BRASS)
+        return
     install(answers)
     say('OniNix is installed. The machine spirit sleeps until you reboot.')
     try:
