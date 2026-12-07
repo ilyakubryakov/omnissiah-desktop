@@ -51,6 +51,16 @@ exit 3
         self.assertEqual((self.temp / 'oninix-desktop/locked').read_text(), '0')
         self.assertFalse(list(self.temp.glob('oninix-hyprlock.*.*')))
 
+    def test_duplicate_lock_request_returns_without_starting_hyprlock(self):
+        self.tool('hyprlock', 'exit 47')
+        lock = self.temp / 'oninix-hyprlock.lock'
+        result = subprocess.run(
+            ['flock', str(lock), 'sh', HYPR / 'scripts/lock.sh'],
+            env=self.env, capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertFalse((self.temp / 'oninix-desktop/locked').exists())
+
     def test_spectrum_uses_only_valid_ranges_and_is_blank_in_silence(self):
         loader = importlib.machinery.SourceFileLoader('lock_viz', str(HYPR / 'scripts/lock-viz'))
         spec = importlib.util.spec_from_loader(loader.name, loader)

@@ -2,7 +2,7 @@
 set -eu
 
 exec 9>"${XDG_RUNTIME_DIR:?}/oninix-hyprlock.lock"
-flock -w 5 9 || exit 0
+flock -n 9 || exit 0
 
 scripts=$(dirname -- "$0")
 hypr=$(dirname -- "$scripts")
@@ -13,11 +13,12 @@ marker="$XDG_RUNTIME_DIR/oninix-desktop/locked"
 mkdir -p "${marker%/*}"
 viz=
 cleanup() {
+    printf 0 > "$marker"
+    exec 9>&-
     if [ -n "$viz" ]; then
         kill "$viz" 2>/dev/null || :
         wait "$viz" 2>/dev/null || :
     fi
-    printf 0 > "$marker"
     rm -rf -- "$runtime"
 }
 trap cleanup EXIT
