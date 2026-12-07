@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "BarItemsLogic.js" as Items
+import "NotificationLogic.js" as NotificationLogic
 
 Singleton {
     id: root
@@ -10,6 +11,22 @@ Singleton {
     property var layouts: ({primary: {top: ["launchers", "workspaces", "status"], bottom: ["media", "window", "metrics"], hidden: []}, secondary: {top: ["launchers", "workspaces", "status"], bottom: ["media", "window", "metrics"], hidden: []}})
     property var ui: ({last: "network", scroll: {}})
     property var items: Items.DEFAULTS
+    property var savedNotificationPopups: NotificationLogic.popupPrefs(null)
+    readonly property var notificationPopups: {
+        const value = Object.assign({}, savedNotificationPopups)
+        for (const task of [activeTask].concat(queue))
+            if (task?.[0] === "notification-popups") Object.assign(value, task[1])
+        return NotificationLogic.popupPrefs(value)
+    }
+    function setNotificationPopups(patch) { send("notification-popups", patch) }
+    property var activeTask: null
+    property var savedLaunchpad: null
+    readonly property var launchpadSize: {
+        let size = savedLaunchpad
+        for (const task of [activeTask].concat(queue))
+            if (task?.[0] === "launchpad-size") size = task[1]
+        return size
+    }
     readonly property var placed: Items.resolve(items, PinnedApps.visibleIds)
     property var looks: []
     property var devices: ({})
@@ -27,8 +44,14 @@ Singleton {
     function accept(data) {
         if (data.error) { error = data.error; return }
         if (!data.prefs) return
+        if (Array.isArray(data.prefs.favorites))
+            data.prefs.favorites = data.prefs.favorites.filter(id => !String(id).startsWith("mode:") && !String(id).startsWith("vpn:"))
         for (const key of ["favorites", "layouts", "ui", "items"])
             if (JSON.stringify(root[key]) !== JSON.stringify(data.prefs[key])) root[key] = data.prefs[key]
+        if (JSON.stringify(savedLaunchpad) !== JSON.stringify(data.prefs.launchpad || null))
+            savedLaunchpad = data.prefs.launchpad || null
+        const popups = NotificationLogic.popupPrefs(data.prefs.notificationPopups)
+        if (JSON.stringify(savedNotificationPopups) !== JSON.stringify(popups)) savedNotificationPopups = popups
         for (const key of ["looks", "devices"])
             if (JSON.stringify(root[key]) !== JSON.stringify(data[key])) root[key] = data[key]
         undoAvailable = !!data.undo; undoLabel = data.undoLabel || ""
@@ -43,7 +66,8 @@ Singleton {
     function refresh() { if (!busy) send("data", undefined) }
     function pump() {
         if (worker.running || !queue.length) return
-        const next = queue.slice(), task = next.shift(); queue = next
+        const next = queue.slice(), task = next.shift()
+        activeTask = task; queue = next
         worker.command = [DesktopData.helper, "shell", task[0]]
         if (task[1] !== undefined) worker.command = worker.command.concat([JSON.stringify(task[1])])
         error = ""; worker.running = true
@@ -74,7 +98,10 @@ Singleton {
     Process {
         id: worker
         stdout: StdioCollector { onStreamFinished: { try { root.accept(JSON.parse(text)) } catch (_) { root.error = "Could not read shell settings" } } }
-        onExited: Qt.callLater(root.pump)
+        onExited: {
+            root.activeTask = null
+            Qt.callLater(root.pump)
+        }
     }
     FileView {
         path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/theme/control-center.json"

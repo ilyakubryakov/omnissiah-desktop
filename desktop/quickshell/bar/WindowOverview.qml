@@ -7,7 +7,7 @@ import "../shared" as Shared
 
 ColumnLayout {
     id: root
-    spacing: Shared.DesktopStyle.px(14)
+    spacing: Shared.DesktopStyle.space4
     property string query: ""
     signal chosen()
     function found(c) { return (Hypr.title(c) + " " + (c.class || "")).toLowerCase().includes(query.toLowerCase()) }
@@ -45,7 +45,7 @@ ColumnLayout {
     UiLabel { Layout.fillWidth: true; text: "Click to focus, drag onto another workspace, right-click to select for Move, middle-click to close."; wrapMode: Text.Wrap; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(13) }
     GridLayout {
         Layout.fillWidth: true
-        columns: 2; columnSpacing: Shared.DesktopStyle.px(14); rowSpacing: Shared.DesktopStyle.px(14)
+        columns: 2; columnSpacing: Shared.DesktopStyle.space4; rowSpacing: Shared.DesktopStyle.space4
         Repeater {
             id: workspaceRepeater
             model: root.workspaces
@@ -98,13 +98,13 @@ ColumnLayout {
                             readonly property bool roomy: height >= Shared.DesktopStyle.px(64) && width >= Shared.DesktopStyle.px(64)
                             ApplicationIcon {
                                 visible: window.roomy
-                                anchors.horizontalCenter: parent.horizontalCenter; anchors.top: parent.top; anchors.topMargin: Shared.DesktopStyle.px(8)
+                                anchors.horizontalCenter: parent.horizontalCenter; anchors.top: parent.top; anchors.topMargin: Shared.DesktopStyle.space2
                                 appClass: window.modelData.class
                                 iconSize: Math.min(Shared.DesktopStyle.px(34), window.height / 3)
                                 glyphColor: Colors.accent
                             }
                             UiLabel {
-                                anchors { fill: parent; margins: Shared.DesktopStyle.px(6); topMargin: window.roomy ? Shared.DesktopStyle.px(14) + Math.min(Shared.DesktopStyle.px(34), window.height / 3) : Shared.DesktopStyle.px(6) }
+                                anchors { fill: parent; margins: Shared.DesktopStyle.space2; topMargin: window.roomy ? Shared.DesktopStyle.px(14) + Math.min(Shared.DesktopStyle.px(34), window.height / 3) : Shared.DesktopStyle.px(6) }
                                 text: Hypr.title(window.modelData) || window.modelData.class; font.pixelSize: Shared.DesktopStyle.px(11)
                                 elide: Text.ElideRight; maximumLineCount: 3; clip: true; wrapMode: Text.Wrap
                                 horizontalAlignment: window.roomy ? Text.AlignHCenter : Text.AlignLeft
@@ -154,27 +154,27 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: !!root.draggedClient
         UiLabel { text: root.draggedClient ? "Move " + (Hypr.title(root.draggedClient) || root.draggedClient.class) : ""; Layout.fillWidth: true; elide: Text.ElideRight }
-        ComboBox { id: destination; model: root.workspaces }
+        UiComboBox { id: destination; model: root.workspaces; implicitWidth: Shared.DesktopStyle.px(96) }
         UiButton { text: "Move"; enabled: !!root.draggedClient; onClicked: root.moveWindow(root.draggedClient, Number(destination.currentText)) }
-        UiButton { glyph: "\uf00d"; Accessible.name: "Clear selection"; subtle: true; onClicked: root.draggedClient = null }
+        UiButton { glyph: "\u{F0156}"; Accessible.name: "Clear selection"; subtle: true; onClicked: root.draggedClient = null }
     }
     UiLabel { visible: root.minimized.length > 0; text: "Minimized"; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(12) }
     Flow {
         visible: root.minimized.length > 0
-        Layout.fillWidth: true; spacing: Shared.DesktopStyle.px(8)
+        Layout.fillWidth: true; spacing: Shared.DesktopStyle.space2
         Repeater {
             model: root.minimized
             Rectangle {
                 id: tile
                 required property var modelData
                 width: Shared.DesktopStyle.px(180); height: Shared.DesktopStyle.px(44)
-                radius: Shared.DesktopStyle.radiusControl
+                radius: Shared.DesktopStyle.radiusSmall
                 color: tileMouse.containsMouse ? Colors.selection : Colors.lightBackground
                 border.width: 1; border.color: Colors.selection
                 Accessible.role: Accessible.Button; Accessible.name: "Restore " + (Hypr.title(modelData) || modelData.class)
                 RowLayout {
-                    anchors { fill: parent; leftMargin: Shared.DesktopStyle.px(10); rightMargin: Shared.DesktopStyle.px(10) }
-                    spacing: Shared.DesktopStyle.px(8)
+                    anchors { fill: parent; leftMargin: Shared.DesktopStyle.space3; rightMargin: Shared.DesktopStyle.space3 }
+                    spacing: Shared.DesktopStyle.space2
                     ApplicationIcon { appClass: tile.modelData.class; iconSize: Shared.DesktopStyle.px(20); glyphColor: Colors.accent }
                     UiLabel { Layout.fillWidth: true; text: Hypr.title(tile.modelData) || tile.modelData.class; elide: Text.ElideRight; font.pixelSize: Shared.DesktopStyle.px(12) }
                 }

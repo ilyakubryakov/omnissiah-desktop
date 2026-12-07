@@ -32,18 +32,17 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         ColumnLayout {
-            Layout.fillWidth: true; spacing: Shared.DesktopStyle.spaceUnit
-            UiLabel { text: "CALENDAR"; font.pixelSize: Shared.DesktopStyle.px(10); font.letterSpacing: Shared.DesktopStyle.px(2); color: Colors.accent }
+            Layout.fillWidth: true; spacing: Shared.DesktopStyle.space1
             UiLabel { text: Qt.formatDateTime(root.month, "MMMM yyyy"); font.pixelSize: Shared.DesktopStyle.px(20); font.weight: Font.DemiBold }
         }
-        UiButton { text: "‹"; Accessible.name: "Previous month"; onClicked: root.offset-- }
-        UiButton { text: "›"; Accessible.name: "Next month"; onClicked: root.offset++ }
+        UiButton { subtle: true; glyph: "\u{F0141}"; Accessible.name: "Previous month"; onClicked: root.offset-- }
+        UiButton { subtle: true; glyph: "\u{F0142}"; Accessible.name: "Next month"; onClicked: root.offset++ }
     }
     GridLayout {
         id: grid
         Layout.fillWidth: true
         Layout.preferredHeight: Shared.DesktopStyle.px(276)
-        columns: 7; rowSpacing: Shared.DesktopStyle.spaceUnit; columnSpacing: Shared.DesktopStyle.spaceUnit
+        columns: 7; rowSpacing: Shared.DesktopStyle.space1; columnSpacing: Shared.DesktopStyle.space1
         transform: Translate { id: slide }
         NumberAnimation { id: flip; target: slide; property: "x"; to: 0; duration: Shared.DesktopStyle.normal; easing.type: Easing.OutCubic }
         NumberAnimation { id: fade; target: grid; property: "opacity"; from: 0.4; to: 1; duration: Shared.DesktopStyle.normal }
@@ -83,8 +82,8 @@ ColumnLayout {
                     font.pixelSize: Shared.DesktopStyle.px(13)
                 }
                 Rectangle {
-                    anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: Shared.DesktopStyle.spaceUnit
-                    width: Shared.DesktopStyle.px(3); height: Shared.DesktopStyle.px(3); radius: Shared.DesktopStyle.px(3) / 2
+                    anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: Shared.DesktopStyle.space1
+                    width: Shared.DesktopStyle.px(3); height: Shared.DesktopStyle.px(3); radius: width / 2
                     visible: day.holidays.length > 0 || day.eventCount > 0
                     color: day.selected ? Colors.background : day.eventCount > 0 ? Colors.cyan : Colors.yellow
                 }
@@ -92,11 +91,11 @@ ColumnLayout {
             }
         }
     }
-    UiButton { text: "Manage calendars"; glyph: "\u{F073}"; Layout.fillWidth: true; onClicked: root.accountsRequested() }
+    UiButton { text: "Manage calendars"; glyph: "\u{F00ED}"; Layout.fillWidth: true; onClicked: root.accountsRequested() }
     Rectangle { Layout.fillWidth: true; height: 1; color: Colors.selection }
     RowLayout {
         Layout.fillWidth: true
-        UiLabel { Layout.fillWidth: true; text: Qt.formatDate(root.selectedDate, "ddd, d MMM"); font.pixelSize: Shared.DesktopStyle.px(14); font.weight: Font.DemiBold }
+        UiLabel { Layout.fillWidth: true; text: Qt.formatDate(root.selectedDate, "ddd, d MMM"); font.pixelSize: Shared.DesktopStyle.textLabel; font.weight: Font.DemiBold }
         UiButton { text: "Today"; onClicked: root.reset() }
     }
     UiLabel {
@@ -117,7 +116,7 @@ ColumnLayout {
         ColumnLayout {
             id: eventList
             width: eventScroll.availableWidth - Shared.DesktopStyle.px(10)
-            spacing: Shared.DesktopStyle.spaceUnit * 2
+            spacing: Shared.DesktopStyle.space2
             Repeater {
                 model: root.selectedEvents
                 EventCard { required property var modelData; Layout.fillWidth: true; event: modelData; now: root.today.getTime() }

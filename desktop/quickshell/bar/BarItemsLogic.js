@@ -3,10 +3,18 @@
 var GROUPS = ["launchers", "status"]
 var DEFAULTS = {
     launchers: ["applications", "notebook"],
-    status: ["tray", "network", "battery", "recording", "awake", "capture",
-             "microphone", "notifications", "volume", "clock", "controls"]
+    status: ["tray", "recording", "awake", "capture", "network", "battery",
+             "microphone", "volume", "notifications", "clock", "controls"]
 }
 var APPLETS = DEFAULTS.launchers.concat(DEFAULTS.status)
+
+function powerChipPlaced(layouts, role, isDock) { return stationGroupPlaced(layouts, role, isDock) }
+
+function stationGroupPlaced(layouts, role, isDock) {
+    if (isDock) return true
+    var layout = (layouts || {})[role || "primary"] || {}
+    return ["top", "bottom"].some(function (edge) { return (layout[edge] || []).indexOf("metrics") >= 0 })
+}
 
 function isApp(token) { return typeof token === "string" && token.indexOf("app:") === 0 }
 

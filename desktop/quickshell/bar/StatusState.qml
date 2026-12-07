@@ -2,6 +2,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../shared" as Shared
 
 Singleton {
     id: root
@@ -18,12 +19,13 @@ Singleton {
         }
     }
     Timer {
-        interval: root.recording ? 2000 : 5000
-        running: true; repeat: true; triggeredOnStart: true
-        onTriggered: {
-            if (!recorder.running) recorder.running = true
-            if (!awakeProbe.running) awakeProbe.running = true
-        }
+        interval: root.recording ? 2000 : 15000
+        running: Shared.PowerState.screenOn; repeat: true; triggeredOnStart: true
+        onTriggered: if (!recorder.running) recorder.running = true
+    }
+    Timer {
+        interval: 15000; running: Shared.PowerState.screenOn; repeat: true; triggeredOnStart: true
+        onTriggered: if (!awakeProbe.running) awakeProbe.running = true
     }
     Connections { target: DesktopData; function onActionDone(name) { if (!awakeProbe.running) awakeProbe.running = true } }
     Process {

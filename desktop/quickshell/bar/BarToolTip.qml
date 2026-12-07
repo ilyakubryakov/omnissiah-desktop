@@ -32,8 +32,8 @@ PopupWindow {
         anchors.fill: parent
         radius: Shared.DesktopStyle.radiusSmall
         color: Colors.background
-        border.width: 1
-        border.color: Colors.lightBackground
+        border.width: Shared.DesktopStyle.stroke
+        border.color: Colors.outline
     }
     Text { id: measure; visible: false; text: tip.text; textFormat: Text.PlainText; font.family: Colors.textFont; font.pixelSize: Colors.fontSize }
     Text {

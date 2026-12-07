@@ -17,7 +17,7 @@ Singleton {
         const [latitude, longitude] = location.split(",")
         return "https://api.open-meteo.com/v1/forecast?latitude=" + latitude + "&longitude=" + longitude
             + "&current=temperature_2m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability,wind_speed_10m,is_day"
-            + "&daily=sunrise,sunset&timezone=auto&forecast_days=2&wind_speed_unit=ms"
+            + "&daily=sunrise,sunset,weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=4&wind_speed_unit=ms"
     }
     function coordinates(value) {
         const parts = value.split(",").map(part => part.trim())
@@ -77,7 +77,9 @@ Singleton {
                     const hourly = d.hourly.time.map((time, i) => ({time,
                         temp: value("temperature_2m", i), code: value("weather_code", i), day: value("is_day", i),
                         rain: value("precipitation_probability", i), wind: value("wind_speed_10m", i)}))
-                    const daily = (d.daily?.sunrise || []).map((sunrise, i) => ({sunrise, sunset: d.daily.sunset?.[i]}))
+                    const daily = (d.daily?.sunrise || []).map((sunrise, i) => ({date: d.daily.time?.[i], sunrise, sunset: d.daily.sunset?.[i],
+                        code: d.daily.weather_code?.[i], tempMax: d.daily.temperature_2m_max?.[i], tempMin: d.daily.temperature_2m_min?.[i],
+                        precipProb: d.daily.precipitation_probability_max?.[i]}))
                     const current = {time: d.current.time, temp: d.current.temperature_2m,
                         code: d.current.weather_code, day: d.current.is_day}
                     root.clock = Date.now()

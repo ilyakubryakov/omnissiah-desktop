@@ -28,7 +28,29 @@ Singleton {
             .concat(all.filter(Logic.isMinimized).sort((a, b) => Logic.rank(a, order) - Logic.rank(b, order)))
     }
     function isUrgent(id) { return minimizedOf(id).some(c => urgent[c.address]) }
-    function badge(id) { return Logic.badge(id, unread) }
+    property var seen: ({})
+    property string focusedClass: ""
+    readonly property int started: Math.floor(Date.now() / 1000)
+    readonly property var pending: (DesktopData.notifications.current || [])
+        .concat((DesktopData.notifications.history || []).filter(n => n.time > 0))
+    function badge(id) {
+        if (Logic.unreadKey(id) !== "") return Logic.badge(id, unread, false)
+        const focused = !!Hypr.active && !!Hypr.active.address && Logic.matches(id, Hypr.active, AppIcons.apps)
+        const notified = !focused && Logic.notifiedAt(id, AppIcons.apps, pending, started + 1)
+            >= Logic.seenAt(id, AppIcons.apps, seen, started + 1)
+        return Logic.badge(id, unread, notified)
+    }
+    function noteFocus() {
+        const cls = Logic.className(Hypr.active)
+        if (cls === focusedClass) return
+        const next = Object.assign({}, seen), now = Math.floor(Date.now() / 1000)
+        if (focusedClass) next[focusedClass] = now
+        if (cls) next[cls] = now
+        focusedClass = cls
+        seen = next
+    }
+    Connections { target: Hypr; function onActiveChanged() { root.noteFocus() } }
+    Component.onCompleted: noteFocus()
     function title(c) { return Hypr.title(c) || c["class"] || "Window" }
 
     function lua(call, address) {
@@ -62,7 +84,7 @@ Singleton {
     FileView {
         id: unreadFile
         property bool ok: false
-        path: Quickshell.env("HOME") + "/.cache/comms-unread.json"
+        path: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/comms-unread.json"
         watchChanges: true; printErrors: false
         onFileChanged: reload()
         onLoaded: { try { root.unread = JSON.parse(text()); ok = true } catch (_) {} }

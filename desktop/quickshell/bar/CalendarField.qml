@@ -8,7 +8,7 @@ TextField {
     selectionColor: Colors.selection
     selectedTextColor: Colors.foreground
     font.family: Colors.textFont
-    font.pixelSize: Shared.DesktopStyle.px(14)
+    font.pixelSize: Shared.DesktopStyle.fontSize
     padding: Shared.DesktopStyle.controlPadding
     selectByMouse: true
     background: Rectangle {

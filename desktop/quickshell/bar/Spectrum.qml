@@ -4,15 +4,18 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Mpris
 import "../shared" as Shared
+import "DockLogic.js" as Dock
 
 Singleton {
     id: root
     readonly property int count: 14
     property var levels: []
     readonly property bool running: cava.running
-    readonly property bool wanted: PanelBriefing.player !== null
+    readonly property bool wanted: MusicViz.available && PanelBriefing.player !== null
         && PanelBriefing.player.playbackState === MprisPlaybackState.Playing
-        && !PanelBriefing.preferBriefing && !Shared.DesktopStyle.fullscreen
+        && (ShellLayout.isDock
+            ? Shared.PowerState.screenOn && Quickshell.screens.some(s => !Dock.isMonitorFullscreen(Hypr.clients, Hypr.monitors, s.name))
+            : !Shared.DesktopStyle.fullscreen)
     Process {
         id: cava
         running: root.wanted

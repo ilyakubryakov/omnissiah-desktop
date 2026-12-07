@@ -2,6 +2,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../shared" as Shared
 
 Singleton {
     id: root
@@ -12,9 +13,9 @@ Singleton {
     readonly property bool clipsWanted: clipboardOpen || open && page === "clipboard"
     property bool notificationsOpen: false
     signal notificationsRequested()
-    onOpenChanged: open ? markSeen() : cleanupDelay.restart()
-    onPageChanged: markSeen()
-    function markSeen() { if (open && page === "notifications") act("mark-seen") }
+    signal notificationSettingsRequested(string target)
+    signal notificationsToggleRequested()
+    onOpenChanged: if (!open) cleanupDelay.restart()
     property var appearance: ({ palettes: [], wallpaper: {}, schedule: {} })
     property bool wallpapersOpen: false
     property string wallpaperSlot: "shared"
@@ -30,15 +31,11 @@ Singleton {
     readonly property string networkManagement: network.manager === "systemd-networkd" ? "Managed by systemd-networkd"
         : network.manager === "system" ? "Use your system network settings" : "Network settings unavailable"
     onNetworkManagerChanged: if (networkOpen) readWifi()
-    readonly property var vpnProfiles: controls.vpns || []
-    readonly property var activeVpns: vpnProfiles.filter(c => c.active === "yes")
-    readonly property string vpnStatus: controls.vpns === null ? "Unavailable" : activeVpns.length ? activeVpns.map(c => c.name).join(", ") : vpnProfiles.length ? "Disconnected" : "No profiles"
-    readonly property var tailscale: controls.tailscale || ({ state: "Loading", online: false, ips: [] })
-    readonly property string tailscaleStatus: tailscale.online ? "Connected · " + (tailscale.ips || []).filter(ip => !ip.includes(":")).join(", ") : ({Loading:"Loading", NeedsLogin:"Sign-in required", NeedsMachineAuth:"Device approval required", Stopped:"Disconnected", Starting:"Connecting", Running:"Offline", NoState:"Starting", Unavailable:"Service unavailable"})[tailscale.state] || "Unavailable"
     property var notifications: ({ current: [], history: [] })
     property var clips: []
     property string error: ""
-    readonly property bool busy: action.running
+    property var actionQueue: []
+    readonly property bool busy: action.running || actionQueue.length > 0
     readonly property int notificationCount: notifications.current.length
     readonly property int unreadCount: notifications.unread || 0
     readonly property string helper: "oninix-desktop"
@@ -78,8 +75,8 @@ Singleton {
         askSsid = ""; wifiError = ""
         if (networkOpen) { readWifi(); if (wifi.enabled) scanWifi() }
     }
-    function readWifi() { if (networkManager && !wifiRead.running) wifiRead.running = true }
-    function scanWifi() { if (!networkManager) return; scanning = true; act("wifi-scan"); scanDone.restart() }
+    function readWifi() { if (!wifiRead.running) wifiRead.running = true }
+    function scanWifi() { scanning = true; act("wifi-scan"); scanDone.restart() }
     function connectWifi(ssid, password) {
         if (wifiJoin.running) return
         wifiError = ""; askSsid = ""
@@ -87,7 +84,7 @@ Singleton {
         wifiJoin.command = [helper, "wifi-connect", ssid]
         wifiJoin.running = true
     }
-    Timer { interval: 5000; running: root.networkOpen && root.askSsid === ""; repeat: true; onTriggered: root.readWifi() }
+    Timer { interval: 5000; running: Shared.PowerState.screenOn && root.networkOpen && root.askSsid === ""; repeat: true; onTriggered: root.readWifi() }
     Timer { id: scanDone; interval: 6000; onTriggered: { root.scanning = false; root.readWifi() } }
     Process {
         id: wifiRead; command: [root.helper, "data", "wifi"]
@@ -110,10 +107,10 @@ Singleton {
     }
 
     property var settings: ({})
-    readonly property bool settingsOpen: open && page === "controls" && ["devices", "session", "system", "power"].includes(controlTab)
+    readonly property bool settingsOpen: open && page === "controls" && ["devices", "session", "system", "power", "displays"].includes(controlTab)
     onSettingsOpenChanged: if (settingsOpen) readSettings()
     function readSettings() { if (!settingsRead.running) settingsRead.running = true }
-    Timer { interval: 15000; running: root.settingsOpen; repeat: true; onTriggered: root.readSettings() }
+    Timer { interval: 15000; running: Shared.PowerState.screenOn && root.settingsOpen; repeat: true; onTriggered: root.readSettings() }
     Process {
         id: settingsRead; command: [root.helper, "data", "settings"]
         stdout: StdioCollector { onStreamFinished: {
@@ -128,9 +125,7 @@ Singleton {
     readonly property bool displaysOpen: open && page === "controls" && controlTab === "displays"
     readonly property bool displayPending: displays.pending !== null && displays.pending !== undefined
     readonly property bool displayBusy: displayAct.running
-    property int displayRevertLeft: 0
     signal displaysApplied()
-    onDisplaysChanged: displayRevertLeft = displays.pending || 0
     onDisplaysOpenChanged: if (displaysOpen) readDisplays()
     function readDisplays() { if (!displayRead.running) displayRead.running = true }
     function displayCommand(args, input) {
@@ -141,8 +136,7 @@ Singleton {
         displayAct.command = [displayHelper].concat(args)
         displayAct.running = true
     }
-    Timer { interval: 3000; running: root.displaysOpen || root.displayPending; repeat: true; onTriggered: root.readDisplays() }
-    Timer { interval: 1000; running: root.displayRevertLeft > 0; repeat: true; onTriggered: root.displayRevertLeft-- }
+    Timer { interval: 3000; running: (Shared.PowerState.screenOn && root.displaysOpen) || root.displayPending; repeat: true; onTriggered: root.readDisplays() }
     Process {
         id: displayRead; command: [root.displayHelper, "data"]
         stdout: StdioCollector { onStreamFinished: {
@@ -163,29 +157,48 @@ Singleton {
         onExited: root.readDisplays()
     }
 
-    function readNotifications() { if (!notificationRead.running) notificationRead.running = true }
+    property string notificationSnapshot: ""
+    function acceptNotifications(text) {
+        if (text === notificationSnapshot) return
+        notificationSnapshot = text
+        const d = parse(text)
+        notifications = d.error ? { current: [], history: [], error: d.error } : d
+    }
+    function readNotifications() {
+        if (notificationRead.running) return
+        const suggestions = notificationsOpen || (open && page === "notifications")
+        notificationRead.withSuggestions = suggestions
+        notificationRead.command = [helper, "data", "notifications"].concat(suggestions ? ["--suggestions"] : [])
+        notificationRead.running = true
+    }
     function refresh() {
+        if (open && page === "notifications") readNotifications()
         if (networkOpen) readWifi()
         if (settingsOpen) readSettings()
         if (wallpapersOpen || open && page === "appearance") readAppearance()
         if (!controlRead.running) controlRead.running = true
-        if (!notificationRead.running) notificationRead.running = true
+        readNotifications()
         if (clipsWanted && !clipRead.running) clipRead.running = true
     }
     function act(name, args) {
-        if (action.running) return
-        error = ""; action.name = name
-        action.command = [helper, name].concat(args || [])
+        actionQueue = actionQueue.concat([[helper, name].concat(args || [])])
+        runNextAction()
+    }
+    function runNextAction() {
+        if (action.running || !actionQueue.length) return
+        action.command = actionQueue[0]
+        action.name = actionQueue[0][1]
+        error = ""
         action.running = true
+        actionQueue = actionQueue.slice(1)
     }
     function parse(text) {
         try { return JSON.parse(text) } catch (e) { return { error: "Service unavailable" } }
     }
     Component.onCompleted: refresh()
-    Timer { interval: root.open || root.notificationsOpen ? 5000 : 15000; running: true; repeat: true; onTriggered: {
-        if (!notificationRead.running) notificationRead.running = true
-    } }
-    Timer { interval: root.open || root.notificationsOpen ? 5000 : 15000; running: true; repeat: true; onTriggered: {
+    readonly property int pollInterval: open || notificationsOpen ? 5000 : Shared.PowerState.onBattery ? 60000 : 15000
+    Timer { interval: root.pollInterval; running: Shared.PowerState.screenOn; repeat: true; triggeredOnStart: true; onTriggered: root.readNotifications() }
+    Timer { interval: root.pollInterval; running: Shared.PowerState.screenOn; repeat: true; triggeredOnStart: true; onTriggered: {
         if (!controlRead.running) controlRead.running = true
     } }
     Process {
@@ -206,11 +219,10 @@ Singleton {
         } }
     }
     Process {
-        id: notificationRead; command: [root.helper, "data", "notifications"]
-        stdout: StdioCollector { onStreamFinished: {
-            const d = root.parse(text)
-            root.notifications = d.error ? { current: [], history: [], error: d.error } : d
-        } }
+        id: notificationRead
+        property bool withSuggestions: false
+        stdout: StdioCollector { onStreamFinished: root.acceptNotifications(text) }
+        onExited: if ((root.notificationsOpen || (root.open && root.page === "notifications")) && !withSuggestions) Qt.callLater(root.readNotifications)
     }
     Process {
         id: clipRead; command: [root.helper, "data", "clipboard"]
@@ -237,5 +249,6 @@ Singleton {
             else root.actionDone(action.name)
         } }
         onExited: root.refresh()
+        onRunningChanged: if (!running) Qt.callLater(root.runNextAction)
     }
 }

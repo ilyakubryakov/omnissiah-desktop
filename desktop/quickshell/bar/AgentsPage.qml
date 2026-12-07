@@ -1,0 +1,142 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Layouts
+import Quickshell
+import Quickshell.Io
+import "../shared" as Shared
+import "AgentsLogic.js" as Logic
+
+ColumnLayout {
+    id: root
+    spacing: Shared.DesktopStyle.space4
+    property var status: null
+    property string error: ""
+    property string pending: ""
+    property string confirm: ""
+    readonly property var accounts: status?.accounts || []
+    readonly property var local: PanelBriefing.provider("ollama")
+
+    function refresh() {
+        if (!reader.running && !writer.running) reader.running = true
+    }
+    function login(id) {
+        if (id !== "claude" && id !== "codex") return
+        confirm = ""
+        Quickshell.execDetached(["oninix-app", "kitty", "--hold", "--title", "Sign in to " + id,
+            "-e"].concat(id === "codex" ? ["codex", "login"] : ["claude", "auth", "login"]))
+    }
+    function choose(id) {
+        if (writer.running || reader.running || pending || id === status?.agent) return
+        pending = id
+        error = ""
+        writer.running = true
+    }
+    Component.onCompleted: {
+        refresh()
+        PanelBriefing.watch("ai", root, true)
+    }
+    Component.onDestruction: PanelBriefing.watch("ai", root, false)
+
+    Process {
+        id: reader
+        command: ["oninix-spirit", "status"]
+        stdout: StdioCollector { id: statusReply }
+        onExited: code => {
+            const next = code === 0 ? Logic.readStatus(statusReply.text) : null
+            if (next) root.status = next
+            if (!next) root.error = "Could not read agent status."
+            else if (root.pending && root.pending !== next.agent) root.error = "The default agent did not change."
+            else root.error = ""
+            root.pending = ""
+        }
+    }
+    Process {
+        id: writer
+        command: ["oninix-spirit", "use", root.pending]
+        onExited: code => {
+            if (code !== 0) {
+                root.pending = ""
+                root.error = "Could not change the default agent."
+            } else Qt.callLater(root.refresh)
+        }
+    }
+
+    SettingsGroup {
+        title: "Accounts"
+        footer: root.error || "After finishing sign-in in the terminal, select Check again."
+        Repeater {
+            model: root.accounts
+            SettingsRow {
+                id: account
+                required property var modelData
+                title: modelData.name
+                subtitle: Logic.accountStatus(modelData)
+                UiButton {
+                    text: root.confirm === account.modelData.id ? "Confirm sign-in"
+                        : account.modelData.signedIn ? "Sign in again…" : "Sign in…"
+                    enabled: account.modelData.installed
+                    onClicked: {
+                        const id = account.modelData.id
+                        if (root.confirm === id || !Logic.needsConfirm(account.modelData)) root.login(id)
+                        else root.confirm = id
+                    }
+                }
+                UiButton {
+                    visible: root.confirm === account.modelData.id
+                    text: "Cancel"
+                    onClicked: root.confirm = ""
+                }
+            }
+        }
+        SettingsRow {
+            title: "Account status"
+            UiButton {
+                text: reader.running ? "Checking…" : "Check again"
+                enabled: !reader.running && !writer.running
+                onClicked: root.refresh()
+            }
+        }
+    }
+    SettingsGroup {
+        title: "Default agent"
+        footer: "The machine spirit uses this agent for system changes."
+        SettingsRow {
+            title: "Machine spirit"
+            Segmented {
+                model: root.accounts.filter(account => account.installed).map(account => ({id: account.id, title: account.name}))
+                current: root.status?.agent || ""
+                enabled: !reader.running && !writer.running && root.pending === ""
+                onChosen: id => root.choose(id)
+            }
+        }
+    }
+
+    SettingsGroup {
+        title: "Budget"
+        footer: "Usage is read from existing sign-ins. Unavailable or stale data is not treated as zero."
+        Repeater {
+            model: root.accounts.filter(account => account.installed)
+            SettingsRow {
+                id: budget
+                required property var modelData
+                readonly property var windows: Logic.quotaWindows(PanelBriefing.usage, modelData.id)
+                title: modelData.name
+                subtitle: windows.length ? windows.map(w => PanelBriefing.period(w.windowMinutes) + " · " + Math.round(w.usedPercent) + "% used").join("  /  ")
+                    : PanelBriefing.provider(modelData.id).error || "Usage unavailable"
+                StatMeter {
+                    visible: budget.windows.length > 0
+                    label: "Used"
+                    value: budget.windows.reduce((maximum, window) => Math.max(maximum, window.usedPercent), 0)
+                    tone: value >= 95 ? Colors.statusUrgent : value >= 80 ? Colors.statusWarning : Colors.accent
+                }
+            }
+        }
+    }
+    SettingsGroup {
+        title: "Local models"
+        SettingsRow {
+            title: "Ollama"
+            subtitle: root.local.note || root.local.error || "No local model status available"
+        }
+    }
+}

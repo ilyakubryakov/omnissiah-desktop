@@ -7,11 +7,11 @@ ColumnLayout {
     id: root
     property bool visibleNow: false
     readonly property var prefs: DictationData.settings
-    spacing: Shared.DesktopStyle.px(10)
+    spacing: Shared.DesktopStyle.space3
     onVisibleNowChanged: if (visibleNow) DictationData.call({op:"devices"})
-    Rectangle { Layout.fillWidth: true; height: 1; color: Colors.selection; Layout.topMargin: Shared.DesktopStyle.px(10) }
+    Rectangle { Layout.fillWidth: true; height: 1; color: Colors.selection; Layout.topMargin: Shared.DesktopStyle.space3 }
     UiLabel { text: "Hold-to-talk dictation"; font.bold: true }
-    UiLabel { text: "Hold Right Alt, speak, then release it. Text goes into the focused field. Win+Alt+Esc cancels. Up to 90 seconds per phrase. No Enter is sent and your clipboard stays unchanged."; Layout.fillWidth: true; color: Colors.dim; font.pixelSize: Shared.DesktopStyle.px(12) }
+    UiLabel { text: "Hold Right Alt, speak, then release it. Text goes into the focused field. Super+Alt+Esc cancels. Up to 90 seconds per phrase. No Enter is sent and your clipboard stays unchanged."; Layout.fillWidth: true; color: Colors.dim; font.pixelSize: Shared.DesktopStyle.px(12) }
     UiComboBox {
         Layout.fillWidth: true; model: ["Whisper Base · laptop CPU", "Whisper Turbo · best on GPU"]
         currentIndex: root.prefs.model === "turbo" ? 1 : 0
@@ -34,7 +34,7 @@ ColumnLayout {
         id: vocabulary
         Layout.fillWidth: true; maximumLength: 600
         text: root.prefs.vocabulary || ""
-        placeholderText: "Names and terms, comma separated: Balancy, Quickshell, REAPER"
+        placeholderText: "Names and terms, comma separated: OniNix, Quickshell"
         onEditingFinished: if (text !== (root.prefs.vocabulary || "")) DictationData.setting("vocabulary", text)
     }
     UiLabel { text: "Improves spelling of names and jargon in dictation and meeting transcripts. Stays on this computer."; Layout.fillWidth: true; color: Colors.dim; font.pixelSize: Shared.DesktopStyle.px(12) }

@@ -16,7 +16,7 @@ ColumnLayout {
     readonly property var microphones: MeetingsData.devices.filter(d => d.kind === "mic")
     readonly property var prefs: MeetingsData.settings
     readonly property var active: MeetingsData.active
-    spacing: Shared.DesktopStyle.px(10)
+    spacing: Shared.DesktopStyle.space3
     function chosen(nodes, name) { return nodes.find(n => n.name === name) || nodes.find(n => n.default) || nodes[0] || {} }
     onVisibleNowChanged: MeetingsData.opened = visibleNow
     Component.onCompleted: MeetingsData.opened = visibleNow
@@ -35,7 +35,7 @@ ColumnLayout {
             spacing: Shared.DesktopStyle.cardSpacing
             ColumnLayout {
                 visible: root.configure && !root.reviewing
-                Layout.fillWidth: true; spacing: Shared.DesktopStyle.px(10)
+                Layout.fillWidth: true; spacing: Shared.DesktopStyle.space3
                 UiLabel { text: "Local speech recognition"; font.bold: true }
                 UiComboBox {
                     Layout.fillWidth: true; model: ["Whisper Turbo · best on GPU · 574 MB", "Whisper Base · laptop CPU · 148 MB"]
@@ -71,7 +71,7 @@ ColumnLayout {
             }
             ColumnLayout {
                 visible: !root.configure && !root.reviewing
-                Layout.fillWidth: true; spacing: Shared.DesktopStyle.px(10)
+                Layout.fillWidth: true; spacing: Shared.DesktopStyle.space3
                 CalendarField { id: title; Layout.fillWidth: true; placeholderText: "Meeting title (optional)"; maximumLength: 180; enabled: !root.active }
                 UiComboBox {
                     Layout.fillWidth: true; enabled: !root.active
@@ -94,7 +94,7 @@ ColumnLayout {
                     visible: !!root.active; Layout.fillWidth: true; implicitHeight: captureInfo.implicitHeight + Shared.DesktopStyle.px(24)
                     color: Colors.lightBackground; radius: Shared.DesktopStyle.radiusSmall; border.color: Colors.accent; border.width: 1
                     ColumnLayout {
-                        id: captureInfo; anchors { left: parent.left; right: parent.right; top: parent.top; margins: Shared.DesktopStyle.px(12) }
+                        id: captureInfo; anchors { left: parent.left; right: parent.right; top: parent.top; margins: Shared.DesktopStyle.space3 }
                         UiLabel { text: (root.active?.state === "paused" ? "Paused · " : "Recording · ") + MeetingsData.clock(root.active?.elapsed); color: Colors.accent; font.pixelSize: Shared.DesktopStyle.px(24); Layout.fillWidth: true }
                         Repeater {
                             model: ["output", "mic"]
@@ -104,8 +104,8 @@ ColumnLayout {
                                 Layout.fillWidth: true
                                 UiLabel { text: modelData === "output" ? "Meeting" : "You"; Layout.preferredWidth: Shared.DesktopStyle.px(64); font.pixelSize: Shared.DesktopStyle.px(12) }
                                 Rectangle {
-                                    Layout.fillWidth: true; height: Shared.DesktopStyle.px(5); radius: Shared.DesktopStyle.px(2); color: Colors.selection
-                                    Rectangle { width: parent.width * (root.active?.levels?.[modelData] || 0); height: parent.height; radius: Shared.DesktopStyle.px(2); color: Colors.accent; Behavior on width { NumberAnimation { duration: 200 } } }
+                                    Layout.fillWidth: true; height: Shared.DesktopStyle.px(5); radius: Shared.DesktopStyle.radiusBadge; color: Colors.selection
+                                    Rectangle { width: parent.width * (root.active?.levels?.[modelData] || 0); height: parent.height; radius: Shared.DesktopStyle.radiusBadge; color: Colors.accent; Behavior on width { NumberAnimation { duration: 200 } } }
                                 }
                             }
                         }
@@ -116,7 +116,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     UiButton {
                         text: !root.active ? "Record" : root.active.state === "paused" ? "Resume" : "Pause"
-                        glyph: root.active?.state === "recording" ? "\u{F04C}" : "\u{F111}"
+                        glyph: root.active?.state === "recording" ? "\u{F03E4}" : "\u{F044A}"
                         selected: true; enabled: !MeetingsData.busy && root.outputs.length > 0
                         onClicked: {
                             if (root.active) MeetingsData.call({op:root.active.state === "paused" ? "resume" : "pause", id:root.active.id})
@@ -125,7 +125,7 @@ ColumnLayout {
                     }
                     UiButton { visible: !!root.active; text: "Stop & process"; enabled: !MeetingsData.busy; onClicked: MeetingsData.call({op:"stop", id:root.active.id}) }
                 }
-                UiLabel { text: "Recent recordings"; font.bold: true; Layout.topMargin: Shared.DesktopStyle.spaceUnit * 2 }
+                UiLabel { text: "Recent recordings"; font.bold: true; Layout.topMargin: Shared.DesktopStyle.space2 }
                 UiLabel { visible: MeetingsData.history.length === 0; text: "Your recordings, transcripts and notes will appear here."; Layout.fillWidth: true; color: Colors.dim }
                 Repeater {
                     model: MeetingsData.history
@@ -135,13 +135,13 @@ ColumnLayout {
                         Layout.fillWidth: true; implicitHeight: details.implicitHeight + Shared.DesktopStyle.px(24)
                         radius: Shared.DesktopStyle.radiusSmall; color: Colors.lightBackground
                         ColumnLayout {
-                            id: details; anchors { left: parent.left; right: parent.right; top: parent.top; margins: Shared.DesktopStyle.px(12) }
-                            spacing: Shared.DesktopStyle.spaceUnit * 2
+                            id: details; anchors { left: parent.left; right: parent.right; top: parent.top; margins: Shared.DesktopStyle.space3 }
+                            spacing: Shared.DesktopStyle.space2
                             UiLabel { text: card.modelData.title; font.bold: true; Layout.fillWidth: true }
                             UiLabel { text: card.modelData.state + " · " + MeetingsData.clock(card.modelData.duration) + (card.modelData.progress ? "\n" + card.modelData.progress : ""); color: Colors.dim; font.pixelSize: Shared.DesktopStyle.px(12); Layout.fillWidth: true }
                             UiLabel { visible: !!card.modelData.error; text: card.modelData.error || ""; color: Colors.yellow; font.pixelSize: Shared.DesktopStyle.px(12); Layout.fillWidth: true }
                             Flow {
-                                Layout.fillWidth: true; spacing: Shared.DesktopStyle.px(6)
+                                Layout.fillWidth: true; spacing: Shared.DesktopStyle.space2
                                 UiButton { text: "Review"; visible: ["ready", "interrupted"].includes(card.modelData.state); onClicked: { MeetingsData.detail = ({}); MeetingsData.call({op:"detail", id:card.modelData.id}); root.reviewing = true } }
                                 UiButton { text: "Retry"; visible: ["ready", "interrupted"].includes(card.modelData.state); onClicked: MeetingsData.call({op:"retry", id:card.modelData.id}) }
                                 UiButton { text: "Cancel"; visible: ["queued", "transcribing", "summarizing"].includes(card.modelData.state); onClicked: MeetingsData.call({op:"cancel", id:card.modelData.id}) }
@@ -162,7 +162,7 @@ ColumnLayout {
                 }
             }
             ColumnLayout {
-                visible: root.reviewing; Layout.fillWidth: true; spacing: Shared.DesktopStyle.px(10)
+                visible: root.reviewing; Layout.fillWidth: true; spacing: Shared.DesktopStyle.space3
                 UiLabel { text: MeetingsData.detail.title || "Loading…"; font.bold: true; Layout.fillWidth: true }
                 UiLabel { text: MeetingsData.detail.summary?.summary || "Original transcript"; Layout.fillWidth: true; font.pixelSize: Shared.DesktopStyle.px(13) }
                 Repeater {

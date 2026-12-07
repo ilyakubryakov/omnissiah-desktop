@@ -2,25 +2,26 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Quickshell
 import "../shared" as Shared
 
 ColumnLayout {
     id: root
-    spacing: Shared.DesktopStyle.px(20)
+    spacing: Shared.DesktopStyle.space6
     readonly property var appearance: DesktopData.appearance
     property string section: "themes"
     property string themeTab: "palette"
     property string panelTab: "layout"
     property string wallpaperVariant: ""
     readonly property bool liveWallpaperAvailable: LiveWallpaperData.servicePresent
-    readonly property bool liveWallpaperView: liveWallpaperAvailable
-        && (LiveWallpaperData.open || LiveWallpaperData.status.mode === "live")
+    readonly property bool liveWallpaperView: liveWallpaperAvailable && (LiveWallpaperData.open || LiveWallpaperData.status.mode === "live")
     readonly property string liveWallpaperId: liveWallpaperView && LiveWallpaperData.status.mode === "live"
         ? LiveWallpaperData.status.item?.id || "" : ""
     readonly property var livePlacement: LiveWallpaperData.status.item?.placement
     readonly property bool showLivePlacement: !!liveWallpaperId && !!livePlacement
     readonly property var wallpaper: appearance.wallpaper || ({})
     readonly property var desktop: appearance.desktop || ({})
+    readonly property string effects: desktop.effects || (Quickshell.env("ONINIX_HYPR_EFFECTS") === "omarchy" ? "omarchy" : "classic")
     readonly property string activeVariant: (appearance.palettes.find(p => p.id === appearance.schedule.palette) || {}).mode || "dark"
     readonly property string targetSlot: wallpaper.mode === "variant" ? (wallpaperVariant || activeVariant) : "shared"
     readonly property string selectedWallpaper: wallpaper[targetSlot] || wallpaper.shared || ""
@@ -36,10 +37,15 @@ ColumnLayout {
         "Saved looks": ["themeTab", "looks"],
         "Panel size": ["panelTab", "look"], "Panel opacity": ["panelTab", "look"], "Rounded corners": ["panelTab", "look"],
         "Panel shape": ["panelTab", "look"], "Group colors": ["panelTab", "look"], "Button accents": ["panelTab", "look"],
-        "Windows & motion": ["panelTab", "windows"], "Between tiled windows": ["panelTab", "windows"],
+        "Dock visibility": ["panelTab", "layout"], "Dock icons": ["panelTab", "layout"], "Dock magnification": ["panelTab", "layout"],
+        "Position": ["panelTab", "layout"],
+        "Top bar style": ["panelTab", "look"], "Frosted glass popups": ["panelTab", "look"],
+        "Compositor effects": ["panelTab", "windows"], "Hyprland effects": ["panelTab", "windows"],
+        "Windows & motion": ["panelTab", "windows"], "Panel corners": ["panelTab", "windows"],
+        "App window corners": ["panelTab", "windows"], "Between tiled windows": ["panelTab", "windows"],
         "UI font": ["panelTab", "text"], "Font size (pt)": ["panelTab", "text"], "UI metrics": ["panelTab", "text"],
         "Spacing unit": ["panelTab", "text"], "Focus ring width": ["panelTab", "text"],
-        "Desktop cards": ["panelTab", "cards"], "Show Today card": ["panelTab", "cards"]
+        "Desktop cards": ["panelTab", "cards"], "Show Today card": ["panelTab", "cards"], "Show music visualizer": ["panelTab", "cards"]
     })
     function reveal(target) {
         const tab = targetTabs[target]
@@ -64,7 +70,7 @@ ColumnLayout {
             stacked: true
             GridLayout {
                 Layout.fillWidth: true; columns: width < root.wideGridWidth ? 2 : 3
-                columnSpacing: Shared.DesktopStyle.px(12); rowSpacing: Shared.DesktopStyle.px(12)
+                columnSpacing: Shared.DesktopStyle.space3; rowSpacing: Shared.DesktopStyle.space3
                 Repeater {
                     model: root.appearance.palettes
                     Rectangle {
@@ -79,7 +85,7 @@ ColumnLayout {
                         Behavior on border.color { ColorAnimation { duration: Shared.DesktopStyle.fast } }
                         activeFocusOnTab: true
                         enabled: !DesktopData.busy
-                        opacity: enabled ? 1 : 0.55
+                        opacity: enabled ? 1 : Shared.DesktopStyle.disabledOpacity
                         function choose() { root.act(["palette", modelData.id]) }
                         Accessible.role: Accessible.Button
                         Accessible.name: root.title(modelData.id)
@@ -87,8 +93,8 @@ ColumnLayout {
                         Keys.onReturnPressed: choose()
                         Keys.onSpacePressed: choose()
                         Column {
-                            anchors.fill: parent; anchors.margins: Shared.DesktopStyle.px(14); spacing: Shared.DesktopStyle.px(8)
-                            Rectangle { width: Shared.DesktopStyle.px(32); height: Shared.DesktopStyle.px(4); radius: Shared.DesktopStyle.px(2); color: paletteCard.modelData.accent }
+                            anchors.fill: parent; anchors.margins: Shared.DesktopStyle.space4; spacing: Shared.DesktopStyle.space2
+                            Rectangle { width: Shared.DesktopStyle.px(32); height: Shared.DesktopStyle.px(4); radius: Shared.DesktopStyle.radiusBadge; color: paletteCard.modelData.accent }
                             Text { text: root.title(paletteCard.modelData.id); color: paletteCard.modelData.foreground; font.family: Colors.textFont; font.pixelSize: Shared.DesktopStyle.px(15) }
                             Text { text: paletteCard.active ? "Active" : paletteCard.modelData.mode === "light" ? "Light" : "Dark"; color: paletteCard.modelData.accent; font.family: Colors.textFont; font.pixelSize: Shared.DesktopStyle.px(11) }
                         }
@@ -157,7 +163,7 @@ ColumnLayout {
         id: wallpaperGroup
         visible: root.section === "themes" && root.themeTab === "wallpaper"
         title: "Wallpaper"
-        footer: root.liveWallpaperView ? "" : "Lock screen follows the current wallpaper with blur. The boot screen keeps the dark Mechanicus artwork."
+        footer: root.liveWallpaperView ? "" : "Lock screen follows the current wallpaper with blur. The login screen and boot keep the dark Mechanicus artwork."
         Timer {
             interval: 15000
             repeat: true
@@ -166,11 +172,12 @@ ColumnLayout {
             onTriggered: LiveWallpaperData.refresh()
         }
         SettingsRow {
+            visible: root.liveWallpaperAvailable
             title: "Wallpaper type"
             Segmented {
-                model: [{id: "static", title: "Static"}].concat(root.liveWallpaperAvailable ? [{id: "live", title: "Live"}] : [])
+                model: [{id: "static", title: "Static"}, {id: "live", title: "Live"}]
                 current: root.liveWallpaperView ? "live" : "static"
-                enabled: root.liveWallpaperAvailable && !LiveWallpaperData.busy
+                enabled: !LiveWallpaperData.busy
                 onChosen: id => {
                     LiveWallpaperData.open = id === "live"
                     if (id === "static" && LiveWallpaperData.status.mode === "live")
@@ -278,47 +285,181 @@ ColumnLayout {
             visible: !root.liveWallpaperView
             title: "Image"
             subtitle: root.selectedWallpaper ? root.selectedWallpaper.split("/").pop() : "No image selected"
-            UiButton { text: "Open wallpaper gallery"; glyph: "\u{F03E}"; onClicked: DesktopData.showWallpapers(root.targetSlot) }
+            UiButton { text: "Open wallpaper gallery"; glyph: "\u{F02E9}"; onClicked: DesktopData.showWallpapers(root.targetSlot) }
         }
     }
 
     AppearancePresets { visible: root.section === "themes" && root.themeTab === "looks" }
 
-    Segmented {
-        visible: root.section === "panels"
-        Layout.alignment: Qt.AlignHCenter
-        model: [{id: "layout", title: "Layout"}, {id: "look", title: "Panels"}, {id: "windows", title: "Windows"}, {id: "text", title: "Text & metrics"}, {id: "cards", title: "Desktop cards"}]
-        current: root.panelTab
-        onChosen: id => root.panelTab = id
-    }
-
     SettingsGroup {
-        visible: root.section === "panels" && root.panelTab === "cards"
-        title: "Desktop cards"
-        footer: DesktopCardPrefs.error
+        visible: root.section === "panels"
+        title: "Desktop style"
+        footer: "Switching styles preserves all settings of both Classic and Omarchy Dock."
         SettingsRow {
-            title: "Show Today card"
-            subtitle: "Today's calendar on the main display"
-            Segmented {
-                model: [{id: "on", title: "On"}, {id: "off", title: "Off"}]
-                current: DesktopCardPrefs.cards.today?.enabled !== false ? "on" : "off"
-                enabled: DesktopCardPrefs.loaded
-                onChosen: id => DesktopCardPrefs.update("today", {enabled: id === "on"})
+            stacked: true
+            GridLayout {
+                columns: 2
+                Layout.fillWidth: true
+                columnSpacing: Shared.DesktopStyle.space3
+                rowSpacing: Shared.DesktopStyle.space3
+                Repeater {
+                    model: [
+                        { id: "classic", name: "Classic", detail: "Two panels · current layout and groups" },
+                        { id: "omarchy", name: "Omarchy Dock", detail: "Top glass bar · floating bottom dock" }
+                    ]
+                    Rectangle {
+                        id: desktopCard
+                        required property var modelData
+                        readonly property bool active: ShellLayout.layout === modelData.id
+                        readonly property bool dockPreview: modelData.id === "omarchy"
+                        Layout.fillWidth: true
+                        implicitHeight: Shared.DesktopStyle.px(136)
+                        radius: Shared.DesktopStyle.radiusSmall
+                        color: Colors.background
+                        border.width: active ? Shared.DesktopStyle.px(2) : 1
+                        border.color: active || activeFocus || desktopMouse.containsMouse ? Colors.accent : Colors.selection
+                        Behavior on border.color { ColorAnimation { duration: Shared.DesktopStyle.fast } }
+                        activeFocusOnTab: true
+                        enabled: !DesktopData.busy
+                        function choose() { ShellLayout.change(["layout", modelData.id]) }
+                        Accessible.role: Accessible.Button
+                        Accessible.name: modelData.name + " desktop style"
+                        Accessible.onPressAction: choose()
+                        Keys.onReturnPressed: choose()
+                        Keys.onSpacePressed: choose()
+
+                        Rectangle {
+                            id: previewBox
+                            anchors { top: parent.top; left: parent.left; right: parent.right; margins: Shared.DesktopStyle.space3 }
+                            height: Shared.DesktopStyle.px(64)
+                            color: Colors.darkBackground
+                            radius: Shared.DesktopStyle.radiusBadge
+                            clip: true
+
+                            Rectangle {
+                                x: desktopCard.dockPreview ? Shared.DesktopStyle.px(8) : 0
+                                y: desktopCard.dockPreview ? Shared.DesktopStyle.px(5) : 0
+                                width: parent.width - 2 * x
+                                height: Shared.DesktopStyle.px(9)
+                                radius: desktopCard.dockPreview ? Shared.DesktopStyle.radiusBadge : 0
+                                color: desktopCard.active ? Colors.accent : Colors.selection
+                            }
+                            Rectangle {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: desktopCard.dockPreview ? Math.round(parent.width * 0.56) : parent.width
+                                height: desktopCard.dockPreview ? Shared.DesktopStyle.px(13) : Shared.DesktopStyle.px(9)
+                                y: parent.height - height - (desktopCard.dockPreview ? Shared.DesktopStyle.px(5) : 0)
+                                radius: desktopCard.dockPreview ? Shared.DesktopStyle.radiusBadge : 0
+                                color: desktopCard.active ? Colors.accent : Colors.selection
+                                Row {
+                                    visible: desktopCard.dockPreview
+                                    anchors.centerIn: parent
+                                    spacing: Shared.DesktopStyle.space1
+                                    Repeater {
+                                        model: 6
+                                        Rectangle {
+                                            width: Shared.DesktopStyle.px(6)
+                                            height: width
+                                            radius: Shared.DesktopStyle.radiusBadge
+                                            color: Colors.background
+                                            opacity: 0.85
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Column {
+                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Shared.DesktopStyle.space3 }
+                            spacing: Shared.DesktopStyle.space1
+                            RowLayout {
+                                width: parent.width
+                                UiLabel {
+                                    text: desktopCard.modelData.name
+                                    font.pixelSize: Shared.DesktopStyle.fontSize
+                                    font.weight: desktopCard.active ? Font.DemiBold : Font.Normal
+                                    Layout.fillWidth: true
+                                }
+                                UiLabel {
+                                    visible: desktopCard.active
+                                    text: "Active"
+                                    color: Colors.accent
+                                    font.pixelSize: Shared.DesktopStyle.px(11)
+                                }
+                            }
+                            UiLabel {
+                                width: parent.width
+                                text: desktopCard.modelData.detail
+                                color: Colors.muted
+                                font.pixelSize: Shared.DesktopStyle.px(11)
+                                elide: Text.ElideRight
+                                wrapMode: Text.NoWrap
+                            }
+                        }
+
+                        MouseArea {
+                            id: desktopMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: desktopCard.choose()
+                        }
+                    }
+                }
             }
         }
     }
 
-    PanelEditor { visible: root.section === "panels" && root.panelTab === "layout"; Layout.fillWidth: true }
+    Segmented {
+        visible: root.section === "panels"
+        Layout.alignment: Qt.AlignHCenter
+        model: ShellLayout.isDock
+            ? [{id: "layout", title: "Dock"}, {id: "look", title: "Top bar"}, {id: "windows", title: "Windows"},
+               {id: "text", title: "Text & metrics"}, {id: "cards", title: "Desktop cards"}]
+            : [{id: "layout", title: "Layout"}, {id: "look", title: "Panels"}, {id: "windows", title: "Windows"},
+               {id: "text", title: "Text & metrics"}, {id: "cards", title: "Desktop cards"}]
+        current: root.panelTab
+        onChosen: id => root.panelTab = id
+    }
+
+    PanelEditor { visible: root.section === "panels" && !ShellLayout.isDock && root.panelTab === "layout"; Layout.fillWidth: true }
+    DockSettings { visible: root.section === "panels" && ShellLayout.isDock && (root.panelTab === "layout" || root.panelTab === "look"); tab: root.panelTab === "look" ? "topbar" : "dock"; Layout.fillWidth: true }
 
     SettingsGroup {
-        visible: root.section === "panels" && root.panelTab === "look"
+        visible: root.section === "panels" && root.panelTab === "cards"
+        title: "Desktop cards"
+        footer: "Shown behind windows on the main display."
+        Repeater {
+            model: [{id: "today", title: "Show Today card", detail: "Today’s calendar on the main display"},
+                    {id: "visualizer", title: "Show music visualizer", detail: "Pin the spectrum to the desktop"}]
+                .filter(card => card.id !== "visualizer" || MusicViz.available)
+            SettingsRow {
+                id: cardSetting
+                required property var modelData
+                title: modelData.title
+                subtitle: modelData.detail
+                UiSwitch {
+                    name: cardSetting.modelData.title
+                    checked: (DesktopCardPrefs.cards[cardSetting.modelData.id]?.enabled ?? (cardSetting.modelData.id === "today")) === true
+                    enabled: DesktopCardPrefs.loaded
+                    onToggled: on => {
+                        if (on !== checked)
+                            DesktopCardPrefs.update(cardSetting.modelData.id, {enabled: on})
+                    }
+                }
+            }
+        }
+    }
+
+    SettingsGroup {
+        visible: root.section === "panels" && !ShellLayout.isDock && root.panelTab === "look"
         title: "Panel shape"
         footer: "Panel shape applies to both bars. Islands join when tiled windows fill this display, or a window is maximized; floating windows keep islands."
         SettingsRow {
             stacked: true
             GridLayout {
                 columns: width < root.wideGridWidth ? 2 : 4
-                Layout.fillWidth: true; columnSpacing: Shared.DesktopStyle.px(12); rowSpacing: Shared.DesktopStyle.px(12)
+                Layout.fillWidth: true; columnSpacing: Shared.DesktopStyle.space3; rowSpacing: Shared.DesktopStyle.space3
                 Repeater {
                     model: PanelStyle.presets
                     Rectangle {
@@ -339,8 +480,8 @@ ColumnLayout {
                         Keys.onReturnPressed: choose()
                         Keys.onSpacePressed: choose()
                         Rectangle {
-                            anchors { top: parent.top; left: parent.left; right: parent.right; margins: Shared.DesktopStyle.px(10) }
-                            height: Shared.DesktopStyle.px(54); color: Colors.darkBackground; clip: true; radius: Shared.DesktopStyle.px(4)
+                            anchors { top: parent.top; left: parent.left; right: parent.right; margins: Shared.DesktopStyle.space3 }
+                            height: Shared.DesktopStyle.px(54); color: Colors.darkBackground; clip: true; radius: Shared.DesktopStyle.radiusBadge
                             Repeater {
                                 model: [true, false]
                                 Rectangle {
@@ -358,8 +499,8 @@ ColumnLayout {
                             }
                         }
                         Column {
-                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Shared.DesktopStyle.px(10) }
-                            spacing: Shared.DesktopStyle.px(4)
+                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Shared.DesktopStyle.space3 }
+                            spacing: Shared.DesktopStyle.space1
                             UiLabel { width: parent.width; text: styleCard.modelData.name; font.pixelSize: Shared.DesktopStyle.px(13); font.weight: styleCard.active ? Font.DemiBold : Font.Normal }
                             UiLabel { width: parent.width; text: styleCard.modelData.detail; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(11); elide: Text.ElideRight; wrapMode: Text.NoWrap }
                         }
@@ -379,14 +520,51 @@ ColumnLayout {
         }
     }
 
-    LayoutSettings { visible: root.section === "panels" && root.panelTab === "look"; Layout.fillWidth: true }
+    LayoutSettings { visible: root.section === "panels" && !ShellLayout.isDock && root.panelTab === "look"; Layout.fillWidth: true }
+
+    SettingsGroup {
+        visible: root.section === "panels" && root.panelTab === "windows"
+        title: "Compositor effects"
+        footer: "Independent of Classic or Omarchy Dock panels. Omarchy adds spring/slide animations, gradient borders, squircle corners and frosted glass blur (disabled automatically on laptop battery)."
+        SettingsRow {
+            title: "Hyprland effects"
+            Segmented {
+                model: [{id: "classic", title: "Classic"}, {id: "omarchy", title: "Omarchy"}]
+                current: root.effects
+                enabled: !DesktopData.busy
+                onChosen: id => root.act(["desktop", "effects", id])
+            }
+        }
+        Repeater {
+            model: root.effects === "omarchy" ? [
+                {key: "effects_anim", name: "Window animations", choices: [{id: "spring", title: "Spring & slide"}, {id: "subtle", title: "Subtle"}, {id: "off", title: "Off"}]},
+                {key: "effects_border", name: "Active border", choices: [{id: "gradient", title: "Gradient"}, {id: "accent", title: "Accent"}, {id: "thin", title: "Thin 1 px"}]},
+                {key: "effects_blur", name: "Glass blur", choices: [{id: "glass", title: "Frosted"}, {id: "soft", title: "Soft"}, {id: "off", title: "Off"}]},
+                {key: "effects_squircle", name: "Squircle corners", choices: [{id: "on", title: "On"}, {id: "off", title: "Off"}]},
+                {key: "effects_dim", name: "Dim inactive windows", choices: [{id: "subtle", title: "Subtle"}, {id: "off", title: "Off"}]}
+            ] : []
+            SettingsRow {
+                id: fxSetting
+                required property var modelData
+                title: modelData.name
+                Segmented {
+                    model: fxSetting.modelData.choices
+                    current: root.desktop[fxSetting.modelData.key] || ""
+                    enabled: !DesktopData.busy
+                    onChosen: id => root.act(["desktop", fxSetting.modelData.key, id])
+                }
+            }
+        }
+    }
 
     SettingsGroup {
         visible: root.section === "panels" && root.panelTab === "windows"
         title: "Windows & motion"
+        footer: "Panel corners shapes the bars, their chips and the dock bar; Square overrides Rounded corners and the floating top bar once you choose it here. App window corners sets the frames of application windows in Hyprland (Soft adds a shadow) and, in Unified geometry, GTK controls. Shell windows, cards, popups and overlays are always softly rounded."
         Repeater {
             model: [
-                {key: "windows", name: "Windows", choices: [{id:"flat",title:"Square"},{id:"soft",title:"Soft corners + shadow"}]},
+                {key: "panel_corners", name: "Panel corners", choices: [{id:"flat",title:"Square"},{id:"soft",title:"Soft"}]},
+                {key: "window_corners", name: "App window corners", choices: [{id:"flat",title:"Square"},{id:"soft",title:"Soft + shadow"}]},
                 {key: "motion", name: "Animations", choices: [{id:"off",title:"Off"},{id:"subtle",title:"Subtle"},{id:"smooth",title:"Smooth"}]},
                 {key: "density", name: "Panel density", choices: [{id:"compact",title:"Compact"},{id:"comfortable",title:"Comfortable"}]}
             ]
@@ -455,7 +633,7 @@ ColumnLayout {
     SettingsGroup {
         visible: root.section === "panels" && root.panelTab === "text"
         title: "UI metrics"
-        footer: "Native keeps the current toolkit geometry. Unified shares control metrics across GTK and the shell and follows Square/Soft. Breeze keeps its own widget geometry."
+        footer: "Native keeps the current toolkit geometry. Unified shares control metrics across GTK and the shell; GTK controls then follow App window corners. Shell windows, cards and popups always use these radii. Breeze keeps its own widget geometry."
         SettingsRow {
             title: "Control geometry"
             Segmented {
@@ -492,4 +670,5 @@ ColumnLayout {
         }
     }
 
+    ApplicationSettings { visible: root.section === "apps"; Layout.fillWidth: true }
 }

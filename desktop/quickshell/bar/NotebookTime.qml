@@ -41,7 +41,7 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         UiButton {
-            text: root.reminders ? "Add reminder" : "Start timer"; glyph: root.reminders ? "\u{F0F3}" : "\u{F04B}"; selected: true
+            text: root.reminders ? "Add reminder" : "Start timer"; glyph: root.reminders ? "\u{F009A}" : "\u{F040A}"; selected: true
             onClicked: {
                 if (root.reminders) NotebookData.call({op:"add", kind:"reminder", label:label.text, when:dateTime.text})
                 else NotebookData.call({op:"add", kind:"timer", label:label.text, seconds:Number(minutes.text) * 60})
@@ -51,7 +51,7 @@ ColumnLayout {
         UiButton { text: root.showDone ? "Active" : "History"; onClicked: root.showDone = !root.showDone }
     }
     ListView {
-        Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: Shared.DesktopStyle.px(10)
+        Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: Shared.DesktopStyle.space3
         model: NotebookData.jobs.filter(j => root.showDone || j.state !== "done").slice().sort((a,b) => a.due - b.due)
         ScrollBar.vertical: ScrollBar {}
         delegate: Rectangle {
@@ -64,23 +64,23 @@ ColumnLayout {
             border.width: 1; border.color: modelData.state === "fired" ? Colors.accent : Colors.selection
             ColumnLayout {
                 id: contents
-                anchors { top: parent.top; left: parent.left; right: parent.right; margins: Shared.DesktopStyle.px(12) }
-                spacing: Shared.DesktopStyle.px(10)
+                anchors { top: parent.top; left: parent.left; right: parent.right; margins: Shared.DesktopStyle.space3 }
+                spacing: Shared.DesktopStyle.space3
                 RowLayout {
                     Layout.fillWidth: true
-                    UiLabel { text: card.modelData.kind === "timer" ? "\u{F017}" : "\u{F0F3}"; font.family: Colors.iconFont; color: Colors.accent }
+                    UiLabel { text: card.modelData.kind === "timer" ? "\u{F0150}" : "\u{F009A}"; font.family: Colors.iconFont; color: Colors.accent }
                     UiLabel { text: card.modelData.label; font.bold: true; Layout.fillWidth: true; wrapMode: Text.Wrap }
                 }
                 UiLabel {
                     text: card.modelData.state === "done" ? "Completed" : card.modelData.state === "fired" ? "Time is up" : card.modelData.kind === "timer" ? root.clock(card.remaining) + (card.modelData.state === "paused" ? " · paused" : "") : Qt.formatDateTime(new Date(card.modelData.due * 1000), "ddd, dd MMM · HH:mm")
-                    font.pixelSize: Shared.DesktopStyle.px(card.modelData.kind === "timer" ? 26 : 14)
+                    font.pixelSize: card.modelData.kind === "timer" ? Shared.DesktopStyle.px(26) : Shared.DesktopStyle.fontSize
                     color: card.modelData.state === "done" ? Colors.muted : Colors.accent
                     Layout.fillWidth: true; wrapMode: Text.Wrap
                 }
                 Rectangle {
                     visible: card.modelData.kind === "timer" && ["running", "paused"].includes(card.modelData.state)
-                    Layout.fillWidth: true; height: Shared.DesktopStyle.px(4); radius: Shared.DesktopStyle.px(2); color: Colors.selection
-                    Rectangle { height: parent.height; radius: Shared.DesktopStyle.px(2); width: parent.width * card.progress; color: Colors.accent; Behavior on width { NumberAnimation { duration: Shared.DesktopStyle.normal } } }
+                    Layout.fillWidth: true; height: Shared.DesktopStyle.px(4); radius: Shared.DesktopStyle.radiusBadge; color: Colors.selection
+                    Rectangle { height: parent.height; radius: Shared.DesktopStyle.radiusBadge; width: parent.width * card.progress; color: Colors.accent; Behavior on width { NumberAnimation { duration: Shared.DesktopStyle.normal } } }
                 }
                 RowLayout {
                     visible: card.modelData.state !== "done"

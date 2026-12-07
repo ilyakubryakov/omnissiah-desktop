@@ -2,6 +2,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import "../shared" as Shared
+import "WeatherLogic.js" as Logic
 
 Singleton {
     id: root
@@ -11,7 +12,7 @@ Singleton {
     readonly property var data: Shared.WeatherData.forecast
     readonly property var current: data.current || ({})
     readonly property var forecast: data.hourly || []
-    readonly property string now: roundTemp(current.temp)
+    readonly property string now: Logic.roundTemp(current.temp)
     readonly property int code: current.code ?? -1
     readonly property int isDay: current.day ?? 1
     readonly property double checkedAt: Shared.WeatherData.checkedAt
@@ -20,9 +21,10 @@ Singleton {
     readonly property bool stale: checkedAt > 0 && Shared.WeatherData.clock - checkedAt > 45 * 60 * 1000
     readonly property string localHour: new Date(Shared.WeatherData.clock + (data.utcOffset || 0) * 1000).toISOString().slice(0, 13)
     readonly property var hours: forecast.filter(h => h.time.slice(0, 13) >= localHour).slice(0, 12)
+    readonly property var nextDays: Logic.nextDays(data.daily, localHour.slice(0, 10))
     readonly property string next: {
         const index = forecast.findIndex(h => h.time.slice(0, 13) === (current.time || "").slice(0, 13))
-        return index < 0 ? "" : roundTemp(forecast[index + 1]?.temp)
+        return index < 0 ? "" : Logic.roundTemp(forecast[index + 1]?.temp)
     }
     readonly property var nextSun: {
         for (const day of data.daily || []) {
@@ -34,7 +36,6 @@ Singleton {
     readonly property string sun: nextSun?.time.slice(11, 16) || ""
     readonly property bool sunrise: nextSun?.up || false
 
-    function roundTemp(temp) { return Number.isFinite(temp) ? Math.round(temp) + "°" : "" }
     function refresh() { Shared.WeatherData.refresh() }
     function description(c) {
         if (c === null || c < 0) return "Unknown conditions"

@@ -14,17 +14,17 @@ Rectangle {
     implicitHeight: Shared.DesktopStyle.px(86); radius: Shared.DesktopStyle.radiusSmall
     color: Colors.lightBackground
     ColumnLayout {
-        anchors { fill: parent; margins: Shared.DesktopStyle.px(12) }
-        spacing: Shared.DesktopStyle.px(6)
+        anchors { fill: parent; margins: Shared.DesktopStyle.space3 }
+        spacing: Shared.DesktopStyle.space2
         RowLayout {
             Layout.fillWidth: true
             UiLabel { text: root.label; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(12); Layout.fillWidth: true }
-            UiLabel { text: root.known ? Math.round(root.value) + root.suffix : "--"; font.pixelSize: Shared.DesktopStyle.px(18); color: root.known ? root.tone : Colors.muted }
+            UiLabel { text: root.known ? Math.round(root.value) + root.suffix : "--"; font.pixelSize: Shared.DesktopStyle.textTitle; color: root.known ? root.tone : Colors.muted }
         }
         Rectangle {
-            Layout.fillWidth: true; implicitHeight: Shared.DesktopStyle.px(5); radius: Shared.DesktopStyle.px(5) / 2; color: Colors.selection
+            Layout.fillWidth: true; implicitHeight: Shared.DesktopStyle.px(5); radius: Shared.DesktopStyle.radiusBadge; color: Colors.selection
             Rectangle {
-                height: parent.height; radius: Shared.DesktopStyle.px(5) / 2; color: root.tone
+                height: parent.height; radius: Shared.DesktopStyle.radiusBadge; color: root.tone
                 width: parent.width * (root.known ? Math.max(0, Math.min(100, root.value)) / 100 : 0)
                 Behavior on width { NumberAnimation { duration: Shared.DesktopStyle.normal; easing.type: Easing.OutCubic } }
             }

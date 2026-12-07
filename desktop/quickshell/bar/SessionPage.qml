@@ -6,7 +6,7 @@ import "../shared" as Shared
 
 ColumnLayout {
     id: root
-    spacing: Shared.DesktopStyle.px(20)
+    spacing: Shared.DesktopStyle.space6
     readonly property var s: DesktopData.settings || ({})
     readonly property var workspaceNumbers: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 
@@ -22,12 +22,12 @@ ColumnLayout {
                 id: auto
                 required property var modelData
                 title: modelData.name
-                subtitle: modelData.applies ? "" : "Not for Hyprland"
-                Segmented {
-                    model: [{id: "on", title: "On"}, {id: "off", title: "Off"}]
-                    current: auto.modelData.enabled ? "on" : "off"
-                    enabled: !DesktopData.busy
-                    onChosen: id => DesktopData.act("autostart-set", [auto.modelData.id, id])
+                subtitle: modelData.managed ? "Managed by the Hyprland session" : modelData.applies ? "" : "Not for Hyprland"
+                UiSwitch {
+                    name: "Start " + auto.modelData.name
+                    checked: !!auto.modelData.enabled
+                    enabled: !DesktopData.busy && (!auto.modelData.managed || auto.modelData.enabled)
+                    onToggled: on => DesktopData.act("autostart-set", [auto.modelData.id, on ? "on" : "off"])
                 }
                 UiButton {
                     visible: !auto.modelData.system
@@ -67,7 +67,7 @@ ColumnLayout {
                 required property var modelData
                 title: modelData.class
                 subtitle: "Fixed"
-                UiLabel { text: "Workspace " + fixedRule.modelData.workspace; color: Colors.muted }
+                UiLabel { text: (typeof fixedRule.modelData.workspace === "string" ? "Workspaces " : "Workspace ") + fixedRule.modelData.workspace; color: Colors.muted }
             }
         }
         Repeater {
@@ -154,7 +154,7 @@ ColumnLayout {
                 onComboChanged: mods = combo.split("+").slice(0, -1)
                 title: modelData[1]
                 Repeater {
-                    model: [["SUPER", "Win"], ["CTRL", "Ctrl"], ["ALT", "Alt"], ["SHIFT", "Shift"]]
+                    model: [["SUPER", "Super"], ["CTRL", "Ctrl"], ["ALT", "Alt"], ["SHIFT", "Shift"]]
                     UiButton {
                         required property var modelData
                         text: modelData[1]

@@ -16,7 +16,7 @@ ColumnLayout {
     readonly property int count: updates.count
     readonly property bool busy: updates.checking || updates.sessionOpen
     readonly property int changeTotal: (updates.available || []).length + (updates.packages || []).length
-    spacing: Shared.DesktopStyle.px(12)
+    spacing: Shared.DesktopStyle.space3
 
     readonly property color tone: level === "due" ? Colors.statusAvailable
         : level === "current" ? Colors.green : level === "error" ? Colors.statusWarning : Colors.foreground
@@ -45,7 +45,7 @@ ColumnLayout {
         id: change
         required property string name
         required property string version
-        Layout.fillWidth: true; spacing: Shared.DesktopStyle.px(10)
+        Layout.fillWidth: true; spacing: Shared.DesktopStyle.space3
         UiLabel { Layout.fillWidth: true; text: change.name; elide: Text.ElideRight; font.pixelSize: Shared.DesktopStyle.px(12) }
         UiLabel { text: change.version; color: Colors.muted; elide: Text.ElideLeft; Layout.maximumWidth: Shared.DesktopStyle.px(220); font.pixelSize: Shared.DesktopStyle.px(11); font.features: { "tnum": 1 } }
     }
@@ -56,7 +56,7 @@ ColumnLayout {
     }
 
     RowLayout {
-        Layout.fillWidth: true; spacing: Shared.DesktopStyle.px(14)
+        Layout.fillWidth: true; spacing: Shared.DesktopStyle.space4
         Text {
             readonly property bool numeric: (root.level === "available" || root.level === "due") && root.count > 0
             Layout.alignment: Qt.AlignVCenter
@@ -72,7 +72,7 @@ ColumnLayout {
             font.features: { "tnum": 1 }
         }
         ColumnLayout {
-            Layout.fillWidth: true; spacing: Shared.DesktopStyle.px(2)
+            Layout.fillWidth: true; spacing: Shared.DesktopStyle.gapHair
             UiLabel { Layout.fillWidth: true; text: root.headline; color: root.tone; wrapMode: Text.Wrap; font.pixelSize: Shared.DesktopStyle.px(15); font.weight: Font.DemiBold }
             Note { text: root.subline; color: Colors.muted }
         }
@@ -97,7 +97,7 @@ ColumnLayout {
         ScrollBar.vertical: ScrollBar {}
         ColumnLayout {
             id: changes
-            width: parent.width; spacing: Shared.DesktopStyle.px(4)
+            width: parent.width; spacing: Shared.DesktopStyle.space1
             Repeater {
                 model: root.updates.available
                 ChangeRow {
@@ -124,7 +124,7 @@ ColumnLayout {
 
     Divider {}
     RowLayout {
-        Layout.fillWidth: true; spacing: Shared.DesktopStyle.px(8)
+        Layout.fillWidth: true; spacing: Shared.DesktopStyle.space2
         UiButton {
             visible: root.changeTotal > 0 && (root.level === "due" || root.level === "available")
             subtle: true; selected: root.details

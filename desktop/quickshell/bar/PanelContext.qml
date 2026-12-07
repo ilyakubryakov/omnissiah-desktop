@@ -20,15 +20,15 @@ QtObject {
         return PanelStyle.sideGapFor(screenWidth) * (1 - progress)
     }
 
+    property bool adaptiveEnabled: ShellLayout.adaptivePanels
     property Timer settle: Timer {
         interval: 90
         onTriggered: {
-            root.expanded = ShellLayout.adaptivePanels && !!root.candidate
+            root.expanded = root.adaptiveEnabled && !!root.candidate
             if (root.candidate) root.surfaceRole = WindowLogic.surfaceRole(root.candidate.class)
         }
     }
     onCandidateKeyChanged: settle.restart()
-    property bool enabled: ShellLayout.adaptivePanels
-    onEnabledChanged: settle.restart()
+    onAdaptiveEnabledChanged: settle.restart()
     Component.onCompleted: settle.restart()
 }

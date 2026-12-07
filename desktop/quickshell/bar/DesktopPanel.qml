@@ -19,12 +19,11 @@ FloatingWindow {
     property string page: "controls"
     property string section: "network"
     property string appearanceSection: "themes"
-    property bool appsLoaded: false
     property var scrollPositions: ({})
     property string focusText: ""
     property real highlightY: -1
     screen: Shared.Screens.main
-    visible: presented && Shared.Screens.main !== null
+    visible: Shared.Screens.main !== null && presented
     implicitWidth: Math.min(Shared.DesktopStyle.px(1080), screen ? screen.width - Shared.DesktopStyle.px(40) : Shared.DesktopStyle.px(1080))
     implicitHeight: Math.min(Shared.DesktopStyle.px(900), screen ? screen.height - Shared.DesktopStyle.px(80) : Shared.DesktopStyle.px(900))
     minimumSize: Qt.size(Math.min(Shared.DesktopStyle.px(760), implicitWidth), Math.min(Shared.DesktopStyle.px(560), implicitHeight))
@@ -40,21 +39,21 @@ FloatingWindow {
         if (key === "guide") { openGuide(); return }
         if (opened) remember()
         section = Catalog.page(key).id
-        if (section === "apps") appsLoaded = true
         if (["themes", "panels", "apps"].includes(section)) {
             page = "appearance"; appearanceSection = section
-        } else if (["calendars", "modes"].includes(section)) page = section
+        } else if (["calendars", "modes", "notifications"].includes(section)) page = section
         else { page = "controls"; DesktopData.controlTab = section }
         DesktopData.page = page; CalendarAccounts.opened = page === "calendars"
         focusText = target || ""; highlightY = -1; restoreScroll.restart()
         DesktopData.refresh()
     }
-    function show(which) {
+    function show(which, focusTarget) {
         if (which === "guide") { openGuide(); return }
         if (which === "notifications") { DesktopData.notificationsRequested(); return }
         PopupState.close(); hideDelay.stop(); presented = true
-        let key = which === "controls" ? (DesktopData.controlTab || ShellPrefs.ui.last || "network") : which === "appearance" ? "themes" : which
-        const target = which === "wallpaper" ? "Wallpaper" : ""
+        let key = which === "controls" ? (DesktopData.controlTab || ShellPrefs.ui.last || "network") : which === "appearance" ? "themes"
+            : which === "notification-settings" ? "notifications" : which
+        const target = which === "wallpaper" ? "Wallpaper" : focusTarget
         if (which === "wallpaper") key = "themes"
         choose(key, target); opened = true; DesktopData.open = true; DesktopData.refresh(); DesktopData.error = ""
         Hypr.refresh(); body.forceActiveFocus()
@@ -81,12 +80,11 @@ FloatingWindow {
         id: restoreScroll; interval: 160
         onTriggered: {
             if (root.focusText) {
-                const item = pageContent.currentLoader.item
-                if (item && item.reveal && item.reveal(root.focusText)) { restart(); return }
-                const label = root.findLabel(item, root.focusText)
+                if (pageLoader.item && pageLoader.item.reveal && pageLoader.item.reveal(root.focusText)) { restart(); return }
+                const label = root.findLabel(pageLoader.item, root.focusText)
                 if (label) {
-                    root.highlightY = Math.max(0, label.mapToItem(pageContent, 0, 0).y - Shared.DesktopStyle.px(8))
-                    scroll.ScrollBar.vertical.position = Math.max(0, Math.min(1 - scroll.ScrollBar.vertical.size, root.highlightY / Math.max(1, pageContent.height)))
+                    root.highlightY = Math.max(0, label.mapToItem(pageLoader, 0, 0).y - Shared.DesktopStyle.px(8))
+                    scroll.ScrollBar.vertical.position = Math.max(0, Math.min(1 - scroll.ScrollBar.vertical.size, root.highlightY / Math.max(1, pageLoader.height)))
                     highlightDelay.restart()
                 }
             } else scroll.ScrollBar.vertical.position = Math.max(0, Math.min(1 - scroll.ScrollBar.vertical.size, root.scrollPositions[root.section] || 0))
@@ -98,6 +96,7 @@ FloatingWindow {
         target: "desktop"
         function toggle(page: string): void {
             if (page === "controls" && ControlCenterState.toggle()) return
+            if (page === "notifications") { DesktopData.notificationsToggleRequested(); return }
             if (page === "overview" || page === "clipboard") { root.close(); root.toolRequested(page); return }
             root.toggle(page === "settings" ? "controls" : page)
         }
@@ -123,27 +122,30 @@ FloatingWindow {
                 event.accepted = true
             }
         }
-        Rectangle { anchors.fill: parent; radius: Shared.DesktopStyle.px(20); color: Colors.background; border.width: 1; border.color: Colors.selection }
+        Rectangle { anchors.fill: parent; radius: Shared.DesktopStyle.radiusWindow; color: Colors.surface; border.width: Shared.DesktopStyle.stroke; border.color: Colors.windowOutline }
         ColumnLayout {
-            anchors.fill: parent; anchors.margins: Shared.DesktopStyle.px(20); spacing: Shared.DesktopStyle.px(14)
+            anchors.fill: parent; anchors.margins: Shared.DesktopStyle.space4; spacing: Shared.DesktopStyle.space4
             RowLayout {
-                Layout.fillWidth: true; spacing: Shared.DesktopStyle.px(14)
+                Layout.fillWidth: true; spacing: Shared.DesktopStyle.space4
                 Item {
                     Layout.preferredWidth: Shared.DesktopStyle.px(198); Layout.preferredHeight: Shared.DesktopStyle.px(44)
                     Image {
                         width: Shared.DesktopStyle.px(44); height: Shared.DesktopStyle.px(44)
-                        source: "file://" + Quickshell.env("ONINIX_SHARE") + "/quickshell/assets/mechanicus.png"
+                        source: "file://" + Quickshell.env("HOME") + "/.config/fastfetch/mechanicus.png"
                         readonly property int rasterSize: Math.ceil(width * (root.screen ? root.screen.devicePixelRatio : 1))
                         sourceSize: Qt.size(rasterSize, rasterSize); fillMode: Image.PreserveAspectFit; smooth: true; mipmap: true
                         Accessible.ignored: true
                     }
-                    UiLabel { x: Shared.DesktopStyle.px(54); anchors.verticalCenter: parent.verticalCenter; text: "CONTROL\nSTATION"; color: Colors.accent; font.pixelSize: Shared.DesktopStyle.px(11); font.letterSpacing: Shared.DesktopStyle.px(2) }
+                    UiLabel { x: Shared.DesktopStyle.px(54); anchors.verticalCenter: parent.verticalCenter; text: "Control Station"; font.pixelSize: Shared.DesktopStyle.textLabel; font.weight: Font.DemiBold }
                     MouseArea { anchors.fill: parent; cursorShape: Qt.SizeAllCursor; onPressed: root.startSystemMove() }
                 }
                 TextField {
                     id: search; Layout.fillWidth: true; placeholderText: "Find a setting…   Ctrl+F"
                     color: Colors.foreground; placeholderTextColor: Colors.muted; selectByMouse: true
-                    background: Rectangle { radius: Shared.DesktopStyle.px(10); color: Colors.lightBackground; border.color: search.activeFocus ? Colors.accent : Colors.selection; border.width: 1 }
+                    implicitHeight: Shared.DesktopStyle.controlHeight
+                    leftPadding: Shared.DesktopStyle.controlPadding; rightPadding: Shared.DesktopStyle.controlPadding
+                    font.family: Colors.textFont; font.pixelSize: Shared.DesktopStyle.fontSize
+                    background: Rectangle { radius: Shared.DesktopStyle.radiusControl; color: Colors.surfaceRaised; border.color: search.activeFocus ? Colors.accent : Colors.outline; border.width: Shared.DesktopStyle.stroke }
                     onAccepted: {
                         const items = Catalog.search(text)
                         if (!items.length) return
@@ -151,15 +153,15 @@ FloatingWindow {
                         root.choose(items[0].id, hits.length ? hits[0].target : Catalog.target(text)); clear()
                     }
                 }
-                UiButton { glyph: "\uf00d"; Accessible.name: "Close Control Station"; onClicked: root.close() }
+                UiButton { subtle: true; glyph: "\u{F0156}"; Accessible.name: "Close Control Station"; onClicked: root.close() }
             }
             RowLayout {
-                Layout.fillWidth: true; Layout.fillHeight: true; spacing: Shared.DesktopStyle.px(18)
+                Layout.fillWidth: true; Layout.fillHeight: true; spacing: Shared.DesktopStyle.space4
                 ScrollView {
                     id: navigation; Layout.preferredWidth: Shared.DesktopStyle.px(198); Layout.fillHeight: true; clip: true
                     contentWidth: availableWidth; ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                     ColumnLayout {
-                        width: navigation.availableWidth; spacing: Shared.DesktopStyle.px(3)
+                        width: navigation.availableWidth; spacing: Shared.DesktopStyle.gapHair
                         Repeater {
                             id: navRepeater
                             model: Catalog.search(search.text)
@@ -169,12 +171,12 @@ FloatingWindow {
                                 required property int index
                                 readonly property bool groupStart: index > 0 && navRepeater.model[index - 1].group !== modelData.group
                                 readonly property var hits: Catalog.matches(search.text, modelData.id)
-                                Layout.fillWidth: true; spacing: Shared.DesktopStyle.px(1)
+                                Layout.fillWidth: true; spacing: Shared.DesktopStyle.gapHair
                                 Rectangle {
                                     visible: entry.groupStart
-                                    Layout.fillWidth: true; Layout.topMargin: Shared.DesktopStyle.px(6); Layout.bottomMargin: Shared.DesktopStyle.px(6)
-                                    Layout.leftMargin: Shared.DesktopStyle.px(10); Layout.rightMargin: Shared.DesktopStyle.px(10)
-                                    implicitHeight: 1; color: Colors.selection
+                                    Layout.fillWidth: true; Layout.topMargin: Shared.DesktopStyle.space1; Layout.bottomMargin: Shared.DesktopStyle.space1
+                                    Layout.leftMargin: Shared.DesktopStyle.space2; Layout.rightMargin: Shared.DesktopStyle.space2
+                                    implicitHeight: Shared.DesktopStyle.stroke; color: Colors.outline
                                 }
                                 SidebarItem {
                                     Layout.fillWidth: true
@@ -186,8 +188,8 @@ FloatingWindow {
                                     model: entry.hits
                                     UiButton {
                                         required property var modelData
-                                        Layout.fillWidth: true; Layout.leftMargin: Shared.DesktopStyle.px(22); subtle: true; alignLeft: true
-                                        text: modelData.title; glyph: "\uf105"
+                                        Layout.fillWidth: true; Layout.leftMargin: Shared.DesktopStyle.space6; subtle: true; alignLeft: true; size: "small"
+                                        text: modelData.title; glyph: "\u{F0142}"
                                         Accessible.name: "Go to " + modelData.title
                                         onClicked: { root.choose(entry.modelData.id, modelData.target); search.clear() }
                                     }
@@ -195,60 +197,37 @@ FloatingWindow {
                             }
                         }
                         UiLabel { visible: Catalog.search(search.text).length === 0; text: "No matching settings"; color: Colors.muted; Layout.fillWidth: true }
-                        SidebarItem { visible: !search.text; Layout.fillWidth: true; Layout.topMargin: Shared.DesktopStyle.px(6); text: "Notifications"; glyph: "\uf0f3"; tone: Colors.red; onClicked: DesktopData.notificationsRequested() }
                     }
                 }
                 ColumnLayout {
-                    Layout.fillWidth: true; Layout.fillHeight: true; spacing: Shared.DesktopStyle.px(12)
+                    Layout.fillWidth: true; Layout.fillHeight: true; spacing: Shared.DesktopStyle.space3
                     RowLayout {
                         Layout.fillWidth: true
-                        UiLabel { text: Catalog.page(root.section).title; font.pixelSize: Shared.DesktopStyle.px(23); font.weight: Font.DemiBold; Layout.fillWidth: true }
-                        UiLabel { visible: DesktopData.busy || ShellPrefs.busy; text: "Saving…"; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(12) }
+                        UiLabel { text: Catalog.page(root.section).title; font.pixelSize: Shared.DesktopStyle.textHeadline; font.weight: Font.DemiBold; Layout.fillWidth: true }
+                        UiLabel { visible: DesktopData.busy || ShellPrefs.busy; text: "Saving…"; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.textSmall }
                     }
-                    UiLabel { visible: DesktopData.error !== "" || ShellPrefs.error !== ""; text: DesktopData.error || ShellPrefs.error; color: Colors.red; Layout.fillWidth: true }
+                    UiLabel { visible: DesktopData.error !== "" || ShellPrefs.error !== ""; text: DesktopData.error || ShellPrefs.error; color: Colors.statusUrgent; Layout.fillWidth: true }
                     RowLayout {
                         visible: root.page === "appearance" && ShellPrefs.undoAvailable
                         Layout.fillWidth: true
-                        UiLabel { text: ShellPrefs.undoLabel; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(12); Layout.fillWidth: true }
-                        UiButton { text: "Undo"; glyph: "\uf0e2"; enabled: !ShellPrefs.busy; onClicked: ShellPrefs.send("undo", null) }
-                    }
-                    SettingsGroup {
-                        Layout.fillWidth: true
-                        visible: root.page === "controls" && root.section === "displays" && DesktopData.displayRevertLeft > 0
-                        SettingsRow {
-                            title: "Keep these display settings?"
-                            subtitle: "Reverting in " + DesktopData.displayRevertLeft + " s."
-                            UiButton { text: "Keep"; selected: true; enabled: !DesktopData.displayBusy; onClicked: DesktopData.displayCommand(["confirm"]) }
-                            UiButton { text: "Revert"; enabled: !DesktopData.displayBusy; onClicked: DesktopData.displayCommand(["revert"]) }
-                        }
+                        UiLabel { text: ShellPrefs.undoLabel; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.textSmall; Layout.fillWidth: true }
+                        UiButton { size: "small"; text: "Undo"; glyph: "\u{F054C}"; enabled: !ShellPrefs.busy; onClicked: ShellPrefs.send("undo", null) }
                     }
                     ScrollView {
                         id: scroll; Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 0
-                        clip: true; contentWidth: availableWidth; contentHeight: pageContent.height
+                        clip: true; contentWidth: availableWidth; contentHeight: pageLoader.implicitHeight
                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-                        Item {
-                            id: pageContent
-                            width: scroll.availableWidth - Shared.DesktopStyle.px(12)
-                            height: currentLoader.implicitHeight
-                            readonly property Item currentLoader: root.section === "apps" ? appsPage : pageLoader
-                            Loader {
-                                id: pageLoader; width: parent.width; active: root.presented && visible
-                                visible: root.section !== "apps"
-                                property real entrance: 1
-                                opacity: entrance
-                                onLoaded: { pageEnter.restart(); restoreScroll.restart() }
-                                NumberAnimation { id: pageEnter; target: pageLoader; property: "entrance"; from: 0; to: 1; duration: Shared.DesktopStyle.fast }
-                                sourceComponent: root.page === "appearance" ? appearance : root.page === "calendars" ? calendars : root.page === "modes" ? modes : controls
-                            }
-                            Loader {
-                                id: appsPage; width: parent.width; active: root.appsLoaded
-                                visible: root.section === "apps"
-                                sourceComponent: ApplicationSettings {}
-                                onLoaded: restoreScroll.restart()
-                            }
+                        Loader {
+                            id: pageLoader; width: scroll.availableWidth - Shared.DesktopStyle.px(12); active: root.presented
+                            property real entrance: 1
+                            opacity: entrance
+                            onLoaded: { pageEnter.restart(); restoreScroll.restart() }
+                            NumberAnimation { id: pageEnter; target: pageLoader; property: "entrance"; from: 0; to: 1; duration: Shared.DesktopStyle.fast }
+                            sourceComponent: root.page === "appearance" ? appearance : root.page === "calendars" ? calendars : root.page === "modes" ? modes
+                                : root.page === "notifications" ? notificationSettings : controls
                             Rectangle {
                                 visible: root.highlightY >= 0; y: Math.max(0, root.highlightY); width: parent.width; height: Shared.DesktopStyle.px(40)
-                                radius: Shared.DesktopStyle.px(8); color: "transparent"; border.width: Shared.DesktopStyle.px(2); border.color: Colors.accent
+                                radius: Shared.DesktopStyle.radiusControl; color: "transparent"; border.width: Shared.DesktopStyle.px(2); border.color: Colors.accent
                             }
                         }
                     }
@@ -277,4 +256,5 @@ FloatingWindow {
     Component { id: calendars; CalendarAccountsPage {} }
     Component { id: appearance; AppearancePanel { section: root.appearanceSection } }
     Component { id: modes; WorkModesPage {} }
+    Component { id: notificationSettings; NotificationsPage { onPageRequested: (page, target) => root.choose(page, target) } }
 }

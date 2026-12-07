@@ -8,7 +8,7 @@ Dropdown {
 
     property var item: null
     property var stack: []
-    cardWidth: Shared.DesktopStyle.px(260)
+    cardWidth: Shared.DesktopStyle.cardNarrow
 
     function show(trayItem, anchor) {
         if (open && item === trayItem) { open = false; return }
@@ -58,7 +58,7 @@ Dropdown {
                 visible: !entry.modelData.isSeparator
                 width: parent.width
                 enabled: entry.modelData.enabled
-                opacity: enabled ? 1 : 0.45
+                opacity: enabled ? 1 : Shared.DesktopStyle.disabledOpacity
                 label: menu.plain(entry.modelData.text)
                 current: entry.modelData.checkState === Qt.Checked
                 glyph: entry.modelData.buttonType === QsMenuButtonType.CheckBox

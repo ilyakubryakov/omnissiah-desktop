@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Services.Pipewire
 import Quickshell.Services.SystemTray
+import Quickshell.Hyprland
 import "../shared" as Shared
 
 Item {
@@ -11,10 +12,12 @@ Item {
     required property string token
     required property var bar
     readonly property bool shown: token === "battery" ? Quickshell.env("ONINIX_LAPTOP") === "1"
+        && !!DesktopData.controls.laptop?.battery
         : token === "recording" ? StatusState.recording
         : token === "awake" ? StatusState.awake : true
+    readonly property int slotHeight: root.bar && root.bar.barHeight !== undefined ? root.bar.barHeight : PanelStyle.barHeight
     implicitWidth: loader.item ? loader.item.implicitWidth : 0
-    implicitHeight: PanelStyle.barHeight
+    implicitHeight: slotHeight
 
     Loader {
         id: loader
@@ -33,9 +36,9 @@ Item {
     Component {
         id: notebook
         Seg {
-            glyph: "\u{F044}"
-            toolTip: "Notebook"
-            tint: Colors.accent
+            glyph: "\u{F03EB}"
+            toolTip: MeetingsData.active ? "Meeting recording · " + MeetingsData.clock(MeetingsData.active.elapsed) : "Notebook"
+            tint: MeetingsData.active ? Colors.red : Colors.accent
             onClicked: root.bar.openPanel("notebook")
         }
     }
@@ -63,7 +66,7 @@ Item {
                     visible: trayState.shown
                     readonly property int iconSize: Math.round((Colors.fontSize + Shared.DesktopStyle.px(2)) * 0.8)
                     implicitWidth: Colors.fontSize + Shared.DesktopStyle.px(4)
-                    implicitHeight: root.bar.implicitHeight
+                    implicitHeight: root.slotHeight
                     readonly property string glyph: {
                         const k = ((trayIcon.modelData.id || "") + " " + (trayIcon.modelData.title || "") + " "
                                    + (trayIcon.modelData.tooltipTitle || "")).toLowerCase()
@@ -83,18 +86,19 @@ Item {
                         }
                         if (k.includes("kde connect")) return "\u{F011C}"
                         const app = Hypr.icon(k)
-                        return app === "\u{F05AF}" ? "" : app
+                        return app === Hypr.genericGlyph ? "" : app
                     }
-                    Text {
-                        visible: trayIcon.glyph !== ""
+                    ApplicationIcon {
+                        id: traySymbol
+                        visible: hasSymbol
                         anchors.centerIn: parent
-                        text: trayIcon.glyph
-                        color: trayMenu.open && trayMenu.item === trayIcon.modelData ? Colors.bright : Colors.foreground
-                        font.family: Colors.iconFont
-                        font.pixelSize: Colors.fontSize + Shared.DesktopStyle.px(2)
+                        appClass: trayIcon.modelData.id || ""
+                        glyph: trayIcon.glyph
+                        glyphColor: trayMenu.open && trayMenu.item === trayIcon.modelData ? Colors.bright : Colors.foreground
+                        iconSize: Colors.fontSize + Shared.DesktopStyle.px(2)
                     }
                     Image {
-                        visible: trayIcon.glyph === ""
+                        visible: !traySymbol.hasSymbol
                         anchors.centerIn: parent
                         width: trayIcon.iconSize
                         height: trayIcon.iconSize
@@ -128,6 +132,7 @@ Item {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+                        onPressed: PopupState.barPressed(hover)
                         onClicked: m => {
                             const item = trayIcon.modelData
                             if (m.button === Qt.MiddleButton) item.secondaryActivate()
@@ -161,9 +166,7 @@ Item {
             readonly property bool wired: links.some(c => c.type === "ethernet")
             readonly property bool wireless: links.some(c => c.type === "wifi")
             glyph: wired ? "\u{F0200}" : wireless ? "\u{F05A9}" : "\u{F05AA}"
-            label: wired || wireless ? "" : ({
-                full: "Connected", portal: "Sign-in required", limited: "Limited", none: "Offline"
-            })[DesktopData.network.connectivity] || "Network"
+            label: wired || wireless ? "" : ({full: "Connected", portal: "Sign-in required", limited: "Limited", none: "Offline"})[DesktopData.network.connectivity] || "Network"
             tint: Colors.foreground
             onClicked: networkPopup.togglePinned()
             BarPopup {
@@ -171,7 +174,7 @@ Item {
                 anchorItem: networkSeg; barWindow: root.bar
                 triggerHovered: networkSeg.hovered
                 onOpenedChanged: if (opened) DesktopData.refresh()
-                NetworkCard { Layout.fillWidth: true; onDetailsRequested: { DesktopData.controlTab = "network"; root.bar.openPanel("controls") } }
+                NetworkCard { Layout.fillWidth: true; onDetailsRequested: { root.bar.openPanel("network") } }
             }
         }
     }
@@ -188,8 +191,11 @@ Item {
                 id: powerPopup
                 anchorItem: batterySeg; barWindow: root.bar
                 triggerHovered: batterySeg.hovered
-                onOpenedChanged: if (opened) DesktopData.refresh()
-                PowerCard { Layout.fillWidth: true; onDetailsRequested: { DesktopData.controlTab = "power"; root.bar.openPanel("controls") } }
+                PowerCard {
+                    opened: powerPopup.opened
+                    Layout.fillWidth: true
+                    onDetailsRequested: { root.bar.openPanel("power") }
+                }
             }
         }
     }
@@ -205,12 +211,11 @@ Item {
     Component {
         id: awake
         Seg {
-            glyph: "\u{F0176}"
             toolTip: "Keep awake"
-            tint: Colors.accent
             onClicked: StatusState.toggleAwake()
         }
     }
+
 
     Component {
         id: capture
@@ -226,10 +231,10 @@ Item {
                 id: captureMenu
                 anchorItem: captureSeg
                 barWindow: root.bar
-                cardWidth: Shared.DesktopStyle.px(300)
+                cardWidth: Shared.DesktopStyle.cardNarrow
                 readonly property var cap: captureSeg.cap
                 function pretty(combo) {
-                    const names = { SUPER: "Win", CTRL: "Ctrl", ALT: "Alt", SHIFT: "Shift" }
+                    const names = { SUPER: "Super", CTRL: "Ctrl", ALT: "Alt", SHIFT: "Shift" }
                     return (combo || "").split("+").map(k => names[k] || k).join("+")
                 }
                 function pick(key, value) { DesktopData.act("capture-set", [key, value]) }
@@ -268,7 +273,7 @@ Item {
                 DropdownRow {
                     glyph: "\u{F097B}"
                     label: "Shortcuts…"
-                    onClicked: { captureMenu.open = false; DesktopData.controlTab = "session"; root.bar.openPanel("controls") }
+                    onClicked: { captureMenu.open = false; root.bar.openPanel("session") }
                 }
             }
         }
@@ -279,34 +284,67 @@ Item {
         Seg {
             id: micSeg
             readonly property var input: Shared.AudioState.input
+            readonly property var node: Shared.AudioState.source
             glyph: input && !input.muted ? "\u{F036C}" : "\u{F036D}"
             tint: !input ? Colors.muted : input.muted ? Colors.foreground : Colors.accent
-            onClicked: micPopup.togglePinned()
-            onRightClicked: if (Shared.AudioState.input) Shared.AudioState.input.muted = !Shared.AudioState.input.muted
-            BarPopup {
-                id: micPopup
-                anchorItem: micSeg; barWindow: root.bar
-                triggerHovered: micSeg.hovered
-                AudioCard { Layout.fillWidth: true; onDetailsRequested: { DesktopData.controlTab = "audio"; root.bar.openPanel("controls") } }
-            }
+            toolTip: !input ? "No microphone"
+                : "Microphone · " + (input.muted ? "muted" : Math.round(input.volume * 100) + "%")
+                  + (node ? "\n" + (node.nickname || node.description || node.name) : "")
+                  + "\nClick to " + (input.muted ? "unmute" : "mute") + " · scroll for level · right-click for Sound settings"
+            onClicked: if (input) input.muted = !input.muted
+            onRightClicked: { root.bar.openPanel("audio") }
+            wheelEnabled: !!input
+            onWheel: steps => { if (input) input.volume = Math.max(0, Math.min(1, input.volume + steps * 0.05)) }
         }
     }
     Component {
         id: notifications
-        Seg {
-            id: notificationSeg
-            glyph: "\u{F009A}"
-            badge: DesktopData.unreadCount === 0 ? "transparent" : DesktopData.controls.dnd ? Colors.muted : Colors.statusUrgent
-            tint: DesktopData.controls.dnd ? Colors.muted : Colors.foreground
-            onClicked: { notificationPopup.dismiss(); root.bar.openPanel("notifications") }
-            BarPopup {
-                id: notificationPopup
-                anchorItem: notificationSeg; barWindow: root.bar
-                triggerHovered: notificationSeg.hovered && !DesktopData.notificationsOpen
-                cardWidth: Shared.DesktopStyle.px(420)
-                onOpenedChanged: if (opened) DesktopData.readNotifications()
-                Timer { interval: 5000; repeat: true; running: notificationPopup.opened; onTriggered: DesktopData.readNotifications() }
-                NotificationCard { Layout.fillWidth: true; onDetailsRequested: root.bar.openPanel("notifications") }
+        RowLayout {
+            id: notificationGroup
+            spacing: Shared.DesktopStyle.px(3)
+            readonly property bool watching: visible && root.bar.visible
+            readonly property var dpms: root.bar.screen ? Hyprland.monitorFor(root.bar.screen)?.lastIpcObject?.dpmsStatus : false
+            readonly property bool outputActive: watching && dpms !== false && dpms !== 0
+            property bool counted: false
+            function syncInbox() {
+                if (counted === outputActive) return
+                counted = outputActive
+                AgentInboxData.viewers += counted ? 1 : -1
+            }
+            onOutputActiveChanged: syncInbox()
+            Component.onCompleted: syncInbox()
+            Component.onDestruction: if (counted) AgentInboxData.viewers--
+            Seg {
+                visible: AgentInboxData.age !== ""
+                label: AgentInboxData.age
+                toolTip: "Agent inbox · oldest item " + label + " ago"
+                tint: Colors.statusWarning
+                preserveTint: true
+                iconComponent: Component {
+                    Rectangle {
+                        implicitWidth: Shared.DesktopStyle.px(6)
+                        implicitHeight: implicitWidth
+                        radius: width / 2
+                        color: Colors.statusWarning
+                    }
+                }
+                onClicked: AgentInboxData.openMenu()
+            }
+            Seg {
+                id: notificationSeg
+                glyph: "\u{F009A}"
+                badge: DesktopData.unreadCount === 0 ? "transparent" : DesktopData.controls.dnd ? Colors.muted : Colors.statusUrgent
+                tint: DesktopData.controls.dnd ? Colors.muted : Colors.foreground
+                onClicked: { notificationPopup.dismiss(); root.bar.openPanel("notifications") }
+                BarPopup {
+                    id: notificationPopup
+                    anchorItem: notificationSeg; barWindow: root.bar
+                    triggerHovered: notificationSeg.hovered && !DesktopData.notificationsOpen
+                    cardWidth: Shared.DesktopStyle.cardDefault
+                    onOpenedChanged: if (opened) DesktopData.readNotifications()
+                    Timer { interval: 5000; repeat: true; running: notificationPopup.opened; onTriggered: DesktopData.readNotifications() }
+                    NotificationCard { Layout.fillWidth: true; onDetailsRequested: root.bar.openPanel("notifications") }
+                }
             }
         }
     }
@@ -314,18 +352,21 @@ Item {
         id: volume
         Seg {
             id: volSeg
-            readonly property var audio: Pipewire.defaultAudioSink ? Pipewire.defaultAudioSink.audio : null
+            readonly property var sink: Pipewire.defaultAudioSink
+            readonly property var audio: sink ? sink.audio : null
             glyph: audio && audio.muted ? "\u{F0581}" : "\u{F057E}"
             label: audio ? Math.round(audio.volume * 100) + "%" : "--"
-            onClicked: audioPopup.togglePinned()
-            onRightClicked: if (audio) audio.muted = !audio.muted
+            tabular: true
+            tint: audio && audio.muted ? Colors.muted : Colors.foreground
+            toolTip: !audio ? "No output device"
+                : "Output · " + (audio.muted ? "muted" : Math.round(audio.volume * 100) + "%")
+                  + "\n" + (sink.nickname || sink.description || sink.name)
+                  + "\nClick to " + (audio.muted ? "unmute" : "mute") + " · scroll for volume · right-click for Sound settings"
+            onClicked: if (audio) audio.muted = !audio.muted
+            onRightClicked: { root.bar.openPanel("audio") }
+            wheelEnabled: !!audio
+            onWheel: steps => { if (audio) audio.volume = Math.max(0, Math.min(1, audio.volume + steps * 0.05)) }
             PwObjectTracker { objects: [Pipewire.defaultAudioSink] }
-            BarPopup {
-                id: audioPopup
-                anchorItem: volSeg; barWindow: root.bar
-                triggerHovered: volSeg.hovered
-                AudioCard { Layout.fillWidth: true; onDetailsRequested: { DesktopData.controlTab = "audio"; root.bar.openPanel("controls") } }
-            }
         }
     }
     Component {
@@ -340,7 +381,7 @@ Item {
                 anchorItem: clockSeg
                 barWindow: root.bar
                 triggerHovered: clockSeg.hovered
-                cardWidth: Shared.DesktopStyle.px(396)
+                cardWidth: Shared.DesktopStyle.cardDefault
                 onOpenedChanged: if (opened) calendarBody.reset()
                 CalendarCard { id: calendarBody; Layout.fillWidth: true; cal: root.bar.cal; onAccountsRequested: { PopupState.close(); root.bar.openPanel("calendars") } }
             }
@@ -350,8 +391,8 @@ Item {
         id: controls
         Seg {
             id: controlsSeg
-            glyph: "\u{F1DE}"
-            toolTip: "Control Center · " + (DesktopData.controls.mode || "normal") + " · Meta+Ctrl+C"
+            glyph: "\u{F062E}"
+            toolTip: "Control Center · " + (DesktopData.controls.mode || "normal") + " · Super+Ctrl+C"
             tint: (DesktopData.controls.mode || "normal") === "normal" ? Colors.foreground : Colors.accent
             onClicked: controlCenter.togglePinned()
             readonly property bool primary: root.bar.screen === Shared.Screens.main
@@ -365,11 +406,14 @@ Item {
             BarPopup {
                 id: controlCenter
                 anchorItem: controlsSeg; barWindow: root.bar
-                cardWidth: Shared.DesktopStyle.px(420)
+                cardWidth: Shared.DesktopStyle.cardDefault
                 onOpenedChanged: if (opened) DesktopData.refresh()
                 ControlCenterCard {
                     Layout.fillWidth: true
-                    onSettingsRequested: page => { controlCenter.dismiss(); if (page) DesktopData.controlTab = page; root.bar.openPanel("controls") }
+                    opened: controlCenter.opened
+                    heightLimit: (root.bar.screen ? root.bar.screen.height : Shared.DesktopStyle.px(720))
+                                 - root.bar.height - PanelStyle.outerGap - Shared.DesktopStyle.px(50)
+                    onSettingsRequested: page => { controlCenter.dismiss(); root.bar.openPanel(page || "controls") }
                 }
             }
         }

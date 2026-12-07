@@ -9,10 +9,13 @@ PanelWindow {
     screen: Shared.Screens.main
     visible: hide.running && Shared.Screens.main !== null
     anchors { bottom: true }
-    margins.bottom: Shared.DesktopStyle.px(72)
+    property var dictationOsd: null
+    margins.bottom: PanelStyle.osdInset
+        + (dictationOsd?.visible && dictationOsd.screen === root.screen
+           ? dictationOsd.implicitHeight + Shared.DesktopStyle.spaceUnit * 2 : 0)
     implicitWidth: Shared.DesktopStyle.px(360)
     implicitHeight: Shared.DesktopStyle.px(94)
-    exclusiveZone: 0
+    exclusionMode: ExclusionMode.Ignore
     color: "transparent"
     focusable: false
     mask: Region { }
@@ -56,17 +59,20 @@ PanelWindow {
     Timer { id: hide; interval: 1200 }
     Rectangle {
         anchors.fill: parent
-        color: Colors.background
-        border.color: root.muted ? Colors.red : Colors.accent
-        border.width: 1
+        color: ShellLayout.glassPopups
+            ? Qt.rgba(Colors.background.r, Colors.background.g, Colors.background.b, 0.84)
+            : Colors.background
+        radius: Shared.DesktopStyle.radiusCard
+        border.color: Colors.windowOutline
+        border.width: Shared.DesktopStyle.stroke
         Column {
-            anchors.fill: parent; anchors.margins: Shared.DesktopStyle.px(14)
-            spacing: Shared.DesktopStyle.px(6)
+            anchors.fill: parent; anchors.margins: Shared.DesktopStyle.space4
+            spacing: Shared.DesktopStyle.space2
             Text {
                 width: parent.width
-                text: root.kind + "  " + (root.muted ? "MUTED" : Math.round(root.volume * 100) + "%")
-                color: root.muted ? Colors.red : Colors.foreground
-                font.family: Colors.textFont; font.pixelSize: Shared.DesktopStyle.px(16)
+                text: root.kind + "  " + (root.muted ? "Muted" : Math.round(root.volume * 100) + "%")
+                color: root.muted ? Colors.statusUrgent : Colors.foreground
+                font.family: Colors.textFont; font.pixelSize: Shared.DesktopStyle.textTitle
             }
             Text {
                 width: parent.width; elide: Text.ElideRight

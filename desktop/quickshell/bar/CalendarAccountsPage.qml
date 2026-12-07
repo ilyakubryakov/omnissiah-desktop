@@ -11,7 +11,7 @@ ColumnLayout {
     property bool setup: false
     property bool adding: false
     property string removeId: ""
-    spacing: Shared.DesktopStyle.px(20)
+    spacing: Shared.DesktopStyle.space6
     Component.onCompleted: CalendarAccounts.opened = true
     Component.onDestruction: CalendarAccounts.opened = false
     Connections {
@@ -32,8 +32,8 @@ ColumnLayout {
         SettingsRow {
             title: root.adding ? "Choose a provider below" : "One agenda, all your accounts"
             subtitle: CalendarAccounts.busy && CalendarAccounts.authUrl === "" ? (CalendarAccounts.signingIn ? "Preparing secure sign-in…" : "Updating calendars…") : ""
-            UiButton { text: "Sync now"; glyph: "\u{F021}"; visible: !root.adding; enabled: !CalendarAccounts.busy; onClicked: CalendarAccounts.request({op: "sync"}) }
-            UiButton { text: root.adding ? "Back to accounts" : "Add account"; glyph: root.adding ? "\u{F060}" : "\u{F067}"; enabled: !CalendarAccounts.busy; onClicked: root.adding = !root.adding }
+            UiButton { text: "Sync now"; glyph: "\u{F0450}"; visible: !root.adding; enabled: !CalendarAccounts.busy; onClicked: CalendarAccounts.request({op: "sync"}) }
+            UiButton { text: root.adding ? "Back to accounts" : "Add account"; glyph: root.adding ? "\u{F004D}" : "\u{F0415}"; enabled: !CalendarAccounts.busy; onClicked: root.adding = !root.adding }
         }
         SettingsRow {
             visible: CalendarAccounts.error !== "" || CalendarAccounts.message !== ""
@@ -75,7 +75,7 @@ ColumnLayout {
                     subtitle: account.modelData.enabled ? root.syncText(calendar.modelData) : "Paused · saved settings"
                     UiButton {
                         text: calendar.modelData.selected ? "Shown" : "Show"
-                        glyph: calendar.modelData.selected ? "\u{F00C}" : "\u{F067}"
+                        glyph: calendar.modelData.selected ? "\u{F012C}" : "\u{F0415}"
                         selected: calendar.modelData.selected
                         Accessible.name: (calendar.modelData.selected ? "Hide " : "Show ") + calendar.modelData.name
                         enabled: !CalendarAccounts.busy && account.modelData.enabled

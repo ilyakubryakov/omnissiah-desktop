@@ -6,7 +6,7 @@ import "../shared" as Shared
 
 ColumnLayout {
     id: root
-    spacing: Shared.DesktopStyle.px(20)
+    spacing: Shared.DesktopStyle.space6
     readonly property int sliderWidth: Shared.DesktopStyle.px(300)
     readonly property var backgrounds: ["plain", "accent", "wallpaper"]
     readonly property var buttonModes: ["neutral", "theme", "groups"]
@@ -24,7 +24,8 @@ ColumnLayout {
         }
         SettingsRow {
             title: "Rounded corners"
-            SettingSlider { Layout.preferredWidth: root.sliderWidth; from: 0; to: 24; stepSize: 2; value: ShellLayout.state.panelRadius ?? PanelStyle.cornerRadius; format: v => v === 0 ? "Square" : Math.round(v) + " px"; onCommitted: v => ShellLayout.change(["panel-radius", String(Math.round(v))]) }
+            subtitle: Shared.DesktopStyle.panelBackgroundsSquare ? "Panel corners is Square: the panels stay square. Choose Soft on the Windows tab to use this radius." : ""
+            SettingSlider { Layout.preferredWidth: root.sliderWidth; enabled: !Shared.DesktopStyle.panelBackgroundsSquare; from: 0; to: 24; stepSize: 2; value: ShellLayout.state.panelRadius ?? PanelStyle.cornerRadius; format: v => v === 0 ? "Square" : Math.round(v) + " px"; onCommitted: v => ShellLayout.change(["panel-radius", String(Math.round(v))]) }
         }
     }
 
@@ -60,7 +61,7 @@ ColumnLayout {
                 id: groupSetting
                 required property var modelData
                 title: modelData.name
-                Rectangle { width: Shared.DesktopStyle.px(12); height: Shared.DesktopStyle.px(12); radius: Shared.DesktopStyle.px(6); color: ShellLayout.toneColor(ShellLayout.toneName(groupSetting.modelData.id)) }
+                Rectangle { width: Shared.DesktopStyle.px(12); height: Shared.DesktopStyle.px(12); radius: width / 2; color: ShellLayout.toneColor(ShellLayout.toneName(groupSetting.modelData.id)) }
                 SettingCombo {
                     Layout.preferredWidth: Shared.DesktopStyle.px(180)
                     model: ShellLayout.tones.map(t => t.name)
@@ -97,7 +98,7 @@ ColumnLayout {
                 id: buttonSetting
                 required property var modelData
                 title: modelData.name
-                Rectangle { width: Shared.DesktopStyle.px(12); height: Shared.DesktopStyle.px(12); radius: Shared.DesktopStyle.px(6); color: ShellLayout.buttonColor(buttonSetting.modelData.id) }
+                Rectangle { width: Shared.DesktopStyle.px(12); height: Shared.DesktopStyle.px(12); radius: width / 2; color: ShellLayout.buttonColor(buttonSetting.modelData.id) }
                 SettingCombo {
                     Layout.preferredWidth: Shared.DesktopStyle.px(180)
                     model: ShellLayout.tones.map(t => t.name)

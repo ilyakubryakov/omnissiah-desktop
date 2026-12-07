@@ -21,7 +21,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         anchors.margins: Shared.DesktopStyle.px(6)
-        radius: Shared.DesktopStyle.px(18)
+        radius: Shared.DesktopStyle.radiusCard
         color: Colors.bright
         opacity: tile.selected ? 0.16 : mouse.containsMouse && pad.drag === "" ? 0.07 : 0
     }
@@ -29,10 +29,10 @@ Item {
     Rectangle {
         visible: tile.hovered && !tile.dropInto
         x: pad.hover && pad.hover.after ? parent.width - width : 0
-        y: Shared.DesktopStyle.px(14)
+        y: art.y
         width: Shared.DesktopStyle.px(3)
         height: Shared.DesktopStyle.px(72)
-        radius: Shared.DesktopStyle.px(2)
+        radius: Shared.DesktopStyle.radiusBadge
         color: Colors.accent
     }
 
@@ -40,29 +40,26 @@ Item {
         id: art
         width: Shared.DesktopStyle.px(72)
         height: Shared.DesktopStyle.px(72)
-        y: Shared.DesktopStyle.px(14)
+        y: Shared.DesktopStyle.px(20)
         anchors.horizontalCenter: parent.horizontalCenter
         scale: tile.dropInto ? 1.1 : 1
         Behavior on scale { NumberAnimation { duration: 120 } }
 
-        Image {
+        TintedIcon {
             visible: !tile.isFolder
             anchors.fill: parent
             source: tile.entry ? pad.iconFor(tile.entry) : ""
-            sourceSize.width: Shared.DesktopStyle.px(128)
-            sourceSize.height: Shared.DesktopStyle.px(128)
-            fillMode: Image.PreserveAspectFit
+            sourceSize: Qt.size(Shared.DesktopStyle.px(128), Shared.DesktopStyle.px(128))
             asynchronous: true
-            smooth: true
-            mipmap: true
+            tinted: IconTint.launchpad
         }
         Rectangle {
             visible: tile.isFolder
             anchors.fill: parent
-            radius: Shared.DesktopStyle.px(18)
+            radius: Shared.DesktopStyle.radiusCard
             color: Qt.rgba(Colors.lightBackground.r, Colors.lightBackground.g, Colors.lightBackground.b, 0.72)
             border.width: tile.dropInto ? Shared.DesktopStyle.px(2) : 1
-            border.color: tile.dropInto ? Colors.accent : Qt.rgba(Colors.bright.r, Colors.bright.g, Colors.bright.b, 0.14)
+            border.color: tile.dropInto ? Colors.accent : Colors.outline
 
             Grid {
                 anchors.centerIn: parent
@@ -70,15 +67,15 @@ Item {
                 spacing: Shared.DesktopStyle.spaceUnit
                 Repeater {
                     model: tile.isFolder ? pad.folderApps(tile.itemId).slice(0, 9) : []
-                    Image {
+                    TintedIcon {
                         required property var modelData
                         width: Shared.DesktopStyle.px(16)
                         height: Shared.DesktopStyle.px(16)
                         source: pad.apps[modelData] ? pad.iconFor(pad.apps[modelData]) : ""
-                        sourceSize.width: Shared.DesktopStyle.px(32)
-                        sourceSize.height: Shared.DesktopStyle.px(32)
+                        sourceSize: Qt.size(Shared.DesktopStyle.px(32), Shared.DesktopStyle.px(32))
                         asynchronous: true
-                        smooth: true
+                        mipmap: false
+                        tinted: IconTint.launchpad
                     }
                 }
             }
@@ -87,7 +84,7 @@ Item {
             visible: !tile.isFolder && tile.dropInto
             anchors.fill: parent
             anchors.margins: -Shared.DesktopStyle.px(6)
-            radius: Shared.DesktopStyle.px(20)
+            radius: Shared.DesktopStyle.radiusWindow
             color: "transparent"
             border.width: Shared.DesktopStyle.px(2)
             border.color: Colors.accent
@@ -103,10 +100,8 @@ Item {
         elide: Text.ElideRight
         text: tile.isFolder ? (tile.folder ? tile.folder.name : "") : (tile.entry ? tile.entry.name : "")
         color: Colors.bright
-        style: Text.Raised
-        styleColor: Qt.alpha(Colors.shadow, 0.35)
         font.family: Colors.textFont
-        font.pixelSize: Colors.fontSize + Shared.DesktopStyle.px(1)
+        font.pixelSize: Shared.DesktopStyle.textLabel
     }
 
     MouseArea {
@@ -139,7 +134,7 @@ Item {
     Rectangle {
         visible: !tile.isFolder && (tile.selected || mouse.containsMouse || pinMouse.containsMouse || PinnedApps.contains(tile.itemId))
         anchors.right: parent.right; anchors.top: parent.top; anchors.margins: Shared.DesktopStyle.px(7)
-        width: Shared.DesktopStyle.px(28); height: Shared.DesktopStyle.px(28); radius: Shared.DesktopStyle.px(14)
+        width: Shared.DesktopStyle.px(28); height: Shared.DesktopStyle.px(28); radius: width / 2
         color: Colors.background
         Text { anchors.centerIn: parent; text: "\u{F0403}"; font.family: Colors.iconFont; font.pixelSize: Shared.DesktopStyle.px(15); color: PinnedApps.contains(tile.itemId) ? Colors.accent : Colors.muted }
         MouseArea { id: pinMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: PinnedApps.toggle(tile.itemId) }

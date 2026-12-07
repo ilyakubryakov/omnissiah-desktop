@@ -9,6 +9,21 @@ ColumnLayout {
     id: root
     spacing: Shared.DesktopStyle.cardSpacing
     property string query: ""
+    property int selected: 0
+    onQueryChanged: selected = 0
+    onRowsChanged: selected = Math.max(0, Math.min(selected, rows.length - 1))
+    function move(step) {
+        selected = Math.max(0, Math.min(selected + step, rows.length - 1))
+        const item = entries.itemAt(selected)
+        for (let ancestor = root.parent; item && ancestor; ancestor = ancestor.parent) {
+            if (!(ancestor instanceof Flickable)) continue
+            const top = item.mapToItem(ancestor.contentItem, 0, 0).y
+            if (top < ancestor.contentY) ancestor.contentY = top
+            else if (top + item.height > ancestor.contentY + ancestor.height)
+                ancestor.contentY = Math.min(top, top + item.height - ancestor.height)
+            break
+        }
+    }
     readonly property var rows: DesktopData.clips.filter(c => c.text.toLowerCase().includes(query.toLowerCase()))
 
     function colorOf(text) {
@@ -42,28 +57,33 @@ ColumnLayout {
         padding: Shared.DesktopStyle.controlPadding
         background: Rectangle { color: Colors.lightBackground; border.width: 1; border.color: search.activeFocus ? Colors.accent : Colors.selection }
         onTextChanged: root.query = text
-        onAccepted: if (root.rows.length && !DesktopData.busy) DesktopData.act("copy", [root.rows[0].id])
+        Keys.onUpPressed: root.move(-1)
+        Keys.onDownPressed: root.move(1)
+        onAccepted: if (root.rows[root.selected] && !DesktopData.busy) DesktopData.act("copy", [root.rows[root.selected].id])
         Component.onCompleted: Qt.callLater(() => search.forceActiveFocus())
     }
-    UiLabel { text: "Enter copies the first match. Paste with Ctrl+V. Pinned text stays above the history on this machine."; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(12); Layout.fillWidth: true; wrapMode: Text.Wrap }
+    UiLabel { text: "Use ↑ / ↓ to select. Enter copies the selection. Paste with Ctrl+V. Pinned text stays above the history on this machine."; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(12); Layout.fillWidth: true; wrapMode: Text.Wrap }
     UiLabel { visible: root.rows.length === 0; text: "No matching entries"; color: Colors.muted }
     Repeater {
+        id: entries
         model: root.rows
         Rectangle {
             id: entry
             required property var modelData
+            required property int index
+            radius: Shared.DesktopStyle.radiusCard
             readonly property bool pinned: !!modelData.pinned
             readonly property bool picture: modelData.image !== ""
             readonly property string swatch: picture ? "" : root.colorOf(modelData.text)
             readonly property string stamp: picture ? "" : root.timestampOf(modelData.text)
             Layout.fillWidth: true
             implicitHeight: content.implicitHeight + Shared.DesktopStyle.px(24)
-            color: Colors.lightBackground
-            border.width: pinned ? 1 : 0; border.color: Colors.accent
+            color: index === root.selected ? Colors.selection : Colors.lightBackground
+            border.width: pinned || index === root.selected ? 1 : 0; border.color: Colors.accent
             ColumnLayout {
                 id: content
-                anchors { left: parent.left; right: parent.right; top: parent.top; margins: Shared.DesktopStyle.px(12) }
-                spacing: Shared.DesktopStyle.px(10)
+                anchors { left: parent.left; right: parent.right; top: parent.top; margins: Shared.DesktopStyle.space3 }
+                spacing: Shared.DesktopStyle.space3
                 Image {
                     Layout.fillWidth: true; Layout.preferredHeight: visible ? Shared.DesktopStyle.px(160) : 0
                     visible: entry.modelData.image !== ""
@@ -73,9 +93,9 @@ ColumnLayout {
                     asynchronous: true; cache: false
                 }
                 RowLayout {
-                    Layout.fillWidth: true; spacing: Shared.DesktopStyle.px(10)
+                    Layout.fillWidth: true; spacing: Shared.DesktopStyle.space3
                     UiLabel {
-                        visible: entry.pinned; text: "\uf08d"; color: Colors.accent
+                        visible: entry.pinned; text: "\u{F0403}"; color: Colors.accent
                         font.family: Colors.iconFont; font.pixelSize: Shared.DesktopStyle.px(13); Layout.alignment: Qt.AlignTop
                         Accessible.name: "Pinned"
                     }
@@ -95,10 +115,10 @@ ColumnLayout {
                 }
                 UiLabel { visible: entry.stamp !== ""; text: "Timestamp: " + entry.stamp; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(12) }
                 RowLayout {
-                    spacing: Shared.DesktopStyle.px(6)
+                    spacing: Shared.DesktopStyle.space2
                     UiButton { text: "Copy"; enabled: !DesktopData.busy; onClicked: DesktopData.act("copy", [entry.modelData.id]) }
                     UiButton {
-                        visible: !entry.picture; text: entry.pinned ? "Unpin" : "Pin"; glyph: "\uf08d"; enabled: !DesktopData.busy
+                        visible: !entry.picture; text: entry.pinned ? "Unpin" : "Pin"; glyph: "\u{F0403}"; enabled: !DesktopData.busy
                         onClicked: entry.pinned ? DesktopData.act("delete", [entry.modelData.id]) : DesktopData.act("clip-pin", [entry.modelData.id])
                     }
                     UiButton {

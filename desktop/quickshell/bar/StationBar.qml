@@ -25,7 +25,7 @@ PanelWindow {
     readonly property string role: Shared.Screens.main && modelData.name === Shared.Screens.main.name ? "primary" : "secondary"
     readonly property var groups: ShellPrefs.layouts[role][edge]
     readonly property bool editing: ShellPrefs.editingPanels && ShellPrefs.editRole === role
-    readonly property var weights: ({launchers: 1, workspaces: 0.9, status: 1.4, media: 1.1, window: 0.8, metrics: 1.5})
+    readonly property var weights: ({launchers: 1, workspaces: 0.9, status: 1.4, media: 1.2, window: 0.8, metrics: 1.5})
     readonly property real weightSum: groups.reduce((sum, name) => sum + weights[name], 0)
     screen: modelData
     visible: groups.length > 0 || editing
@@ -58,8 +58,13 @@ PanelWindow {
         x: panelContext.sideGapFor(shellWindow.width); width: Math.max(0, shellWindow.width - 2 * x); height: shellWindow.height
         onWidthChanged: Qt.callLater(shellWindow.arrange)
         MouseArea {
-            anchors.fill: parent; acceptedButtons: Qt.RightButton
-            onClicked: { ShellPrefs.editRole = shellWindow.role; ShellPrefs.editingPanels = true; shellWindow.openPanel("panels") }
+            id: emptyBar
+            anchors.fill: parent; acceptedButtons: Qt.AllButtons
+            onPressed: PopupState.barPressed(emptyBar)
+            onClicked: m => {
+                if (m.button !== Qt.RightButton) return
+                ShellPrefs.editRole = shellWindow.role; ShellPrefs.editingPanels = true; shellWindow.openPanel("panels")
+            }
         }
         Repeater {
             id: groupRepeater; model: shellWindow.groups

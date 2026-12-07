@@ -7,6 +7,8 @@ Singleton {
     id: root
     property var roles: ({})
     property string primaryOutput: ""
+    property string rolesState: "loading"
+    Timer { interval: root.rolesState === "missing" ? 30000 : 5000; running: root.rolesState !== "loaded"; repeat: true; onTriggered: file.reload() }
     function output(role) { return roles[role] || "" }
     function screen(role) {
         const name = output(role)
@@ -28,7 +30,12 @@ Singleton {
         printErrors: false
         watchChanges: true
         onFileChanged: reload()
+        onLoadFailed: error => {
+            root.roles = ({})
+            root.rolesState = error === FileViewError.FileNotFound ? "missing" : "unreadable"
+        }
         onLoaded: {
+            root.rolesState = "loaded"
             const next = {}; let role = ""
             for (const raw of text().split("\n")) {
                 const line = raw.trim()

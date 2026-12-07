@@ -7,13 +7,61 @@ Singleton {
     id: root
     property var state: ({})
     property bool missing: true
+    readonly property string layout: (state.layout || Quickshell.env("ONINIX_DESKTOP_STYLE")) === "omarchy" ? "omarchy" : "classic"
+    readonly property bool isDock: layout === "omarchy"
+    readonly property string dockVisibility: ["smart", "always", "autohide"].includes(state.dockVisibility) ? state.dockVisibility : "smart"
+    readonly property string dockPosition: ["bottom", "left", "right"].includes(state.dockPosition) ? state.dockPosition : "bottom"
+    readonly property int dockIconSize: typeof state.dockIconSize === "number" ? Math.max(36, Math.min(64, Math.round(state.dockIconSize))) : 46
+    readonly property string dockMagnify: ["off", "subtle", "smooth"].includes(state.dockMagnify) ? state.dockMagnify : "smooth"
+    readonly property string dockIconStyle: ["theme", "mono"].includes(state.dockIconStyle) ? state.dockIconStyle : "theme"
+    readonly property bool dockRunning: state.dockRunning !== false
+    readonly property bool dockShelf: state.dockShelf !== false
+    readonly property real dockOpacity: typeof state.dockOpacity === "number" ? Math.max(0.4, Math.min(1, state.dockOpacity / 100)) : 0.82
+    readonly property string dockBarStyle: ["floating", "full"].includes(state.dockBarStyle) ? state.dockBarStyle : "floating"
+    readonly property int dockBarHeight: typeof state.dockBarHeight === "number" ? Math.max(28, Math.min(48, Math.round(state.dockBarHeight))) : 34
+    readonly property real dockBarOpacity: typeof state.dockBarOpacity === "number" ? Math.max(0.4, Math.min(1, state.dockBarOpacity / 100)) : 0.82
+    readonly property string dockBarBackground: ["plain", "accent", "wallpaper"].includes(state.dockBarBackground) ? state.dockBarBackground : "plain"
+    readonly property bool dockAdaptiveBar: state.dockAdaptiveBar !== false
+    readonly property string dockTelemetry: ["auto", "quiet", "full", "compact"].includes(state.dockTelemetry) ? state.dockTelemetry : "auto"
+    readonly property bool dockGlassPopups: state.dockGlassPopups !== false
+    readonly property bool glassPopups: isDock && dockGlassPopups
+    property var dockClearances: ({})
+    function setDockClearance(screenName, owner, depth, edge = "bottom") {
+        if (!screenName) return
+        const next = Object.assign({}, dockClearances)
+        if (depth > 0) {
+            next[screenName] = { owner: owner, depth: depth, edge: edge }
+        } else if (next[screenName] && next[screenName].owner === owner) {
+            delete next[screenName]
+        } else {
+            return
+        }
+        dockClearances = next
+    }
+    function dockClearanceFor(screenName) {
+        return dockEdgeClearanceFor(screenName, "bottom")
+    }
+    function dockEdgeClearanceFor(screenName, edge) {
+        if (!isDock || !screenName) return 0
+        const entry = dockClearances[screenName]
+        return entry && entry.edge === edge && entry.edge === dockPosition ? entry.depth : 0
+    }
+    onIsDockChanged: {
+        if (!isDock) dockClearances = ({})
+        if (wantsWallpaper) refreshWallpaper()
+        else wallpaperPreview = ""
+    }
     readonly property bool adaptivePanels: state.adaptivePanels !== false
     readonly property real panelOpacity: typeof state.panelOpacity === "number" ? Math.max(0.4, Math.min(1, state.panelOpacity / 100)) : 1
     readonly property string panelBackground: ["plain", "accent", "wallpaper"].includes(state.panelBackground) ? state.panelBackground : "plain"
+    readonly property bool wantsWallpaper: panelBackground === "wallpaper" || (isDock && dockBarBackground === "wallpaper")
     property string wallpaperPreview: ""
     readonly property color panelSurface: panelBackground === "wallpaper" && wallpaperColorsReady
         ? wallpaperSurface(wallpaperColors.colors, Colors.background, Colors.foreground, Colors.muted)
         : blend(Colors.background, Colors.accent, panelBackground === "accent" ? 0.06 : 0)
+    readonly property color dockBarSurface: dockBarBackground === "wallpaper" && wallpaperColorsReady
+        ? wallpaperSurface(wallpaperColors.colors, Colors.background, Colors.foreground, Colors.muted)
+        : blend(Colors.background, Colors.accent, dockBarBackground === "accent" ? 0.06 : 0)
     readonly property bool wallpaperColorsReady: wallpaperPreview !== "" && wallpaperColors.colors.length > 0
     function luminance(c) {
         function linear(v) { return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }
@@ -55,9 +103,9 @@ Singleton {
         depth: 3
         rescaleSize: 64
     }
-    function refreshWallpaper() { if (panelBackground === "wallpaper") wallpaperRefresh.restart() }
-    onPanelBackgroundChanged: {
-        if (panelBackground === "wallpaper") refreshWallpaper()
+    function refreshWallpaper() { if (wantsWallpaper) wallpaperRefresh.restart() }
+    onWantsWallpaperChanged: {
+        if (wantsWallpaper) refreshWallpaper()
         else wallpaperPreview = ""
     }
     Component.onCompleted: refreshWallpaper()
@@ -76,7 +124,7 @@ Singleton {
             onStreamFinished: {
                 try {
                     const result = JSON.parse(text)
-                    if (root.panelBackground === "wallpaper") root.wallpaperPreview = result.url || ""
+                    if (root.wantsWallpaper) root.wallpaperPreview = result.url || ""
                 } catch (_) { root.wallpaperPreview = "" }
             }
         }
@@ -96,9 +144,9 @@ Singleton {
         { id: "launchers", name: "Launchers", tone: "neutral" },
         { id: "workspaces", name: "Workspaces", tone: "accent" },
         { id: "status", name: "Status & tray", tone: "cyan" },
-        { id: "media", name: "Media & agenda", tone: "accent" },
-        { id: "window", name: "Active window", tone: "accent" },
-        { id: "metrics", name: "System & weather", tone: "green" }
+        { id: "media", name: "Now: media, agenda, weather", tone: "accent" },
+        { id: "window", name: "Desk", tone: "accent" },
+        { id: "metrics", name: "Station", tone: "green" }
     ]
     readonly property var tones: [
         {id:"none", name:"No tint"}, {id:"neutral", name:"Neutral"}, {id:"accent", name:"Theme accent"},
@@ -116,6 +164,10 @@ Singleton {
         }
         return ({none: Colors.background, neutral: Colors.foreground, accent: Colors.accent,
             warm: Colors.yellow, green: Colors.green, cyan: Colors.cyan, blue: Colors.blue, magenta: Colors.magenta})[name] || Colors.accent
+    }
+    function groupSurface(group) {
+        const name = toneName(group)
+        return blend(panelSurface, toneColor(name), name === "none" ? 0 : groupStrength)
     }
     readonly property string buttonMode: ["neutral", "theme", "groups"].includes(state.buttonMode) ? state.buttonMode : "groups"
     readonly property real buttonStrength: typeof state.buttonStrength === "number" ? Math.max(0, Math.min(1, state.buttonStrength / 100)) : 0.65
@@ -156,8 +208,10 @@ Singleton {
         stdout: StdioCollector { onStreamFinished: { try { const result = JSON.parse(text); if (result.error) root.error = result.error } catch (_) {} } }
         stderr: StdioCollector { onStreamFinished: if (text.trim()) root.error = text.trim() }
         onExited: (code, status) => {
-            if (code === 0) root.error = ""
-            else if (!root.error) root.error = "Could not save layout settings"
+            if (code === 0) {
+                root.error = ""
+                ShellPrefs.refresh()
+            } else if (!root.error) root.error = "Could not save layout settings"
             store.reload()
             Qt.callLater(root.pump)
         }

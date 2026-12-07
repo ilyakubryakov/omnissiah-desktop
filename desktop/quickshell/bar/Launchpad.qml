@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Hyprland
+import "LaunchpadLogic.js" as Logic
 
 PanelWindow {
     id: root
@@ -14,17 +15,40 @@ PanelWindow {
     property string query: ""
     property string openFolder: ""
     property int selected: 0
+    property int folderSelected: 0
+    property bool keyboardSelection: false
+    onOpenFolderChanged: {
+        folderSelected = 0
+        if (openFolder !== "") search.forceActiveFocus()
+    }
     property var st: ({ root: [], folders: {} })
     property bool loaded: false
     property bool seeding: false
     property string drag: ""
     property point dragPos: Qt.point(0, 0)
     property var hover: null
+    property bool dragOut: false
 
-    readonly property int cellW: Shared.DesktopStyle.px(136)
-    readonly property int cellH: Shared.DesktopStyle.px(136)
-    readonly property int gridGutters: Shared.DesktopStyle.px(160)
-    readonly property int columns: Math.max(1, Math.min(8, Math.floor((width - gridGutters) / cellW)))
+    property var liveSize: null
+    property int gripHovers: 0
+    readonly property bool gripHovered: gripHovers > 0
+    readonly property int cardPadding: Shared.DesktopStyle.px(28)
+    readonly property int minCardWidth: Shared.DesktopStyle.px(520)
+    readonly property int minCardHeight: Shared.DesktopStyle.px(420)
+    readonly property var cardSize: Logic.cardSize(width, height, liveSize || ShellPrefs.launchpadSize, minCardWidth, minCardHeight)
+    readonly property int gridWidth: Math.max(1, cardSize.width - 2 * cardPadding)
+    readonly property int minCell: Shared.DesktopStyle.px(180)
+    readonly property int columns: Logic.columns(gridWidth, minCell, 12)
+    readonly property int cellW: Logic.cellWidth(gridWidth, columns)
+    readonly property int cellH: Shared.DesktopStyle.px(152)
+    readonly property int edgeGrip: Shared.DesktopStyle.px(10)
+    readonly property int cornerGrip: Shared.DesktopStyle.px(22)
+    function commitSize() {
+        const size = liveSize
+        liveSize = null
+        const saved = Logic.clampSize(ShellPrefs.launchpadSize)
+        if (size && (size.width !== saved.width || size.height !== saved.height)) ShellPrefs.send("launchpad-size", size)
+    }
     readonly property bool canDrag: query === ""
 
     readonly property var rules: [
@@ -177,40 +201,46 @@ PanelWindow {
 
     function dropTarget(px, py) {
         if (openFolder !== "") {
-            const p = folderPanel.mapFromItem(null, px, py)
-            if (p.x < 0 || p.y < 0 || p.x > folderPanel.width || p.y > folderPanel.height)
+            const p = folderGrid.mapFromItem(null, px, py)
+            if (!Logic.inside(p.x, p.y, folderGrid.width, folderGrid.height))
                 return { where: "out" }
             const c = folderGrid.contentItem.mapFromItem(null, px, py)
             const i = folderGrid.indexAt(c.x, c.y)
             if (i < 0) return { where: "folder", target: null }
             const it = folderGrid.itemAtIndex(i)
+            if (!it || !folderApps(openFolder)[i]) return { where: "folder", target: null }
             return { where: "folder", target: "app:" + folderApps(openFolder)[i], into: false,
                      after: it.mapFromItem(null, px, py).x >= it.width / 2 }
         }
+        const v = grid.mapFromItem(null, px, py)
+        if (!Logic.inside(v.x, v.y, grid.width, grid.height)) return { where: "cancel", target: null }
         const c = grid.contentItem.mapFromItem(null, px, py)
         const i = grid.indexAt(c.x, c.y)
         if (i < 0) return { where: "root", target: null }
         const it = grid.itemAtIndex(i)
+        if (!it) return { where: "root", target: null }
         const l = it.mapFromItem(null, px, py)
         const key = rootItems[i]
+        if (!key) return { where: "root", target: null }
         const into = drag.startsWith("app:") && key !== drag
             && l.x > it.width * 0.25 && l.x < it.width * 0.75 && l.y < it.height * 0.8
         return { where: "root", target: key, into: into, after: l.x >= it.width / 2 }
     }
-    function beginDrag(key) { drag = key; hover = null }
+    function beginDrag(key) { drag = key; hover = null; dragOut = false }
     function moveDrag(px, py) {
         dragPos = Qt.point(px, py)
         const t = dropTarget(px, py)
         hover = t.target && t.target !== drag ? t : null
+        dragOut = t.where === "out"
     }
     function endDrag(px, py) {
         const t = dropTarget(px, py)
         const key = drag
-        drag = ""; hover = null
+        drag = ""; hover = null; dragOut = false
         Qt.callLater(() => commitDrop(key, t))
     }
     function commitDrop(key, t) {
-        if (!key || t.target === key) return
+        if (!key || t.where === "cancel" || t.target === key) return
         const s = clone()
         const id = key.slice(key.indexOf(":") + 1)
         if (t.where === "out" || t.where === "folder") {
@@ -225,6 +255,7 @@ PanelWindow {
             }
         } else if (t.into && t.target.startsWith("folder:")) {
             const f = s.folders[t.target.slice(7)]
+            if (!f) return
             s.root = s.root.filter(k => k !== key)
             if (!f.apps.includes(id)) f.apps.push(id)
         } else if (t.into) {
@@ -243,14 +274,16 @@ PanelWindow {
         const mon = Hyprland.focusedMonitor
         target = Quickshell.screens.find(s => mon && s.name === mon.name) || Quickshell.screens[0]
         hideDelay.stop()
-        query = ""; openFolder = ""; selected = 0; drag = ""; hover = null
+        query = ""; openFolder = ""; selected = 0; keyboardSelection = false; drag = ""; hover = null
+        dragOut = false; liveSize = null
         presented = true; opened = true
         store.reload()
         search.forceActiveFocus()
     }
     function close() {
         if (!opened) return
-        opened = false; drag = ""; hover = null
+        opened = false; drag = ""; hover = null; dragOut = false
+        commitSize()
         hideDelay.restart()
     }
     function toggle() { opened ? close() : show() }
@@ -280,33 +313,50 @@ PanelWindow {
 
         Rectangle {
             anchors.fill: parent
-            color: Colors.background
-            opacity: 0.64
+            color: Colors.shadow
+            opacity: 0.28
         }
         MouseArea {
             anchors.fill: parent
             onClicked: root.close()
         }
 
-        Item {
-            id: content
-            anchors.fill: parent
-            scale: root.opened ? 1 : 1.04
+        Rectangle {
+            id: card
+            anchors.centerIn: parent
+            width: root.cardSize.width
+            height: root.cardSize.height
+            radius: Shared.DesktopStyle.radiusWindow
+            color: Qt.rgba(Colors.background.r, Colors.background.g, Colors.background.b, 0.92)
+            border.width: 1
+            border.color: root.liveSize !== null || root.gripHovered
+                ? Qt.rgba(Colors.accent.r, Colors.accent.g, Colors.accent.b, 0.7)
+                : Qt.rgba(Colors.bright.r, Colors.bright.g, Colors.bright.b, 0.16)
+            scale: root.opened ? 1 : 0.97
             Behavior on scale { NumberAnimation { duration: Shared.DesktopStyle.normal; easing.type: Easing.OutCubic } }
 
-            Row {
+            MouseArea {
+                anchors.fill: parent
+                onClicked: search.forceActiveFocus()
+            }
+
+            Item {
                 id: header
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: Shared.DesktopStyle.px(64)
-                spacing: Shared.DesktopStyle.px(12)
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.margins: root.cardPadding
+                height: Shared.DesktopStyle.px(46)
 
                 Rectangle {
-                    width: Shared.DesktopStyle.px(440)
-                    height: Shared.DesktopStyle.px(44)
-                    radius: Shared.DesktopStyle.px(22)
-                    color: Qt.rgba(Colors.darkBackground.r, Colors.darkBackground.g, Colors.darkBackground.b, 0.55)
+                    anchors.left: parent.left
+                    anchors.right: plusButton.left
+                    anchors.rightMargin: Shared.DesktopStyle.px(12)
+                    height: parent.height
+                    radius: Shared.DesktopStyle.radiusControl
+                    color: Qt.rgba(Colors.darkBackground.r, Colors.darkBackground.g, Colors.darkBackground.b, 0.6)
                     border.width: 1
-                    border.color: search.activeFocus ? Colors.accent : Qt.rgba(Colors.bright.r, Colors.bright.g, Colors.bright.b, 0.14)
+                    border.color: search.activeFocus ? Colors.accent : Colors.outline
 
                     Text {
                         id: lens
@@ -315,7 +365,7 @@ PanelWindow {
                         text: "\u{F0349}"
                         color: Colors.muted
                         font.family: Colors.iconFont
-                        font.pixelSize: Shared.DesktopStyle.px(18)
+                        font.pixelSize: Shared.DesktopStyle.iconMedium
                     }
                     TextInput {
                         id: search
@@ -327,13 +377,13 @@ PanelWindow {
                         color: Colors.bright
                         selectionColor: Colors.selection
                         font.family: Colors.textFont
-                        font.pixelSize: Colors.fontSize + Shared.DesktopStyle.px(3)
+                        font.pixelSize: Shared.DesktopStyle.fontSize
                         clip: true
                         text: root.query
                         onTextEdited: root.query = text
                         Text {
                             visible: !search.text
-                            text: "Search apps"
+                            text: "Search apps…"
                             color: Colors.muted
                             font: search.font
                         }
@@ -341,13 +391,15 @@ PanelWindow {
                     }
                 }
                 Rectangle {
-                    width: Shared.DesktopStyle.px(44)
-                    height: Shared.DesktopStyle.px(44)
-                    radius: Shared.DesktopStyle.px(22)
+                    id: plusButton
+                    anchors.right: parent.right
+                    width: height
+                    height: parent.height
+                    radius: Shared.DesktopStyle.radiusControl
                     color: plus.containsMouse ? Qt.rgba(Colors.bright.r, Colors.bright.g, Colors.bright.b, 0.12)
-                                              : Qt.rgba(Colors.darkBackground.r, Colors.darkBackground.g, Colors.darkBackground.b, 0.55)
+                                              : Qt.rgba(Colors.darkBackground.r, Colors.darkBackground.g, Colors.darkBackground.b, 0.6)
                     border.width: 1
-                    border.color: Qt.rgba(Colors.bright.r, Colors.bright.g, Colors.bright.b, 0.14)
+                    border.color: Colors.outline
                     Text {
                         anchors.centerIn: parent
                         text: "\u{F0257}"
@@ -362,15 +414,17 @@ PanelWindow {
                         cursorShape: Qt.PointingHandCursor
                         onClicked: root.newFolder()
                     }
+                    BarToolTip { target: plusButton; shown: plus.containsMouse; text: "New folder" }
                 }
             }
 
             GridView {
                 id: grid
+                visible: root.openFolder === ""
                 anchors.top: header.bottom
-                anchors.topMargin: Shared.DesktopStyle.px(48)
+                anchors.topMargin: Shared.DesktopStyle.px(24)
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: Shared.DesktopStyle.px(40)
+                anchors.bottomMargin: Shared.DesktopStyle.px(20)
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: root.columns * root.cellW
                 cellWidth: root.cellW
@@ -383,7 +437,7 @@ PanelWindow {
                     required property int index
                     pad: root
                     key: modelData
-                    selected: root.query !== "" && index === root.selected
+                    selected: (root.query !== "" || root.keyboardSelection) && root.openFolder === "" && index === root.selected
                 }
                 Text {
                     visible: root.query !== "" && root.results.length === 0
@@ -392,92 +446,132 @@ PanelWindow {
                     text: "No apps match"
                     color: Colors.muted
                     font.family: Colors.textFont
-                    font.pixelSize: Colors.fontSize + Shared.DesktopStyle.px(3)
+                    font.pixelSize: Shared.DesktopStyle.fontSize
                 }
             }
-        }
 
-        Item {
-            anchors.fill: parent
-            visible: root.openFolder !== ""
+            Item {
+                id: folderView
+                visible: root.openFolder !== ""
+                anchors.top: header.bottom
+                anchors.topMargin: Shared.DesktopStyle.px(16)
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: Shared.DesktopStyle.px(20)
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: root.columns * root.cellW
 
-            Rectangle {
-                anchors.fill: parent
-                color: Colors.background
-                opacity: 0.35
-            }
-            MouseArea {
-                anchors.fill: parent
-                onClicked: { root.openFolder = ""; search.forceActiveFocus() }
-            }
-            Rectangle {
-                id: folderPanel
-                readonly property int cols: Math.min(6, root.columns)
-                anchors.centerIn: parent
-                width: cols * root.cellW + 2 * Shared.DesktopStyle.px(24)
-                height: Math.min(parent.height * 0.75, Shared.DesktopStyle.px(96) + Math.max(1, Math.ceil(root.folderApps(root.openFolder).length / cols)) * root.cellH + Shared.DesktopStyle.px(24))
-                radius: Shared.DesktopStyle.px(24)
-                color: Qt.rgba(Colors.background.r, Colors.background.g, Colors.background.b, 0.88)
-                border.width: 1
-                border.color: Qt.rgba(Colors.bright.r, Colors.bright.g, Colors.bright.b, 0.12)
-                MouseArea { anchors.fill: parent }
-
-                TextInput {
-                    id: title
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    y: Shared.DesktopStyle.px(26)
-                    width: Math.min(parent.width - Shared.DesktopStyle.px(160), Math.max(contentWidth + Shared.DesktopStyle.px(8), Shared.DesktopStyle.px(120)))
-                    horizontalAlignment: TextInput.AlignHCenter
-                    text: root.openFolder !== "" && root.st.folders[root.openFolder] ? root.st.folders[root.openFolder].name : ""
-                    color: Colors.bright
-                    selectionColor: Colors.selection
-                    font.family: Colors.textFont
-                    font.pixelSize: Shared.DesktopStyle.px(22)
-                    font.weight: Font.DemiBold
-                    onTextEdited: root.rename(root.openFolder, text)
-                    onAccepted: search.forceActiveFocus()
-                    Keys.onEscapePressed: search.forceActiveFocus()
-                }
-                Rectangle {
-                    anchors.bottom: title.bottom
-                    anchors.bottomMargin: -Shared.DesktopStyle.px(4)
-                    anchors.horizontalCenter: title.horizontalCenter
-                    width: title.width
-                    height: 1
-                    color: title.activeFocus ? Colors.accent : "transparent"
-                }
-                Rectangle {
+                Item {
+                    id: folderBar
+                    anchors.left: parent.left
                     anchors.right: parent.right
-                    anchors.rightMargin: Shared.DesktopStyle.px(20)
-                    y: Shared.DesktopStyle.px(22)
-                    width: ungroupLabel.implicitWidth + Shared.DesktopStyle.px(24)
-                    height: Shared.DesktopStyle.px(32)
-                    radius: Shared.DesktopStyle.px(16)
-                    color: ungroup.containsMouse ? Qt.rgba(Colors.bright.r, Colors.bright.g, Colors.bright.b, 0.1) : "transparent"
-                    Text {
-                        id: ungroupLabel
-                        anchors.centerIn: parent
-                        text: "\u{F0259}  Ungroup"
-                        color: Colors.muted
-                        font.family: Colors.iconFont
-                        font.pixelSize: Colors.fontSize
+                    height: Shared.DesktopStyle.px(40)
+
+                    Rectangle {
+                        id: backButton
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: backRow.implicitWidth + Shared.DesktopStyle.px(24)
+                        height: Shared.DesktopStyle.px(32)
+                        radius: Shared.DesktopStyle.radiusCard
+                        color: back.containsMouse ? Qt.rgba(Colors.bright.r, Colors.bright.g, Colors.bright.b, 0.1) : "transparent"
+                        Row {
+                            id: backRow
+                            anchors.centerIn: parent
+                            spacing: Shared.DesktopStyle.px(4)
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "\u{F0141}"
+                                color: Colors.muted
+                                font.family: Colors.iconFont
+                                font.pixelSize: Shared.DesktopStyle.iconMedium
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "All apps"
+                                color: Colors.muted
+                                font.family: Colors.textFont
+                                font.pixelSize: Colors.fontSize
+                            }
+                        }
+                        MouseArea {
+                            id: back
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: { root.openFolder = ""; search.forceActiveFocus() }
+                        }
                     }
-                    MouseArea {
-                        id: ungroup
+                    TextInput {
+                        id: title
+                        anchors.centerIn: parent
+                        width: Math.min(parent.width - 2 * Shared.DesktopStyle.px(130), Math.max(contentWidth + Shared.DesktopStyle.px(8), Shared.DesktopStyle.px(120)))
+                        horizontalAlignment: TextInput.AlignHCenter
+                        clip: true
+                        text: root.openFolder !== "" && root.st.folders[root.openFolder] ? root.st.folders[root.openFolder].name : ""
+                        color: Colors.bright
+                        selectionColor: Colors.selection
+                        font.family: Colors.textFont
+                        font.pixelSize: Shared.DesktopStyle.px(20)
+                        font.weight: Font.DemiBold
+                        onTextEdited: root.rename(root.openFolder, text)
+                        onAccepted: search.forceActiveFocus()
+                        Keys.onEscapePressed: { root.openFolder = ""; search.forceActiveFocus() }
+                    }
+                    Rectangle {
+                        anchors.top: title.bottom
+                        anchors.topMargin: Shared.DesktopStyle.px(3)
+                        anchors.horizontalCenter: title.horizontalCenter
+                        width: title.width
+                        height: 1
+                        color: title.activeFocus ? Colors.accent : "transparent"
+                    }
+                    Rectangle {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: ungroupLabel.implicitWidth + Shared.DesktopStyle.px(24)
+                        height: Shared.DesktopStyle.px(32)
+                        radius: Shared.DesktopStyle.radiusCard
+                        color: ungroup.containsMouse ? Qt.rgba(Colors.bright.r, Colors.bright.g, Colors.bright.b, 0.1) : "transparent"
+                        Text {
+                            id: ungroupLabel
+                            anchors.centerIn: parent
+                            text: "Ungroup"
+                            color: Colors.muted
+                            font.family: Colors.textFont
+                            font.pixelSize: Colors.fontSize
+                        }
+                        MouseArea {
+                            id: ungroup
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.ungroup(root.openFolder)
+                        }
+                    }
+                    Rectangle {
+                        visible: root.drag !== ""
                         anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.ungroup(root.openFolder)
+                        radius: Shared.DesktopStyle.radiusControl
+                        color: Qt.rgba(Colors.background.r, Colors.background.g, Colors.background.b, 0.96)
+                        border.width: 1
+                        border.color: root.dragOut ? Colors.accent : Colors.outline
+                        Text {
+                            anchors.centerIn: parent
+                            text: "Drop outside the grid to take it out of the folder"
+                            color: root.dragOut ? Colors.bright : Colors.muted
+                            font.family: Colors.textFont
+                            font.pixelSize: Colors.fontSize
+                        }
                     }
                 }
 
                 GridView {
                     id: folderGrid
-                    anchors.fill: parent
-                    anchors.topMargin: Shared.DesktopStyle.px(84)
-                    anchors.leftMargin: Shared.DesktopStyle.px(24)
-                    anchors.rightMargin: Shared.DesktopStyle.px(24)
-                    anchors.bottomMargin: Shared.DesktopStyle.px(16)
+                    anchors.top: folderBar.bottom
+                    anchors.topMargin: Shared.DesktopStyle.px(12)
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
                     cellWidth: root.cellW
                     cellHeight: root.cellH
                     clip: true
@@ -485,8 +579,10 @@ PanelWindow {
                     model: root.openFolder !== "" ? root.folderApps(root.openFolder).map(a => "app:" + a) : []
                     delegate: LaunchpadTile {
                         required property string modelData
+                        required property int index
                         pad: root
                         key: modelData
+                        selected: root.keyboardSelection && index === root.folderSelected
                     }
                     Text {
                         visible: folderGrid.count === 0
@@ -494,23 +590,60 @@ PanelWindow {
                         text: "Drag apps here"
                         color: Colors.muted
                         font.family: Colors.textFont
-                        font.pixelSize: Colors.fontSize + Shared.DesktopStyle.px(2)
+                        font.pixelSize: Shared.DesktopStyle.textLabel
                     }
+                }
+            }
+
+            Repeater {
+                model: [{ x: -1, y: 0 }, { x: 1, y: 0 }, { x: 0, y: -1 }, { x: 0, y: 1 },
+                        { x: -1, y: -1 }, { x: 1, y: -1 }, { x: -1, y: 1 }, { x: 1, y: 1 }]
+                MouseArea {
+                    id: grip
+                    required property var modelData
+                    readonly property int edgeX: modelData.x
+                    readonly property int edgeY: modelData.y
+                    readonly property bool corner: edgeX !== 0 && edgeY !== 0
+                    property point origin
+                    property size start
+                    property var stored: null
+                    width: edgeX === 0 ? card.width - 2 * root.cornerGrip : corner ? root.cornerGrip : root.edgeGrip
+                    height: edgeY === 0 ? card.height - 2 * root.cornerGrip : corner ? root.cornerGrip : root.edgeGrip
+                    x: edgeX === 0 ? root.cornerGrip : edgeX < 0 ? -root.edgeGrip / 2 : card.width - width + root.edgeGrip / 2
+                    y: edgeY === 0 ? root.cornerGrip : edgeY < 0 ? -root.edgeGrip / 2 : card.height - height + root.edgeGrip / 2
+                    hoverEnabled: true
+                    preventStealing: true
+                    cursorShape: !corner ? (edgeX !== 0 ? Qt.SizeHorCursor : Qt.SizeVerCursor)
+                        : edgeX === edgeY ? Qt.SizeFDiagCursor : Qt.SizeBDiagCursor
+                    onContainsMouseChanged: root.gripHovers = Math.max(0, root.gripHovers + (containsMouse ? 1 : -1))
+                    onPressed: m => {
+                        origin = mapToItem(null, m.x, m.y)
+                        start = Qt.size(card.width, card.height)
+                        stored = Logic.clampSize(ShellPrefs.launchpadSize)
+                    }
+                    onPositionChanged: m => {
+                        if (!pressed) return
+                        const p = mapToItem(null, m.x, m.y)
+                        root.liveSize = Logic.resized(start.width, start.height, p.x - origin.x, p.y - origin.y,
+                                                      edgeX, edgeY, root.width, root.height, stored,
+                                                      root.minCardWidth, root.minCardHeight)
+                    }
+                    onReleased: root.commitSize()
+                    onCanceled: root.commitSize()
                 }
             }
         }
 
-        Image {
-            visible: root.drag !== ""
+        TintedIcon {
+            visible: root.drag.startsWith("app:")
             x: root.dragPos.x - width / 2
             y: root.dragPos.y - height / 2
             width: Shared.DesktopStyle.px(80)
             height: Shared.DesktopStyle.px(80)
             opacity: 0.9
             source: root.drag.startsWith("app:") && root.apps[root.drag.slice(4)] ? root.iconFor(root.apps[root.drag.slice(4)]) : ""
-            sourceSize.width: Shared.DesktopStyle.px(128)
-            sourceSize.height: Shared.DesktopStyle.px(128)
-            fillMode: Image.PreserveAspectFit
+            sourceSize: Qt.size(Shared.DesktopStyle.px(128), Shared.DesktopStyle.px(128))
+            tinted: IconTint.launchpad
         }
         Rectangle {
             visible: root.drag.startsWith("folder:")
@@ -518,7 +651,7 @@ PanelWindow {
             y: root.dragPos.y - height / 2
             width: Shared.DesktopStyle.px(80)
             height: Shared.DesktopStyle.px(80)
-            radius: Shared.DesktopStyle.px(20)
+            radius: Shared.DesktopStyle.radiusWindow
             opacity: 0.9
             color: Colors.lightBackground
             border.width: 1
@@ -532,13 +665,23 @@ PanelWindow {
             else if (query !== "") query = ""
             else close()
             e.accepted = true
-        } else if (query !== "" && (e.key === Qt.Key_Return || e.key === Qt.Key_Enter)) {
-            if (results.length) launch(results[Math.min(selected, results.length - 1)].slice(4))
-            e.accepted = true
-        } else if (query !== "" && [Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down].includes(e.key)) {
-            const step = { [Qt.Key_Left]: -1, [Qt.Key_Right]: 1, [Qt.Key_Up]: -columns, [Qt.Key_Down]: columns }[e.key]
-            selected = Math.max(0, Math.min(results.length - 1, selected + step))
-            grid.positionViewAtIndex(selected, GridView.Contain)
+        } else {
+            const inFolder = openFolder !== ""
+            const model = inFolder ? folderGrid.model : query !== "" ? results : rootItems
+            const view = inFolder ? folderGrid : grid
+            const cols = Math.max(1, Math.floor(view.width / view.cellWidth))
+            const index = inFolder ? folderSelected : selected
+            if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) {
+                const key = model[Math.min(index, model.length - 1)]
+                if (key) activate(key)
+            } else if ([Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down].includes(e.key)) {
+                const step = { [Qt.Key_Left]: -1, [Qt.Key_Right]: 1, [Qt.Key_Up]: -cols, [Qt.Key_Down]: cols }[e.key]
+                const next = Math.max(0, Math.min(model.length - 1, index + step))
+                if (inFolder) folderSelected = next
+                else selected = next
+                keyboardSelection = true
+                if (model.length) view.positionViewAtIndex(next, GridView.Contain)
+            } else return
             e.accepted = true
         }
     }

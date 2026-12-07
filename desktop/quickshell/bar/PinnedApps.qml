@@ -36,23 +36,32 @@ Singleton {
             Hypr.exec("'" + (id + ".desktop").replace(/'/g, "'\\''") + "'")
     }
     function seed() {
-        const defaults = ["google-chrome", "kitty", "org.kde.dolphin", "slack", "org.telegram.desktop", "md.obsidian.Obsidian", "code", "steam", "com.anthropic.Claude", "chatgpt"]
+        const defaults = ["kitty", "org.kde.dolphin", "firefox", "google-chrome"]
         ids = defaults.map(wanted => Object.keys(AppIcons.apps).find(id => id === wanted)).filter(Boolean)
         if (!ids.length) { seedDelay.restart(); return }
         loaded = true; save()
     }
     Timer { id: seedDelay; interval: 500; onTriggered: root.seed() }
+    Timer { interval: 5000; running: true; repeat: true; onTriggered: launchers.reload() }
     FileView {
+        id: launchers
         path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/theme/launchers.json"
+        watchChanges: true
         printErrors: false
+        onFileChanged: reload()
         onLoaded: {
+            seedDelay.stop()
+            if (root.pending || writer.running) return
             try {
                 const d = JSON.parse(text())
                 if (!Array.isArray(d.ids)) throw new Error("Invalid launchers")
-                root.ids = [...new Set(d.ids.filter(i => typeof i === "string"))]; root.loaded = true
+                const ids = [...new Set(d.ids.filter(i => typeof i === "string"))]
+                if (JSON.stringify(ids) !== JSON.stringify(root.ids)) root.ids = ids
+                root.loaded = true
             } catch (_) { DesktopData.error = "Could not read pinned apps. Existing preferences were kept." }
         }
         onLoadFailed: error => {
+            if (root.pending || writer.running) return
             if (error === FileViewError.FileNotFound) seedDelay.start()
             else DesktopData.error = "Could not read pinned apps. Check access to your settings."
         }

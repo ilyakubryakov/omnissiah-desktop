@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import "../shared" as Shared
+import "DockLogic.js" as Dock
 
 Singleton {
     id: root
@@ -18,10 +19,19 @@ Singleton {
         return Math.round((screenWidth - width) / 2)
     }
     readonly property int outerGap: 0
+    readonly property int topChromeHeight: ShellLayout.isDock
+        ? Dock.topBarGeometry(ShellLayout.dockBarHeight, ShellLayout.dockBarStyle, n => Shared.DesktopStyle.px(n)).clearance
+        : barHeight + outerGap
+    readonly property int bottomChromeHeight: ShellLayout.isDock
+        ? (ShellLayout.dockPosition === "bottom"
+            ? Math.max(Shared.DesktopStyle.px(10), ShellLayout.dockClearanceFor(Shared.Screens.main ? Shared.Screens.main.name : "")) : 0)
+        : barHeight + outerGap
+    readonly property int osdInset: bottomChromeHeight + Shared.DesktopStyle.px(20)
     readonly property bool customCorners: typeof ShellLayout.state.panelRadius === "number"
     property bool missing: false
     Timer { interval: 2000; running: root.missing; repeat: true; onTriggered: store.reload() }
-    readonly property int cornerRadius: Math.min(barHeight / 2, customCorners ? Math.max(0, Math.min(24, ShellLayout.state.panelRadius)) : style === "islands" ? 12 : 0)
+    readonly property bool squareBackgrounds: Shared.DesktopStyle.panelBackgroundsSquare
+    readonly property int cornerRadius: squareBackgrounds ? 0 : Math.min(barHeight / 2, customCorners ? Math.max(0, Math.min(24, ShellLayout.state.panelRadius)) : style === "islands" ? 12 : 0)
     FileView {
         id: store
         path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/theme/panels.json"

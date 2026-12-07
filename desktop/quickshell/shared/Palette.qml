@@ -35,7 +35,7 @@ Singleton {
     readonly property int fontSize: DesktopStyle.metrics.caption_text_px
 
     FileView {
-        path: Quickshell.env("HOME") + "/.local/state/theme/name"
+        path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/theme/name"
         printErrors: false
         watchChanges: true
         onFileChanged: { reload(); file.reload() }
@@ -48,7 +48,7 @@ Singleton {
 
     FileView {
         id: file
-        path: Quickshell.env("HOME") + "/.local/state/theme/current/quickshell-colors.json"
+        path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/theme/current/quickshell-colors.json"
         printErrors: false
         watchChanges: true
         onFileChanged: reload()

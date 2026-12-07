@@ -11,7 +11,7 @@ PanelWindow {
     screen: Shared.Screens.main
     visible: (opened || conceal.running) && Shared.Screens.main !== null
     anchors { top: true; right: true }
-    margins { top: Shared.DesktopStyle.px(42); right: Shared.DesktopStyle.px(20) }
+    margins { top: Shared.DesktopStyle.px(42); right: ShellLayout.dockEdgeClearanceFor(screen?.name, "right") + Shared.DesktopStyle.px(20) }
     implicitWidth: Shared.DesktopStyle.px(396)
     implicitHeight: calendar.implicitHeight + Shared.DesktopStyle.px(36)
     color: "transparent"
@@ -28,15 +28,15 @@ PanelWindow {
     Shared.ClickCatcher { active: root.opened; onClicked: root.opened = false }
     Rectangle {
         anchors.fill: parent
-        radius: Shared.DesktopStyle.radiusPanel
+        radius: Shared.DesktopStyle.radiusWindow
         color: Colors.background
-        border.color: Colors.selection; border.width: 1
+        border.color: Colors.windowOutline; border.width: 1
         opacity: root.opened ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Shared.DesktopStyle.normal } }
         transform: Translate { y: root.opened ? 0 : -Shared.DesktopStyle.px(12); Behavior on y { NumberAnimation { duration: Shared.DesktopStyle.normal; easing.type: Easing.OutCubic } } }
         CalendarCard {
             id: calendar
-            anchors { top: parent.top; left: parent.left; right: parent.right; margins: Shared.DesktopStyle.px(18) }
+            anchors { top: parent.top; left: parent.left; right: parent.right; margins: Shared.DesktopStyle.space4 }
             cal: root.cal
             onAccountsRequested: { root.opened = false; root.accountsRequested() }
             Keys.onEscapePressed: root.opened = false
