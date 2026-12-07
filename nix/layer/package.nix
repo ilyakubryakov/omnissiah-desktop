@@ -49,8 +49,7 @@ let
 
       [Service]
       ExecStart=${launch} oninix-shell -n
-      MemoryHigh=1G
-      MemoryMax=2G
+      MemoryMax=3G
       Restart=on-failure
       RestartSec=2
     '';
