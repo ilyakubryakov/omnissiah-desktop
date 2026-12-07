@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -47,7 +48,7 @@ class ClipKeepTests(unittest.TestCase):
         path.chmod(0o755)
 
     def env(self, state):
-        return {'PATH': f'{self.stubs}:/run/current-system/sw/bin:/usr/bin:/bin', 'HOME': str(self.root),
+        return {'PATH': f'{self.stubs}:{os.environ["PATH"]}', 'HOME': str(self.root),
                 'XDG_RUNTIME_DIR': str(self.runtime), 'CLIPBOARD_STATE': state, 'LANG': 'C.UTF-8',
                 'ONINIX_CLIP_KEEP_DEADLINE': '2'}
 
@@ -67,7 +68,7 @@ class ClipKeepTests(unittest.TestCase):
             self.new_source()
         self.types.write_text(TEXT_TYPES if types is None else types)
         env = {**self.env(state), **extra_env}
-        done = subprocess.run(['python3', str(SCRIPT)], input=data, env=env, capture_output=True, timeout=60)
+        done = subprocess.run([sys.executable, str(SCRIPT)], input=data, env=env, capture_output=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr.decode())
 
     def gone(self):
@@ -153,7 +154,7 @@ class ClipKeepTests(unittest.TestCase):
     def test_focused_window_is_read_before_the_payload(self):
         self.new_source()
         self.set_window(**{'class': 'KeePassXC', 'pid': self.source.pid})
-        proc = subprocess.Popen(['python3', str(SCRIPT)], stdin=subprocess.PIPE, env=self.env('data'),
+        proc = subprocess.Popen([sys.executable, str(SCRIPT)], stdin=subprocess.PIPE, env=self.env('data'),
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(0.5)
         self.set_window(**{'class': 'kitty', 'pid': self.source.pid})
@@ -164,7 +165,7 @@ class ClipKeepTests(unittest.TestCase):
 
     def test_stale_slow_event_does_not_replace_a_newer_one(self):
         self.new_source()
-        slow = subprocess.Popen(['python3', str(SCRIPT)], stdin=subprocess.PIPE, env=self.env('data'),
+        slow = subprocess.Popen([sys.executable, str(SCRIPT)], stdin=subprocess.PIPE, env=self.env('data'),
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(0.5)
         slow.stdin.write(b'older copy')
@@ -206,7 +207,7 @@ class ClipKeepTests(unittest.TestCase):
     def test_hung_source_is_dropped_within_the_deadline(self):
         self.event('data', b'older copy')
         self.types.write_text(TEXT_TYPES)
-        proc = subprocess.Popen(['python3', str(SCRIPT)], stdin=subprocess.PIPE, env=self.env('data'),
+        proc = subprocess.Popen([sys.executable, str(SCRIPT)], stdin=subprocess.PIPE, env=self.env('data'),
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         proc.stdin.write(b'partial')
         proc.stdin.flush()
@@ -260,7 +261,7 @@ class ClipKeepTests(unittest.TestCase):
     def test_event_number_is_taken_before_the_window_queries(self):
         self.new_source()
         self.slow.touch()
-        first = subprocess.Popen(['python3', str(SCRIPT)], stdin=subprocess.PIPE, env=self.env('data'),
+        first = subprocess.Popen([sys.executable, str(SCRIPT)], stdin=subprocess.PIPE, env=self.env('data'),
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(0.5)
         self.event('data', b'newer copy')

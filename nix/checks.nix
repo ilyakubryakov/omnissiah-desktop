@@ -1,4 +1,4 @@
-{ lib, runCommand, nodejs, python3, lua5_4, nix, bash, qt6, ruff, shellcheck, ffmpeg-headless, quickshell, util-linux }:
+{ lib, runCommand, nodejs, python3, lua5_4, nix, bash, qt6, ruff, shellcheck, ffmpeg-headless, quickshell, util-linux, tzdata }:
 let
   src = lib.cleanSource ../.;
 in
@@ -6,10 +6,10 @@ runCommand "oninix-checks" { nativeBuildInputs = [ nodejs python3 lua5_4 nix bas
   cp -r ${src} repo
   chmod -R u+w repo
   cd repo
-  export LANG=C.UTF-8
+  export LANG=C.UTF-8 TZDIR=${tzdata}/share/zoneinfo TZ=Europe/Berlin
   HOME=$TMPDIR PYTHONDONTWRITEBYTECODE=1 ONINIX_REQUIRE_QML_SMOKE=1 python3 -m unittest discover -s desktop/quickshell/tests
   for test in desktop/quickshell/tests/*.cjs; do
-    TZ=Europe/Vilnius node "$test"
+    node "$test"
   done
   python3 -IB nix/tests/test_desktop_scripts.py
   HOME=$TMPDIR python3 -IB nix/tests/test_core_hypr.py
@@ -48,7 +48,7 @@ runCommand "oninix-checks" { nativeBuildInputs = [ nodejs python3 lua5_4 nix bas
   m = importlib.util.module_from_spec(spec)
   spec.loader.exec_module(m)
   answers = {'device': '/dev/vda', 'encrypt': True, 'luks': 'x', 'fullname': 'Demo "Quoted" User', 'user': 'demo',
-             'password': 'p', 'hostname': 'oninix', 'timezone': 'Europe/Vilnius', 'layout': 'us,ru', 'gpu': 'amd',
+             'password': 'p', 'hostname': 'oninix', 'timezone': 'Europe/Berlin', 'layout': 'us,ru', 'gpu': 'amd',
              'laptop': True, 'virt': "", 'features': ['gaming', 'ai', 'unity']}
   assert 'unity = true;' in m.settings(answers)
   for text in (m.settings(answers), m.disko_config('/dev/vda', True), m.disko_config('/dev/nvme0n1', False)):

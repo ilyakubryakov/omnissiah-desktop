@@ -199,7 +199,7 @@ class History(Temp):
 
     def test_autumn_dst_hours_stay_distinct(self):
         old = os.environ.get('TZ')
-        os.environ['TZ'] = 'Europe/Vilnius'
+        os.environ['TZ'] = 'Europe/Berlin'
         time.tzset()
         try:
             change = 1792890000
@@ -211,7 +211,7 @@ class History(Temp):
             starts = [b['hour'] for b in h['history']]
             self.assertEqual([b - a for a, b in zip(starts, starts[1:])], [3600] * 23)
             labels = [b['label'] for b in h['history']]
-            self.assertEqual(labels.count('03'), 2)
+            self.assertEqual(labels.count('02'), 2)
             self.assertEqual(h['screen_on_24h_s'], 23 * 3600 + 60 - 300)
         finally:
             if old is None:
