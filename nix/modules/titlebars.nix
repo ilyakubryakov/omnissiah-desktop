@@ -9,15 +9,23 @@ let
   out = builtins.unsafeDiscardStringContext plugin.outPath;
 in
 {
-  options.oninix.titlebars.enable = lib.mkOption {
-    type = lib.types.bool;
-    default = true;
-    description = ''
-      Window titlebars on floating workspaces, from the Omarchy titlebars plugin for Hyprland.
-      The system carries only the plugin's derivation: oninix-titlebars-build builds it after
-      activation against the installed Hyprland, so a plugin that stops building never blocks an
-      update. The session loads it only when it was built for the running Hyprland binary.
-    '';
+  options.oninix.titlebars = {
+    enable = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Window titlebars on floating workspaces, from the Omarchy titlebars plugin for Hyprland.
+        The system carries only the plugin's derivation: oninix-titlebars-build builds it after
+        activation against the installed Hyprland, so a plugin that stops building never blocks an
+        update. The session loads it only when it was built for the running Hyprland binary.
+      '';
+    };
+    x11MoveResizePatch = lib.mkOption {
+      type = lib.types.bool;
+      default = cfg.titlebars.enable && cfg.features.gaming;
+      defaultText = lib.literalExpression "config.oninix.titlebars.enable && config.oninix.features.gaming";
+      description = "Build Hyprland with the X11 move and resize fix for floating titlebars.";
+    };
   };
 
   config = lib.mkIf (cfg.enable && cfg.titlebars.enable) {

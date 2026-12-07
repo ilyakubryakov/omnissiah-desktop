@@ -65,9 +65,9 @@ lib.mkIf cfg.enable {
   programs.hyprland = {
     enable = true;
     withUWSM = true;
-    package = lib.mkDefault (pkgs.hyprland.overrideAttrs (old: {
+    package = lib.mkDefault (if cfg.titlebars.x11MoveResizePatch then pkgs.hyprland.overrideAttrs (old: {
       patches = (old.patches or [ ]) ++ [ ../pkgs/hyprland-x11-moveresize.patch ];
-    }));
+    }) else pkgs.hyprland);
   };
   services.displayManager.sessionPackages = [ session ];
   services.xserver.xkb.layout = lib.mkDefault "us,ru";
