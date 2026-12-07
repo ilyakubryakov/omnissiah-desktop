@@ -43,6 +43,8 @@ Hold **Right Alt** in a text field, speak, let go. The text lands where your cur
 
 On first login `oninix-voice-profile` looks at what you have (NVIDIA, AMD or Intel through Vulkan, or just the CPU), downloads a model sized for it and benchmarks it. It steps down from that model toward a target of about three seconds. In a VM without GPU, or on a potato, dictation stays off and **Control Station → System → Software → Voice and machine spirit** tells you why and lets you turn it on anyway. Small models are worse with languages other than English. Just so you know.
 
+For first-run troubleshooting, see the [dictation status on a VM without GPU acceleration](docs/screenshots/voice-disabled.png).
+
 ## What is inside
 
 - Classic has two panels, with islands that join when windows fill the screen. Omarchy gives you a NixOS-marked top bar with Quiet telemetry and a compact Dock on the bottom, left or right. Panel and compositor styles are independent.
@@ -62,24 +64,34 @@ On first login `oninix-voice-profile` looks at what you have (NVIDIA, AMD or Int
 | Panels | Notebook |
 |---|---|
 | ![Panels](docs/screenshots/panels.png) | ![Notebook](docs/screenshots/notebook.png) |
-| ![Light palette](docs/screenshots/palette-light.png) | ![Launchpad](docs/screenshots/launchpad.png) |
+| ![Light palette](docs/screenshots/palette-light.png) | ![Music visualizer](docs/screenshots/music-visualizer.png) |
 | ![Floating workspace with titlebars](docs/screenshots/floating.png) | ![Today card](docs/screenshots/today-card.png) |
 
 | Omarchy Dock | Control Center |
 |---|---|
 | ![Omarchy top bar and Dock](docs/screenshots/omarchy-dock.png) | ![Control Center](docs/screenshots/control-center.png) |
-| ![Notification centre](docs/screenshots/notification-centre.png) | ![Agent accounts and model settings](docs/screenshots/agents.png) |
-| ![Music visualizer](docs/screenshots/music-visualizer.png) | ![Monochrome icons in Launchpad](docs/screenshots/mono-icons.png) |
+| ![Notification centre](docs/screenshots/notification-centre.png) | ![Installed agents, signed out, and a local Ollama model](docs/screenshots/agents.png) |
+
+| Launchpad in color | The same Launchpad grid in Monochrome |
+|---|---|
+| ![Top-level Launchpad with color icons](docs/screenshots/launchpad.png) | ![Top-level Launchpad with monochrome icons](docs/screenshots/mono-icons.png) |
 
 | Boot | Login |
 |---|---|
 | ![GRUB](docs/screenshots/grub.png) | ![Login](docs/screenshots/greeter.png) |
 
-| Installer disk selection | Optional sets | Encrypted install summary |
-|---|---|---|
-| ![Disk selection](docs/screenshots/installer-disk.png) | ![Optional sets](docs/screenshots/installer-sets.png) | ![Install summary](docs/screenshots/installer-summary.png) |
+<details>
+<summary>Installer walkthrough</summary>
 
-The screenshots use a demo account. [Encrypted boot](docs/screenshots/luks-unlock.png) · [Boot splash](docs/screenshots/plymouth.png) · [Machine spirit setup](docs/screenshots/spirit-no-agent.png) · [Voice status in a VM](docs/screenshots/voice-disabled.png).
+[![Disk selection](docs/screenshots/installer-disk.png)](docs/screenshots/installer-disk.png)
+
+[![Optional sets](docs/screenshots/installer-sets.png)](docs/screenshots/installer-sets.png)
+
+[![Encrypted install summary](docs/screenshots/installer-summary.png)](docs/screenshots/installer-summary.png)
+
+</details>
+
+The screenshots use a demo account. [Encrypted boot](docs/screenshots/luks-unlock.png) · [Boot splash](docs/screenshots/plymouth.png).
 
 ## Install
 
@@ -235,7 +247,9 @@ The titlebars come from Omarchy's titlebars plugin, and a Hyprland plugin runs i
 
 With the gaming set, **Control Station → Themes & wallpapers → Wallpaper → Live** browses Wallpaper Engine's Steam Workshop (you need Wallpaper Engine in your Steam library and your own [Steam Web API key](https://steamcommunity.com/dev/apikey), stored with `oninix-livewall key set`). Videos, scenes and web wallpapers play on the main display, with their own settings and placement. They pause when windows cover the desktop, unload in Game mode, and when a game or another app needs the video memory they step aside and leave a still of themselves. `oninix.liveWallpapers.enable` turns them on or off independently of the gaming set.
 
-![Wallpaper settings](docs/screenshots/wallpaper-live.png)
+The video below was added locally as a video project. Installed video projects play without Wallpaper Engine assets or a Steam Web API key. Workshop browsing and scene playback still need their respective Steam setup.
+
+![A local video wallpaper playing, with placement controls](docs/screenshots/wallpaper-live.png)
 
 ## Make it yours
 

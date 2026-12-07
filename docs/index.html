@@ -82,14 +82,14 @@ footer { padding: 64px 0 48px; color: var(--dim); font-size: 14px; text-align: c
       <div class="card"><h3>You see the diff</h3><p>The config change and the package list, before anything happens.</p></div>
       <div class="card"><h3>Apply or undo</h3><p>Apply asks for sudo and activates the reviewed build. Undo restores the preceding settings and generation.</p></div>
     </div>
-    <p><a href="screenshots/spirit-no-agent.png">Machine spirit setup message</a></p>
+    <p>If no agent is set up, enable the AI set, then sign in to Claude Code or Codex from Control Station → Agents.</p>
     <p class="quote">Read the diff before applying. A NixOS configuration can change anything an administrator can configure. Generation rollback restores system software and configuration. User data keeps its current contents.</p>
   </section>
 
   <section id="voice">
     <h2>Talk to it</h2>
     <p class="sub">Hold <kbd>Right Alt</kbd> in a focused text field, speak, then release to insert the transcription. Whisper runs locally after the model downloads. OniNix profiles the available compute backend and adjusts the model toward a latency target of about three seconds. In a VM without GPU acceleration, Control Station shows why dictation is off.</p>
-    <p><a href="screenshots/voice-disabled.png">Dictation status in a VM</a></p>
+    <p>First-run troubleshooting: <a href="screenshots/voice-disabled.png">where to check dictation status in a VM</a>.</p>
   </section>
 
   <section id="compare">
@@ -117,17 +117,18 @@ footer { padding: 64px 0 48px; color: var(--dim); font-size: 14px; text-align: c
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/omarchy-dock.png" alt="Omarchy top bar and compact Dock"><figcaption>Omarchy style with Quiet telemetry and a compact Dock</figcaption></figure>
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/control-center.png" alt="Control Center tiles and sound sliders"><figcaption>Control Center keeps common toggles and audio in reach</figcaption></figure>
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/notification-centre.png" alt="Notification centre with app stacks"><figcaption>Notification history grouped into stacks</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/agents.png" alt="Agents page in Control Station"><figcaption>The machine spirit gets its agent and sign-in from Control Station</figcaption></figure>
+      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/agents.png" alt="Installed agent CLIs, signed out, and a downloaded Ollama model"><figcaption>Choose a default agent, sign in, and see your local models</figcaption></figure>
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/music-visualizer.png" alt="Audio spectrum in the music visualizer"><figcaption>A live spectrum driven by desktop audio</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/mono-icons.png" alt="Palette-tinted Launchpad icons"><figcaption>Palette tint brings app icons into the same colors</figcaption></figure>
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/notebook.png" alt="Notebook"><figcaption>Notebook: notes, calculator, timers, dictation, meetings</figcaption></figure>
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/palette-light.png" alt="Light palette"><figcaption>Palettes switch live, day and night on a schedule</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/launchpad.png" alt="Launchpad"><figcaption>Launchpad and a launcher that finds apps, projects and files</figcaption></figure>
+      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/launchpad.png" alt="Top-level Launchpad with color icons"><figcaption>Launchpad lets you arrange apps and folders</figcaption></figure>
+      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/mono-icons.png" alt="The same Launchpad grid with monochrome icons"><figcaption>The same Launchpad grid in the palette's accent color</figcaption></figure>
+      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/wallpaper-live.png" alt="Local video wallpaper playing with placement controls"><figcaption>A local video wallpaper playing, with fit and placement controls</figcaption></figure>
       <figure><img class="shot" width="1280" height="800" loading="lazy" decoding="async" src="screenshots/grub.png" alt="GRUB"><figcaption>Boot menu with retained system generations</figcaption></figure>
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/greeter.png" alt="Login"><figcaption>Login screen</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/installer-disk.png" alt="Installer selecting a disk"><figcaption>Disk selection in the live installer</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/installer-sets.png" alt="Installer selecting optional sets"><figcaption>Gaming, Coding, Music, AI and Unity sets</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/installer-summary.png" alt="Installer showing LUKS summary"><figcaption>Review the encrypted install before erasing the disk</figcaption></figure>
+      <figure><a href="screenshots/installer-disk.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/installer-disk.png" alt="Open the installer disk selection at full size"></a><figcaption>Disk selection in the live installer</figcaption></figure>
+      <figure><a href="screenshots/installer-sets.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/installer-sets.png" alt="Open the optional set selector at full size"></a><figcaption>Gaming, Coding, Music, AI and Unity sets</figcaption></figure>
+      <figure><a href="screenshots/installer-summary.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/installer-summary.png" alt="Open the encrypted install summary at full size"></a><figcaption>Review the encrypted install before erasing the disk</figcaption></figure>
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/luks-unlock.png" alt="Plymouth asking for the LUKS passphrase"><figcaption>Unlock the encrypted system during boot</figcaption></figure>
     </div>
   </section>
