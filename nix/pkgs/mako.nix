@@ -1,4 +1,4 @@
-{ writeShellScriptBin, coreutils, mako }:
+{ writeShellScriptBin, bash, coreutils, mako }:
 writeShellScriptBin "oninix-mako" ''
   set -eu
   umask 077
@@ -31,5 +31,6 @@ writeShellScriptBin "oninix-mako" ''
       'invisible=1'
   } > "$config"
   ${coreutils}/bin/mv -fT -- "$config" "$dir/oninix-mako.conf"
+  export PATH="${bash}/bin:$PATH"
   exec ${mako}/bin/mako --config="$dir/oninix-mako.conf"
 ''
