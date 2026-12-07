@@ -8,6 +8,7 @@
       name = "demo";
       description = "OniNix Demo";
     };
+    titlebars.x11MoveResizePatch = false;
     features = {
       gaming = true;
       coding = true;
