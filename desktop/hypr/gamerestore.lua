@@ -1,6 +1,7 @@
 local M = {}
 local holding = "special:oninix-restore"
 local plan, held, timer = nil, {}, nil
+local restored_tiled = {}
 
 local function report(step, state, done, total)
     local dir = (os.getenv("XDG_RUNTIME_DIR") or "/nonexistent") .. "/oninix-desktop/"
@@ -63,6 +64,7 @@ local function build()
     report("Arranging windows")
     local windows, leftover = resolve(p)
     held = {}
+    restored_tiled = {}
     local active = hl.get_active_window()
     local slots = {}
     for _, s in ipairs(p.slots) do slots[s.id] = s end
@@ -113,7 +115,12 @@ local function build()
             local all = leaves(tree, {})
             for _, leaf in ipairs(all) do
                 for _, id in ipairs(leaf.members) do
-                    if windows[id] then move(windows[id], holding) end
+                    local w = windows[id]
+                    if w then
+                        if w.floating then hl.dispatch(hl.dsp.window.float({ window = w, action = "disable" })) end
+                        if w.address then restored_tiled[w.address] = tostring(ws.name) end
+                        move(w, holding)
+                    end
                 end
             end
             for _, leaf in ipairs(all) do regroup(leaf) end
@@ -173,6 +180,8 @@ end
 local function settle(ms)
     if timer then timer:set_enabled(false) end
     timer = hl.timer(function()
+        M.arranging = true
+        hl.timer(function() M.arranging = false end, { timeout = 1000, type = "oneshot" })
         local ok, err = pcall(build)
         if not ok then
             plan = nil
@@ -184,8 +193,18 @@ local function settle(ms)
     end, { timeout = ms, type = "oneshot" })
 end
 
+function M.busy()
+    return plan ~= nil or M.arranging == true
+end
+
+function M.take_tiled(address, desk)
+    if not M.busy() or not address or restored_tiled[address] ~= tostring(desk) then return false end
+    restored_tiled[address] = nil
+    return true
+end
+
 function M.expect(value)
-    plan, held = value, {}
+    plan, held, restored_tiled = value, {}, {}
     settle(30000)
 end
 

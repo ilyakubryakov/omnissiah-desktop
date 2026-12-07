@@ -1,0 +1,64 @@
+import importlib.machinery
+import importlib.util
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+HYPR = Path(__file__).resolve().parents[2] / 'desktop/hypr'
+
+
+class LockTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.env = {
+            **os.environ,
+            'HOME': str(self.temp),
+            'XDG_STATE_HOME': str(self.temp / 'state'),
+            'XDG_RUNTIME_DIR': str(self.temp),
+            'PATH': f'{self.temp}:{os.environ["PATH"]}',
+            'ONINIX_MUSIC_VISUALIZER': '0',
+        }
+
+    def tool(self, name, content):
+        path = self.temp / name
+        path.write_text(f'#!/bin/sh\nset -eu\n{content}\n')
+        path.chmod(0o755)
+        return path
+
+    def test_unlock_and_resume_enable_all_displays(self):
+        self.tool('hypridle', 'cat "$2"')
+        for power in ('0', '1'):
+            env = dict(self.env, ONINIX_LAPTOP='1', ONINIX_LAPTOP_POWER=power)
+            config = subprocess.check_output(['sh', HYPR / 'scripts/idle.sh'], env=env, text=True)
+            for hook in ('on_unlock_cmd', 'after_sleep_cmd'):
+                self.assertIn(f'{hook} = hyprctl eval \'hl.dispatch(hl.dsp.dpms({{ action = "enable" }}))\'', config)
+            self.assertEqual('oninix-battery idle' in config, power == '1')
+
+    def test_lock_marker_and_generated_configuration(self):
+        self.tool('oninix-theme', 'exit 1')
+        self.tool('hyprlock', '''
+test "$(cat "$XDG_RUNTIME_DIR/oninix-desktop/locked")" = 1
+cat "$2"
+exit 3
+''')
+        done = subprocess.run(['sh', HYPR / 'scripts/lock.sh'], env=self.env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 3, done.stderr)
+        self.assertIn('source = ', done.stdout)
+        self.assertIn('/hyprlock-metrics.conf', done.stdout)
+        self.assertIn('$lock_levels = ', done.stdout)
+        self.assertEqual((self.temp / 'oninix-desktop/locked').read_text(), '0')
+        self.assertFalse(list(self.temp.glob('oninix-hyprlock.*.*')))
+
+    def test_spectrum_uses_only_valid_ranges_and_is_blank_in_silence(self):
+        loader = importlib.machinery.SourceFileLoader('lock_viz', str(HYPR / 'scripts/lock-viz'))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        viz = importlib.util.module_from_spec(spec)
+        loader.exec_module(viz)
+        self.assertEqual(viz.line(['0', '2', '', '?']), '')
+        self.assertEqual(viz.line(['0', '50', '999', '']), '\u00a0▄█')
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -72,23 +72,61 @@ local function workarea(window)
     local width, height = m.width / m.scale, m.height / m.scale
     if (m.transform or 0) % 2 == 1 then width, height = height, width end
     local reserved = m.reserved or {}
-    return width - (reserved.left or 0) - (reserved.right or 0), height - (reserved.top or 0) - (reserved.bottom or 0)
+    return (m.x or 0) + (reserved.left or 0), (m.y or 0) + (reserved.top or 0),
+        width - (reserved.left or 0) - (reserved.right or 0), height - (reserved.top or 0) - (reserved.bottom or 0)
 end
 
 local OPEN_WIDTH = "min(1600,monitor_w*0.6)"
 local OPEN_HEIGHT = "min(1100,monitor_h*0.75)"
 
-local function place(window)
-    local width, height = workarea(window)
-    if not width then return end
+local INSET = 10
+local LONE_SHARE = 0.8
+
+function M.in_place(spot, area, top)
+    if not spot or not area or not spot.w or spot.w <= 0 or spot.h <= 0 then return nil end
+    local slack = 1
+    local in_view = spot.x >= area.x - slack and spot.y >= area.y - slack
+        and spot.x + spot.w <= area.x + area.w + slack and spot.y + spot.h <= area.y + area.h + slack
+    if not in_view then return nil end
+    if spot.w > area.w * LONE_SHARE and spot.h > area.h * LONE_SHARE then return nil end
+    local w, h = spot.w - 2 * INSET, spot.h - 2 * INSET - top
+    if w < 200 or h < 120 then return nil end
+    return { x = math.floor(spot.x + INSET), y = math.floor(spot.y + INSET + top), w = math.floor(w), h = math.floor(h) }
+end
+
+local function top_room(window)
+    local members = (window.group and window.group.members) or { window }
+    local room = 0
+    for _, m in ipairs(members) do
+        if titlebars.has_bar(m) then room = titlebars.BAR_HEIGHT; break end
+    end
+    if #members > 1 then
+        room = room + (tonumber(hl.get_config("group.groupbar.height")) or 0)
+    end
+    return room
+end
+
+local function place(window, spot)
+    local x0, y0, width, height = workarea(window)
+    if not x0 then return false end
+    if require("appsizes").apply(window, true) then return true end
+    local fit = not require("gamerestore").busy()
+        and M.in_place(spot, { x = x0, y = y0, w = width, h = height }, top_room(window))
+    if fit then
+        hl.dispatch(hl.dsp.window.resize({ window = window, relative = false, x = fit.w, y = fit.h }))
+        hl.dispatch(hl.dsp.window.move({ window = window, x = fit.x, y = fit.y }))
+        return false
+    end
     hl.dispatch(hl.dsp.window.resize({ window = window, relative = false,
         x = math.floor(math.min(1600, width * 0.6)), y = math.floor(math.min(1100, height * 0.75)) }))
     hl.dispatch(hl.dsp.window.center({ window = window }))
+    return true
 end
 
 local function cascade(window)
     local at = window.at
     if not at then return end
+    local stepped = false
     for _ = 1, 8 do
         local taken = false
         for _, other in ipairs(hl.get_windows()) do
@@ -103,9 +141,19 @@ local function cascade(window)
                 break
             end
         end
-        if not taken then return end
+        if not taken then break end
         hl.dispatch(hl.dsp.window.move({ window = window, x = 32, y = 32, relative = true }))
         at = { x = at.x + 32, y = at.y + 32 }
+        stepped = true
+    end
+    local x0, y0, width, height = workarea(window)
+    local size = window.size
+    if not stepped or not x0 or not size then return end
+    local w = math.min(size.x, math.floor(x0 + width - at.x))
+    local h = math.min(size.y, math.floor(y0 + height - at.y))
+    if w < size.x or h < size.y then
+        hl.dispatch(hl.dsp.window.resize({ window = window, relative = false, x = w, y = h }))
+        hl.dispatch(hl.dsp.window.move({ window = window, x = math.floor(at.x), y = math.floor(at.y) }))
     end
 end
 
@@ -119,11 +167,15 @@ local function float_all(windows)
         end
     end
     windows = all
+    local spots = {}
     for _, w in ipairs(windows) do
         hl.dispatch(hl.dsp.window.tag({ window = w, tag = "+" .. ws_tag }))
         if not w.floating and (w.fullscreen or 0) == 0 then
             hl.dispatch(hl.dsp.window.tag({ window = w, tag = "+" .. tag }))
             claiming[#claiming + 1] = w
+            if w.at and w.size and w.address then
+                spots[w.address] = { x = w.at.x, y = w.at.y, w = w.size.x, h = w.size.y }
+            end
         end
     end
     local placed = {}
@@ -132,8 +184,9 @@ local function float_all(windows)
         if not placed[first.address or w.address] then
             placed[first.address or w.address] = true
             hl.dispatch(hl.dsp.window.float({ window = w, action = "enable" }))
-            place(w)
-            cascade(w)
+            if place(w, spots[w.address] or spots[first.address or ""]) then
+                cascade((w.address and hl.get_window("address:" .. w.address)) or w)
+            end
         end
     end
 end
@@ -143,6 +196,41 @@ local function tile(window)
     if not has_tag(window, tag) or window.pinned then return end
     hl.dispatch(hl.dsp.window.tag({ window = window, tag = "-" .. tag }))
     hl.dispatch(hl.dsp.window.float({ window = window, action = "disable" }))
+    require("appsizes").later(window)
+end
+
+local manual_prefix = "oninix-manual-tile-"
+
+local function manual_tags(window)
+    local out = {}
+    for _, value in ipairs(window.tags or {}) do
+        if value:sub(1, #manual_prefix) == manual_prefix then out[#out + 1] = value end
+    end
+    return out
+end
+
+local function drop_manual(window)
+    for _, value in ipairs(manual_tags(window)) do
+        hl.dispatch(hl.dsp.window.tag({ window = window, tag = "-" .. value }))
+    end
+end
+
+local function manually_tiled(window)
+    local id = managed_id(window.workspace)
+    if id and not window.floating and require("gamerestore").take_tiled(window.address, id) then
+        drop_manual(window)
+        hl.dispatch(hl.dsp.window.tag({ window = window, tag = "+" .. manual_prefix .. id }))
+        return true
+    end
+    local keep = false
+    for _, value in ipairs(manual_tags(window)) do
+        if id and not window.floating and value == manual_prefix .. id then
+            keep = true
+        else
+            hl.dispatch(hl.dsp.window.tag({ window = window, tag = "-" .. value }))
+        end
+    end
+    return keep
 end
 
 local function arrange(windows)
@@ -152,8 +240,9 @@ local function arrange(windows)
             if not managed_id(w.workspace) then
                 if has_tag(w, ws_tag) then hl.dispatch(hl.dsp.window.tag({ window = w, tag = "-" .. ws_tag })) end
             elseif M.floating_ws(w.workspace) then
-                floating[#floating + 1] = w
+                if not manually_tiled(w) then floating[#floating + 1] = w end
             else
+                drop_manual(w)
                 tile(w)
             end
         end
@@ -231,12 +320,14 @@ local function opened(window)
         return
     end
     hl.dispatch(hl.dsp.window.tag({ window = window, tag = "+" .. ws_tag }))
-    if has_tag(window, opened_tag) then
+    local claimed = has_tag(window, opened_tag)
+    local own_floating = not claimed and window.floating
+    if claimed then
         hl.dispatch(hl.dsp.window.tag({ window = window, tag = "+" .. tag }))
     elseif not window.floating then
         float_all({ window })
     end
-    for _, other in ipairs(hl.get_windows()) do
+    for _, other in ipairs(own_floating and {} or hl.get_windows()) do
         if other.address ~= window.address and other.workspace and window.workspace
             and other.workspace.id == window.workspace.id and (other.fullscreen or 0) == 1 then
             hl.dispatch(hl.dsp.window.fullscreen({ window = other, mode = "maximized", action = "unset" }))
@@ -301,6 +392,52 @@ function M.toggle_workspace(ws)
     if (want == "floating") == M.enabled then modes[tostring(id)] = nil else modes[tostring(id)] = want end
     change(M.enabled, modes)
     return want
+end
+
+local HINTED = state_dir .. "window-tile-hinted"
+
+local function hint_once()
+    local seen = io.open(HINTED, "r")
+    if seen then seen:close(); return end
+    hl.notification.create({ text = "Window tiled. Super+V floats it again.", timeout = 6000 })
+    os.execute("mkdir -p '" .. state_dir .. "'")
+    local file = io.open(HINTED, "w")
+    if file then file:close() end
+end
+
+local function target(selector)
+    if not selector then return hl.get_active_window() end
+    local window = hl.get_window(selector)
+    local want = tostring(selector):match("^address:(.+)$")
+    if not window or not want or tostring(window.address):lower() ~= want:lower() then return nil end
+    return window
+end
+
+function M.tile_window(selector)
+    local window = target(selector)
+    if not window or not window.mapped or not window.floating or window.pinned then return end
+    if (window.fullscreen or 0) ~= 0 then
+        hl.dispatch(hl.dsp.window.fullscreen({ window = window, mode = "maximized", action = "unset" }))
+    end
+    if M.floating_ws(window.workspace) then
+        local mark = manual_prefix .. managed_id(window.workspace)
+        for _, w in ipairs((window.group and window.group.members) or { window }) do
+            hl.dispatch(hl.dsp.window.tag({ window = w, tag = "-" .. tag }))
+            hl.dispatch(hl.dsp.window.tag({ window = w, tag = "-" .. ws_tag }))
+            hl.dispatch(hl.dsp.window.tag({ window = w, tag = "+" .. mark }))
+        end
+    end
+    hl.dispatch(hl.dsp.window.float({ window = window, action = "disable" }))
+    require("appsizes").later(window)
+    hint_once()
+end
+
+function M.float_window(selector)
+    local window = target(selector)
+    if not window or not window.mapped or window.floating or not M.floating_ws(window.workspace) then return false end
+    for _, w in ipairs((window.group and window.group.members) or { window }) do drop_manual(w) end
+    arrange({ hl.get_window("address:" .. window.address) or window })
+    return true
 end
 
 for _, kv in ipairs(require("prefs").lines("window-mode")) do

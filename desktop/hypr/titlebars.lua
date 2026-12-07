@@ -9,8 +9,22 @@ M.WORKSPACE_TAG = "oninix-floating-workspace"
 M.BAR_TAG = "oninix-titlebar"
 
 M.self_framed = table.concat({
-    "org\\.gnome\\..*", "org\\.quickshell",
+    "org\\.gnome\\..*", "org\\.quickshell", "(?i:steam|steamwebhelper|chatgpt|com\\.openai\\.chatgpt)",
 }, "|")
+
+M.BAR_HEIGHT = 30
+
+function M.has_bar(window)
+    if not M.active or not window then return false end
+    if window.pinned or window.modal or (window.fullscreen or 0) ~= 0 then return false end
+    local helper = window.class and window.class:match("^Unity%-%d[%da-z.]*$")
+    if helper and window.title and window.title:match("^Unity%-%d[%da-z.]*$") then return false end
+    local class = window.class or ""
+    local lower = class:lower()
+    if class:match("^org%.gnome%.") or class == "org.quickshell" or lower == "steam"
+        or lower == "steamwebhelper" or lower == "chatgpt" or lower == "com.openai.chatgpt" then return false end
+    return true
+end
 
 local function exists(path)
     local file = io.open(path, "r")
@@ -85,8 +99,8 @@ local function check_last_session()
     if not text then return false end
     local boot, pid, since, state = text:match("^(%S+)\n(%d+)\n%S+\n(%d+)\n(%a+)")
     if pid == compositor() and boot == boot_id() then return false end
-    if not boot then os.remove(LOADED); return false end
-    local scope = boot == boot_id() and "-b" or ("-b " .. boot)
+    if not boot or not boot:match("^%x[%x%-]*$") then os.remove(LOADED); return false end
+    local scope = boot == boot_id() and "-b" or ("-b " .. boot:gsub("-", ""))
     if read("journalctl --no-pager -q " .. scope .. " -n 1 -o cat >/dev/null 2>&1 && echo ok") ~= "ok" then
         os.remove(LOADED)
         quarantine("the journal of the last session that loaded the titlebars plugin cannot be read")
@@ -108,19 +122,30 @@ local function check_last_session()
     return false
 end
 local pending = check_last_session()
-if pending then
+local function look_again(tries)
     hl.timer(function()
         pending = check_last_session()
-        if not pending then M.setup() end
-    end, { type = "oneshot", timeout = GRACE * 1000 })
+        if not pending then M.setup()
+        elseif tries > 1 then look_again(tries - 1) end
+    end, { type = "oneshot", timeout = (tries == 10 and GRACE or 15) * 1000 })
 end
+if pending then look_again(10) end
 
 hl.on("hyprland.shutdown", function()
     local text = slurp(LOADED)
     if text and text:match("^%S+\n(%d+)\n") == compositor() then os.remove(LOADED) end
 end)
 
-local ready = false
+local ready, retrying, attempts = false, false, 0
+
+local function retry_when_built()
+    if retrying or attempts >= 120 then return end
+    retrying, attempts = true, attempts + 1
+    hl.timer(function()
+        retrying = false
+        M.setup()
+    end, { type = "oneshot", timeout = 30000 })
+end
 
 function M.setup()
     if ready then return end
@@ -130,7 +155,7 @@ function M.setup()
     end
     if pending or check_last_session() then return end
     local plugin = plugin_path()
-    if not plugin then return end
+    if not plugin then retry_when_built(); return end
     if not write_record(plugin, hl.plugin.hyprbars and "loaded" or "attempt") then return end
     ready = true
     if not hl.plugin.hyprbars then
@@ -138,6 +163,7 @@ function M.setup()
         return
     end
 
+    M.active = true
     local colors = ONINIX_TITLEBAR or {}
     local window = 'window = "address:%WINDOW%"'
     hl.config({
@@ -145,7 +171,7 @@ function M.setup()
             hyprbars = {
                 enabled = true,
                 workspace_tag = M.BAR_TAG,
-                bar_height = 30,
+                bar_height = M.BAR_HEIGHT,
                 bar_color = colors.bar or "rgb(303030)",
                 bar_color_inactive = colors.bar_inactive or colors.bar or "rgb(303030)",
                 col = { text = colors.text or "rgb(dededc)" },
@@ -169,17 +195,20 @@ function M.setup()
     hl.window_rule({ name = "oninix-titlebar-fullscreen", match = { fullscreen = true }, ["hyprbars:no_bar"] = true })
     hl.window_rule({ name = "oninix-titlebar-modal", match = { modal = true }, ["hyprbars:no_bar"] = true })
     hl.window_rule({ name = "oninix-titlebar-self-framed", match = { class = "^(" .. M.self_framed .. ")$" }, ["hyprbars:no_bar"] = true })
+    hl.window_rule({ name = "oninix-titlebar-unity-helper", match = require("rules").unity_helper, ["hyprbars:no_bar"] = true })
 
     for _, button in ipairs({
-        { icon = "×", action = dispatch('hl.dispatch(hl.dsp.window.close({ ' .. window .. ' }))') },
-        { icon = "□", action = dispatch('hl.dispatch(hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle", ' .. window .. ' }))') },
-        { icon = "−", action = dispatch('require("minimize").minimize("address:%WINDOW%")') },
+        { icon = "×", shape = "close", action = dispatch('hl.dispatch(hl.dsp.window.close({ ' .. window .. ' }))') },
+        { icon = "◫", shape = "tile", action = dispatch('require("windowmode").tile_window("address:%WINDOW%")') },
+        { icon = "□", shape = "maximize", action = dispatch('hl.dispatch(hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle", ' .. window .. ' }))') },
+        { icon = "−", shape = "minimize", action = dispatch('require("minimize").minimize("address:%WINDOW%")') },
     }) do
         hl.plugin.hyprbars.add_button({
             bg_color = colors.bar or "rgb(303030)",
             fg_color = colors.text or "rgb(dededc)",
             size = 20,
             icon = button.icon,
+            shape = button.shape,
             action = button.action,
         })
     end
