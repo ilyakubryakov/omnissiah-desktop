@@ -12,6 +12,7 @@ runCommand "oninix-checks" { nativeBuildInputs = [ nodejs python3 lua5_4 nix bas
     node "$test"
   done
   python3 -IB nix/tests/test_desktop_scripts.py
+  HOME=$TMPDIR python3 -IB nix/tests/test_updates.py
   HOME=$TMPDIR python3 -IB nix/tests/test_core_hypr.py
   for test in nix/tests/*.test.lua; do
     HOME=$TMPDIR lua "$test"
