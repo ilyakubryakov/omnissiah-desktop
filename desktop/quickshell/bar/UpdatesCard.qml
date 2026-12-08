@@ -79,6 +79,7 @@ ColumnLayout {
             UiLabel { Layout.fillWidth: true; text: root.headline; color: root.tone; wrapMode: Text.Wrap; font.pixelSize: Shared.DesktopStyle.px(15); font.weight: Font.DemiBold }
             Note { text: root.releaseLine; color: Colors.foreground }
             Note { text: root.subline; color: Colors.muted }
+            Note { text: root.updates.maintenance.unfinishedText || ""; color: Colors.statusWarning }
         }
     }
 

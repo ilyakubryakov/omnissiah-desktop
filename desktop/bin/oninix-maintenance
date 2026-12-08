@@ -24,7 +24,6 @@ UPSTREAM = os.environ.get('ONINIX_UPSTREAM')
 STATE = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'oninix'
 CHECK = STATE / 'updates-check.json'
 SESSION = STATE / 'update-session.json'
-SYSTEM_PROFILE = system.PROFILE
 WORK_DIR = Path(os.environ.get('ONINIX_UPDATE_WORK', '/run'))
 DAY = 24 * 60 * 60
 DUE_AGE_DAYS = 14
@@ -181,7 +180,9 @@ def session_open():
         return False
 
 def status():
-    return {'sessionOpen': session_open(), 'checkRunning': False, 'interrupted': system.interrupted_text()}
+    unfinished = (system.read_status() or {}).get('unfinished', 'none')
+    return {'sessionOpen': session_open(), 'checkRunning': False, 'unfinished': unfinished,
+            'unfinishedText': system.unfinished_text() or ''}
 
 def expected_revision():
     for item in read_json(CHECK, {}).get('items', []):
@@ -243,53 +244,43 @@ def confirm_plan(plan, expect, assume_yes):
     return answer.strip().lower() in ('y', 'yes')
 
 def pending_recovery():
-    if not system.interrupted_text():
-        return False
-    system.recover()
-    return True
+    return system.recover_interactive() is not None
 
 def apply_system(flake, expect=None, assume_yes=False):
     if os.geteuid() != 0:
         raise RuntimeError('Run sudo oninix-maintenance apply-system to update the system.')
+    if flake != system.FLAKE_DIR:
+        raise RuntimeError(f'The system is updated from {system.FLAKE_DIR} only.')
+    if pending_recovery():
+        return
     file = flake / 'flake.lock'
-    with system.Lock('oninix-maintenance'):
-        if pending_recovery():
-            return
-        previous = SYSTEM_PROFILE.resolve(strict=True)
-        old = file.read_bytes()
-        mode = stat.S_IMODE(file.stat().st_mode)
-        with tempfile.TemporaryDirectory(prefix='oninix-update-', dir=WORK_DIR) as directory:
-            work = Path(directory)
-            candidate = work / 'flake.lock'
-            result = work / 'system'
-            print(f'Resolving the OniNix input in {flake}', flush=True)
-            resolve_online([*resolve_input(flake, candidate), '--refresh'], report=True)
-            planned = candidate.read_bytes()
-            plan = plan_update(oninix_input(file)['locked'], candidate)
-            show_plan(plan)
-            if not plan['newer']:
-                print('OniNix is already at the newest release.')
-                return
-            if not confirm_plan(plan, expect, assume_yes):
-                print('Nothing was changed.')
-                return
-            print('Building the OniNix system', flush=True)
-            target = f'path:{flake}#nixosConfigurations.oninix.config.system.build.toplevel'
-            subprocess.run(['nix', 'build', '--reference-lock-file', str(candidate),
-                            '--no-update-lock-file', '--out-link', str(result), target], check=True)
-            if file.read_bytes() != old or SYSTEM_PROFILE.resolve(strict=True) != previous:
-                raise RuntimeError('The system configuration changed during the update. Run the update again.')
-            if candidate.read_bytes() != planned:
-                raise RuntimeError('The resolved release changed during the build. Run the update again.')
-            system.switch_system(result.resolve(strict=True), 'oninix-maintenance', [(file, planned, mode)])
+    digest, number = system.flake_digest(flake), system.generation()
+    with tempfile.TemporaryDirectory(prefix='oninix-update-', dir=WORK_DIR) as directory:
+        candidate = Path(directory) / 'flake.lock'
+        print(f'Resolving the OniNix input in {flake}', flush=True)
+        resolve_online([*resolve_input(flake, candidate), '--refresh'], report=True)
+        planned = candidate.read_bytes()
+        plan = plan_update(oninix_input(file)['locked'], candidate)
+    show_plan(plan)
+    if not plan['newer']:
+        print('OniNix is already at the newest release.')
+        return
+    if not confirm_plan(plan, expect, assume_yes):
+        print('Nothing was changed.')
+        return
+    print('Building and switching the OniNix system', flush=True)
+    code = system.run_change('update', 'update', planned, number, digest)
+    if code == system.BUSY_EXIT:
+        raise RuntimeError('Another system change is running. Wait for it to finish, then try again.')
+    if code:
+        raise RuntimeError(f'The update did not complete (exit {code}).')
     print('Done. Retained generations are available in the boot menu.')
 
 def recover_command():
     if os.geteuid() != 0:
         raise RuntimeError('Run sudo oninix-maintenance recover.')
-    with system.Lock('oninix-maintenance'):
-        if system.recover() is None:
-            print('There is no unfinished update.')
+    if system.recover_interactive() is None:
+        print('There is no unfinished update.')
 
 def tree_digest(root):
     digest = hashlib.sha256()
@@ -339,17 +330,22 @@ def apply_layer(expect=None, assume_yes=False):
             built = str(built_link.resolve(strict=True))
             if tree_digest(FLAKE) != digest or file.read_bytes() != old:
                 raise RuntimeError('The layer flake changed during the update. Run the update again.')
-            before = os.readlink(LAYER_PROFILE)
-            atomic(file, planned, mode=mode)
+            number = system.layer_generation(LAYER_PROFILE)
             try:
-                subprocess.run(['nix', 'profile', 'upgrade', '--no-update-lock-file', '--profile', LAYER_PROFILE, 'layer'],
-                               check=True)
-                if profile_layer_paths() != [built]:
-                    raise RuntimeError('The profile does not match the release that was reviewed.')
-            except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
+                with system.interrupts_as_errors():
+                    atomic(file, planned, mode=mode)
+                    subprocess.run(['nix', 'profile', 'upgrade', '--no-update-lock-file', '--profile', LAYER_PROFILE, 'layer'],
+                                   check=True)
+                    if profile_layer_paths() != [built]:
+                        raise RuntimeError('The profile does not match the release that was reviewed.')
+            except BaseException:
                 atomic(file, old, mode=mode)
-                if os.readlink(LAYER_PROFILE) != before:
-                    subprocess.run(['nix', 'profile', 'rollback', '--profile', LAYER_PROFILE], check=False)
+                if system.layer_generation(LAYER_PROFILE) != number:
+                    try:
+                        system.layer_rollback(LAYER_PROFILE, number)
+                    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                        print(f'THE PROFILE COULD NOT BE ROLLED BACK to generation {number}: {error}. '
+                              f'Run: nix profile rollback --profile {LAYER_PROFILE} --to {number}', file=sys.stderr, flush=True)
                 raise
         print('OniNix profile updated. Log out and in to reload the desktop.')
 
@@ -407,6 +403,8 @@ def main(args):
             apply_layer(options.expect, options.yes)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             raise SystemExit(f'OniNix update failed: {error}') from error
+    elif args == ['publish-status'] and not LAYER_PROFILE:
+        raise SystemExit(system.main(['publish-status']))
     elif args == ['recover'] and not LAYER_PROFILE:
         try:
             recover_command()
@@ -415,7 +413,7 @@ def main(args):
     elif args == ['daily']:
         daily()
     else:
-        raise SystemExit('Usage: oninix-maintenance status|check|launch|apply-system|recover|daily')
+        raise SystemExit('Usage: oninix-maintenance status|check|launch|apply-system|recover|publish-status|daily')
 
 if __name__ == '__main__':
     main(sys.argv[1:])

@@ -113,7 +113,7 @@ def backups():
     return ('warn', '. '.join(warnings)) if warnings else ('ok', 'Backup and restore test are on schedule')
 
 def updates():
-    note = oninix_system.interrupted_text()
+    note = oninix_system.unfinished_text()
     if note:
         return 'warn', note
     failed = oninix_migrate.failures()
