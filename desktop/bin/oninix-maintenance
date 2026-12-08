@@ -89,26 +89,29 @@ def flake_ref(locked):
     if kind == 'github':
         return f"github:{locked['owner']}/{locked['repo']}/{locked['rev']}{pin}"
     if kind == 'git':
-        return 'git+' + locked['url'] + '?rev=' + locked['rev'] + pin
+        ref = '&ref=' + locked['ref'] if locked.get('ref') else ''
+        return 'git+' + locked['url'] + '?rev=' + locked['rev'] + ref + pin
     if kind == 'path':
         return 'path:' + locked['path'] + pin
     raise ValueError('Unsupported update source')
 
+UNREADABLE = object()
+
 def source_releases(locked, offline=False):
     try:
-        args = ['nix', 'flake', 'metadata', '--json', *(['--offline'] if offline else []), flake_ref(locked)]
+        args = ['nix', 'flake', 'prefetch', '--json', *(['--offline'] if offline else []), flake_ref(locked)]
         result = subprocess.run(args, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
         result.check_returncode()
         data = json.loads(result.stdout)
-        if locked.get('narHash') and data.get('locked', {}).get('narHash') != locked['narHash']:
-            return None
-        return release.load_source(data['path'])
+        if locked.get('narHash') and data.get('hash') != locked['narHash']:
+            return UNREADABLE
+        return release.load_source(data['storePath'])
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-        return None
+        return UNREADABLE
 
 def installed_releases(locked):
     return release.installed_releases(Path(os.environ.get('ONINIX_RELEASE_FILE', release.ETC_RELEASE))) \
-        or source_releases(locked, offline=True)
+        or (lambda found: None if found is UNREADABLE else found)(source_releases(locked, offline=True))
 
 def describe_release(locked, latest, newer):
     installed_all = installed_releases(locked)
@@ -116,13 +119,20 @@ def describe_release(locked, latest, newer):
     installed_version = installed['version'] if installed else None
     candidate = None
     candidate_all = None
+    unreadable = False
     if newer:
         candidate_all = source_releases(latest)
+        unreadable = candidate_all is UNREADABLE
+        candidate_all = None if unreadable else candidate_all
         candidate = release.newest(candidate_all)
     candidate_version = candidate['version'] if candidate else None
+    unreadable = newer and unreadable
     value = {'installed': installed_version, 'installedDate': installed['date'] if installed else None,
              'candidate': candidate_version, 'candidateDate': candidate['date'] if candidate else None,
              'lines': release.lines_since(candidate_all, installed_version) if newer else []}
+    older = bool(newer and not unreadable and installed_version and (
+        candidate_all is None or (candidate_version and release.version_key(candidate_version) < release.version_key(installed_version))))
+    value['older'] = older
     if newer:
         value['headline'] = release.headline(installed_version, candidate_version, revision(locked), revision(latest))
     else:
@@ -135,6 +145,10 @@ def assess(item, now):
                 'blocker': '', 'unreachable': [item['name']], 'nixpkgsAgeDays': None}
     locked_at = item.get('lockedAt')
     age = max(0, int((now - locked_at) / DAY)) if locked_at and locked_at > 0 else None
+    if item['status'] == 'older':
+        return {'level': 'older', 'count': 0, 'reasons': [],
+                'summary': 'The configured source is older than this system and is not offered as an update.',
+                'blocker': '', 'unreachable': [], 'nixpkgsAgeDays': None}
     if item['status'] == 'unverified':
         return {'level': 'unverified', 'count': 0, 'reasons': [],
                 'summary': 'Cannot tell whether this system matches its sources. Rebuild to be sure.',
@@ -165,11 +179,12 @@ def check():
             unapplied = not newer and (source == 'pending' or config == 'differs')
             unverified = not newer and not unapplied and (source == 'unknown' or config == 'unknown')
             info = describe_release(locked, latest, newer)
-            status = 'available' if newer or unapplied else 'unverified' if unverified else 'current'
+            status = 'older' if newer and info['older'] else 'available' if newer or unapplied else 'unverified' if unverified else 'current'
             item = {'name': 'OniNix', 'kind': 'release', 'status': status,
                     'current': current[:12], 'latest': candidate[:12], 'latestRev': consent_token(latest),
                     'lockedAt': locked.get('lastModified') or None, 'release': info,
-                    'detail': info['headline'] + (' · The running system was not built from this release or this configuration' if unapplied else
+                    'detail': info['headline'] + (' · The configured source is older than this system; it is not offered as an update' if status == 'older' else
+                                                  ' · The running system was not built from this release or this configuration' if unapplied else
                                                   ' · Cannot tell whether the running system matches /etc/nixos; rebuild to be sure' if unverified else
                                                   ' · No newer release' if not newer else '')}
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
@@ -240,7 +255,15 @@ def show_plan(plan):
     for line in info['lines']:
         print('  - ' + line, flush=True)
 
-def confirm_plan(plan, expect, assume_yes):
+def confirm_plan(plan, expect, assume_yes, allow_older=False):
+    older = plan['info'].get('older')
+    if older:
+        print('This goes back to an older release: ' + plan['info']['headline'] + '. The configured source is older than this system.', flush=True)
+        if not allow_older:
+            raise RuntimeError('Nothing was changed. To go back to the older release on purpose, run: '
+                               'sudo oninix-maintenance apply-system /etc/nixos --allow-older')
+        if assume_yes:
+            raise RuntimeError('Going back to an older release needs your answer at the terminal, so --yes is not accepted.')
     if expect and expect != plan['latest']:
         print(f'The upstream release changed since the last check (it showed {expect[:12]}, it is now {plan["latest"][:12]}).',
               flush=True)
@@ -250,15 +273,15 @@ def confirm_plan(plan, expect, assume_yes):
         if not expect:
             raise RuntimeError('--yes needs --expect with the revision you reviewed.')
         return True
-    if not sys.stdin.isatty():
-        raise RuntimeError('Run the update from a terminal to confirm it.')
-    answer = input('Build and switch to this release? [y/N] ')
-    return answer.strip().lower() in ('y', 'yes')
+    try:
+        return system.confirm('Go back to the older release?' if older else 'Build and switch to this release?')
+    except system.CannotAsk as error:
+        raise RuntimeError(str(error)) from None
 
 def pending_recovery():
     return system.recover_interactive() is not None
 
-def apply_system(flake, expect=None, assume_yes=False):
+def apply_system(flake, expect=None, assume_yes=False, allow_older=False):
     if os.geteuid() != 0:
         raise RuntimeError('Run sudo oninix-maintenance apply-system to update the system.')
     if flake != system.FLAKE_DIR:
@@ -293,7 +316,7 @@ def apply_system(flake, expect=None, assume_yes=False):
             print('The release is installed, but I cannot tell whether /etc/nixos matches the running system, because the updater has not rebuilt it yet or its note is stale. A confirmed rebuild settles that and records the result.')
         else:
             print('The running system was not built from the release that /etc/nixos locks. I will apply what /etc/nixos says.')
-    if not confirm_plan(plan, expect, assume_yes):
+    if not confirm_plan(plan, expect, assume_yes, allow_older):
         print('Nothing was changed.')
         return
     print('Building and switching the OniNix system', flush=True)
@@ -333,7 +356,7 @@ def profile_layer_paths():
                                               text=True, stdin=subprocess.DEVNULL))
     return data['elements']['layer']['storePaths']
 
-def apply_layer(expect=None, assume_yes=False):
+def apply_layer(expect=None, assume_yes=False, allow_older=False):
     with system.Lock('oninix-maintenance', Path(LAYER_PROFILE).with_name('lock')):
         system.layer_check(LAYER_PROFILE)
         file = FLAKE / 'flake.lock'
@@ -349,7 +372,7 @@ def apply_layer(expect=None, assume_yes=False):
             if not plan['newer']:
                 print('OniNix is already at the newest release.')
                 return
-            if not confirm_plan(plan, expect, assume_yes):
+            if not confirm_plan(plan, expect, assume_yes, allow_older):
                 print('Nothing was changed.')
                 return
             digest = tree_digest(FLAKE)
@@ -422,6 +445,7 @@ def apply_arguments(args, positional):
         parser.add_argument('flake', nargs='?')
     parser.add_argument('--expect')
     parser.add_argument('--yes', action='store_true')
+    parser.add_argument('--allow-older', action='store_true')
     return parser.parse_args(args)
 
 def main(args):
@@ -434,13 +458,13 @@ def main(args):
     elif args[:1] == ['apply-system'] and not LAYER_PROFILE:
         options = apply_arguments(args[1:], True)
         try:
-            apply_system(Path(options.flake).resolve() if options.flake else FLAKE.resolve(), options.expect, options.yes)
+            apply_system(Path(options.flake).resolve() if options.flake else FLAKE.resolve(), options.expect, options.yes, options.allow_older)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             raise SystemExit(f'OniNix update failed: {error}') from error
     elif args[:1] == ['apply-layer'] and LAYER_PROFILE:
         options = apply_arguments(args[1:], False)
         try:
-            apply_layer(options.expect, options.yes)
+            apply_layer(options.expect, options.yes, options.allow_older)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             raise SystemExit(f'OniNix update failed: {error}') from error
     elif args == ['publish-status'] and not LAYER_PROFILE:

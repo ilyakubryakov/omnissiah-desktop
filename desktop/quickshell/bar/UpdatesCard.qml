@@ -23,6 +23,7 @@ ColumnLayout {
     readonly property string headline: level === "checking" ? "Checking for updates…"
         : level === "error" ? "The last check failed"
         : level === "stale" ? "Not checked yet"
+        : level === "older" ? "The configured source is older"
         : level === "unverified" ? "Cannot tell if this is up to date"
         : level === "due" ? "Time to update"
         : level === "available" ? (count === 1 ? "1 update waiting" : count > 1 ? count + " updates waiting" : "Updates waiting")
@@ -31,6 +32,7 @@ ColumnLayout {
         : level === "error" ? updates.summary
         : level === "checking" ? (layerMode ? "Checking the OniNix layer." : "Checking the upstream OniNix input.")
         : level === "stale" ? "The daily check runs in the background."
+        : level === "older" ? "The source in /etc/nixos is older than this system, so it is not offered as an update."
         : level === "unverified" ? "The running system may not match /etc/nixos. A rebuild settles it."
         : level === "due" ? (updates.reasons || []).map(r => r.charAt(0).toUpperCase() + r.slice(1)).join(" · ")
         : level === "available" ? "No rush. You will be told when it is time to update."
