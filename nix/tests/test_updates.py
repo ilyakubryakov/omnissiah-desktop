@@ -38,6 +38,8 @@ def load(name):
 maintenance, spirit, doctor = (load(name) for name in ('maintenance', 'spirit', 'doctor'))
 REAL_UNIT_STATE = system.unit_state
 
+REAL_VISIBLE_TERMINAL = system.visible_terminal
+system.visible_terminal = lambda: system.sys.stdin.isatty()
 B_TOKEN = 'sha256-bbbbbbbb'
 RELEASES = {'releases': [
     {'version': '0.5', 'date': '2026-12-21', 'notes': ['Five.']},
@@ -93,6 +95,21 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(release.load(root / 'link.json')[0]['version'], '0.5')
             os.mkfifo(root / 'fifo.json')
             self.assertIsNone(release.load(root / 'fifo.json'))
+
+    def test_a_prefetch_timeout_with_a_resolved_lock_is_unreadable_not_ordinary(self):
+        locked = {'type': 'github', 'owner': 'o', 'repo': 'r', 'rev': 'b' * 40, 'narHash': 'sha256-bbbbbbbb'}
+        with patch.object(maintenance.subprocess, 'run', side_effect=subprocess.TimeoutExpired('nix', 120)):
+            self.assertIs(maintenance.source_releases(locked), maintenance.UNREADABLE)
+
+    def test_a_malformed_candidate_file_is_unreadable_and_never_makes_a_newer_candidate_look_older(self):
+        with tempfile.TemporaryDirectory() as temp:
+            (Path(temp) / 'nix').mkdir()
+            (Path(temp) / 'nix/release.json').write_text('{"releases": [{"version": "x"}]}')
+            self.assertEqual(release.read_source(temp), (release.UNREADABLE, None))
+            output = json.dumps({'storePath': temp, 'hash': 'sha256-bbbbbbbb'})
+            locked = {'type': 'github', 'owner': 'o', 'repo': 'r', 'rev': 'b' * 40, 'narHash': 'sha256-bbbbbbbb'}
+            with patch.object(maintenance.subprocess, 'run', return_value=Mock(stdout=output, check_returncode=lambda: None)):
+                self.assertIs(maintenance.source_releases(locked), maintenance.UNREADABLE)
 
     def test_release_lookup_is_pinned_to_the_locked_hash(self):
         locked = {'type': 'github', 'owner': 'o', 'repo': 'r', 'rev': 'a' * 40, 'narHash': 'sha256-x'}
@@ -1082,6 +1099,14 @@ class WorkerTests(SystemCase):
         self.assertIn('--switch-generation 7', text)
         self.assertNotIn('oninix-maintenance recover', text)
 
+    def test_apply_settings_refuses_when_the_review_was_not_shown_on_a_terminal(self):
+        err = io.StringIO()
+        with patch.object(system, 'visible_terminal', REAL_VISIBLE_TERMINAL), patch.object(system.sys, 'stderr', err):
+            calls = self.run_apply_settings([str(self.spirit_file())])
+        self.assertEqual((calls['code'], calls['apply']), (1, []))
+        self.assertTrue(any('could not ask for confirmation' in line for line in calls['say']))
+        self.assertNotIn('Kept as it was.', calls['say'])
+
     def test_the_help_lists_the_command_and_it_is_routed_from_main(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(spirit.main(['--help']), 0)
@@ -1736,10 +1761,80 @@ class MaintenanceTests(SystemCase):
                 self.assertEqual(value['assessment']['count'], 0)
                 self.assertEqual(maintenance.expected_revision(), '')
 
-    def test_an_unreadable_candidate_source_is_never_called_older(self):
+    def test_an_unreadable_candidate_source_fails_closed_not_open(self):
         installed = release.parse(json.dumps(RELEASES))[1:]
         with patch.object(maintenance, 'installed_releases', return_value=installed):
-            self.assertEqual(self.check_status(maintenance.UNREADABLE)['items'][0]['status'], 'available')
+            value = self.check_status(maintenance.UNREADABLE)
+            self.assertEqual(value['items'][0]['status'], 'uninspectable')
+            self.assertEqual(value['assessment']['level'], 'uninspectable')
+            self.assertEqual(value['assessment']['count'], 0)
+            self.assertIn('could not be inspected', value['assessment']['summary'])
+            self.assertEqual(maintenance.expected_revision(), '')
+
+    def test_expect_yes_never_reaches_the_worker_for_an_older_or_unverifiable_candidate(self):
+        installed = release.parse(json.dumps(RELEASES))[1:]
+        for label, outcome, flags, message in (('older', None, {}, '--allow-older'), ('older with the flag', None, {'allow_older': True}, 'needs your answer'),
+                                              ('unreadable', maintenance.UNREADABLE, {}, 'could not be checked')):
+            with self.subTest(label), patch.object(maintenance, 'installed_releases', return_value=installed), \
+                    patch.object(maintenance, 'source_releases', return_value=outcome):
+                with self.assertRaisesRegex(RuntimeError, message):
+                    self.update(expect=B_TOKEN, assume_yes=True, **flags)
+        self.assertEqual(self.sent, [])
+
+    def test_an_unverifiable_candidate_needs_an_explicit_answer_that_says_so(self):
+        installed = release.parse(json.dumps(RELEASES))[1:]
+        prompts = []
+        with patch.object(maintenance, 'installed_releases', return_value=installed), \
+                patch.object(maintenance, 'source_releases', return_value=maintenance.UNREADABLE), \
+                patch.object(maintenance.sys.stdin, 'isatty', return_value=True), \
+                patch('builtins.input', side_effect=lambda prompt: (prompts.append(prompt), 'n')[1]):
+            self.assertIn('Nothing was changed', self.update())
+        self.assertIn('could not be checked', prompts[0])
+        self.assertEqual(self.sent, [])
+
+    def test_an_older_source_that_is_already_locked_is_still_older_than_the_running_system(self):
+        lock_file(self.flake / 'flake.lock', 'b' * 40)
+        installed = release.parse(json.dumps(RELEASES))[1:]
+        with patch.object(maintenance, 'installed_releases', return_value=installed), patch.object(maintenance, 'source_releases', return_value=None):
+            value = self.check_status(None)
+            self.assertEqual(value['items'][0]['status'], 'older')
+            self.upstream = 'b' * 40
+            with self.assertRaisesRegex(RuntimeError, '--allow-older'):
+                self.update(expect=B_TOKEN, assume_yes=True)
+        self.assertEqual(self.sent, [])
+
+    def test_the_three_outcomes_of_reading_a_release_file_stay_distinct(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.assertEqual(release.read_source(root), (release.ABSENT, None))
+            (root / 'nix').mkdir()
+            self.assertEqual(release.read_source(root), (release.ABSENT, None))
+            (root / 'nix/release.json').write_text(json.dumps(RELEASES))
+            state, releases = release.read_source(root)
+            self.assertEqual((state, releases[0]['version']), (release.VALID, '0.5'))
+            (root / 'nix/release.json').unlink()
+            os.mkfifo(root / 'nix/release.json')
+            self.assertEqual(release.read_source(root)[0], release.UNREADABLE)
+            self.assertEqual(release.read_source(root / 'missing')[0], release.UNREADABLE)
+
+    def test_the_confirmation_needs_a_visible_terminal(self):
+        out = io.StringIO()
+        out.isatty = lambda: False
+        with patch.object(system, 'visible_terminal', REAL_VISIBLE_TERMINAL), patch.object(system.sys.stdin, 'isatty', return_value=True), \
+                patch.object(system.sys, 'stdout', out), self.assertRaisesRegex(system.CannotAsk, 'could not ask'):
+            system.confirm('Apply?', ask=lambda prompt: 'y')
+        err = io.StringIO()
+        err.isatty = lambda: False
+        shown = io.StringIO()
+        shown.isatty = lambda: True
+        with patch.object(system, 'visible_terminal', REAL_VISIBLE_TERMINAL), patch.object(system.sys.stdin, 'isatty', return_value=True), \
+                patch.object(system.sys, 'stdout', shown), patch.object(system.sys, 'stderr', err), \
+                self.assertRaisesRegex(system.CannotAsk, 'could not ask'):
+            system.confirm('Apply?', ask=lambda prompt: 'y')
+        err.isatty = lambda: True
+        with patch.object(system, 'visible_terminal', REAL_VISIBLE_TERMINAL), patch.object(system.sys.stdin, 'isatty', return_value=True), \
+                patch.object(system.sys, 'stdout', shown), patch.object(system.sys, 'stderr', err):
+            self.assertTrue(system.confirm('Apply?', ask=lambda prompt: 'y'))
 
     def test_a_git_source_is_looked_up_with_its_locked_ref(self):
         locked = {'type': 'git', 'url': 'file:///repo', 'rev': 'a' * 40, 'ref': 'refs/heads/topic', 'narHash': 'sha256-x'}
