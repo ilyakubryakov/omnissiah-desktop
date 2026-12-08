@@ -14,7 +14,7 @@ All of these are on `PATH`. Most print their options with `--help`.
 | `oninix-audio`, `oninix-soundcheck` | Audio routing and device inspection. |
 | `oninix-battery` | Battery status and charge limits. |
 | `oninix-shelf` | Temporary files and snippets. |
-| `oninix-tools` | Lists the tools installed on this machine. |
+| `oninix-tools` | Lists a curated subset of the tools. Others exist; look in `PATH` for `oninix-*`. |
 | `oninix-backup` | With `oninix.backup.enable`: `sudo oninix-backup init`, `run`, `snapshots`, `check`, `restore SNAPSHOT EMPTY_DIRECTORY`. |
 
 Control Station (Super+,) holds the same settings with a search box. Prefer it for appearance and panel settings: those files belong to the desktop and are rewritten by it.

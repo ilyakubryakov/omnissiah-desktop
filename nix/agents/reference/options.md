@@ -20,8 +20,9 @@ Set these in `/etc/nixos/settings.nix` under `oninix`. Everything not listed her
 | `oninix.features.music` | bool, false | Low-latency audio and a DAW. |
 | `oninix.features.unity` | bool, false | Unity Hub and editor launcher. |
 | `oninix.features.ai` | bool, false | Claude Code, Codex, Ollama and the agent harness. |
-| `oninix.agents.enable` | bool, follows `features.ai` | The Fleetwright harness and these instructions. |
-| `oninix.agents.vaultPath` | string, `~/Vault` | Shared notes folder that `fleet-search` indexes. |
+| `oninix.agents.enable` | bool, follows `features.ai` | The Fleetwright harness: tools, hourly timers, starter notes. |
+| `oninix.agents.instructions.enable` | bool, follows `agents.enable` | System-wide instruction files for Claude Code and Codex. |
+| `oninix.agents.vaultPath` | string, `~/Vault` | Where the first seed creates the notes folder. Later changes go into the Fleetwright config. |
 | `oninix.voice.enable` | bool, true | Local dictation and voice for the machine spirit. |
 | `oninix.liveWallpapers.enable` | bool, follows `features.gaming` | Wallpaper Engine wallpapers. |
 | `oninix.titlebars.enable` | bool, true | Titlebars on floating workspaces. |
@@ -29,8 +30,8 @@ Set these in `/etc/nixos/settings.nix` under `oninix`. Everything not listed her
 | `oninix.laptopPower.enable` | bool, follows `hardware.laptop` | Battery power policy. |
 | `oninix.laptopPower.runtimePM` | bool, false | Runtime power management for more PCI and USB devices. |
 | `oninix.backup.enable` | bool, false | Encrypted local backup of the home directory and `/etc/nixos`. |
-| `oninix.backup.mountPoint` | path, `/mnt/oninix-backup` | Where the backup disk is mounted. |
-| `oninix.backup.passwordFile` | path, `/etc/oninix/backup-password` | Root-only password file, outside the Nix store. |
+| `oninix.backup.mountPoint` | string (absolute path), `/mnt/oninix-backup` | Where the backup disk is mounted. |
+| `oninix.backup.passwordFile` | string (absolute path), `/etc/oninix/backup-password` | Root-only password file, outside the Nix store. |
 
 Rules of thumb:
 

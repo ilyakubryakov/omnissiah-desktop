@@ -35,12 +35,15 @@ stdenvNoCC.mkDerivation {
     cp -r bin lib "$root"/
     find "$root" -name __pycache__ -type d -prune -exec rm -rf {} +
     cp config.example.toml "$root"/
-    cp -r templates docs $out/share/fleetwright/
-    cp LICENSE README.md $out/share/fleetwright/
+    cp -r templates $out/share/fleetwright/
+    cp LICENSE $out/share/fleetwright/
+    mkdir -p $out/share/doc/fleetwright
+    cp -r docs examples $out/share/doc/fleetwright/
+    cp README.md LICENSE config.example.toml $out/share/doc/fleetwright/
     patchShebangs "$root/bin"
     for tool in "$root"/bin/*; do
       makeWrapper "$tool" "$out/bin/$(basename "$tool")" \
-        --suffix PATH : ${lib.makeBinPath [ tmux git poppler-utils procps ]}
+        --suffix PATH : ${lib.makeBinPath [ tmux git poppler-utils procps util-linux ]}
     done
     runHook postInstall
   '';
