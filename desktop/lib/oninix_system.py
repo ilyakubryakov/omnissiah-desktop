@@ -1,5 +1,6 @@
 import argparse
 import contextlib
+import errno
 import fcntl
 import hashlib
 import json
@@ -49,12 +50,16 @@ HEX32 = re.compile(r'[0-9a-f]{32}')
 REQUEST = re.compile(r'[0-9a-f]{16}')
 STORE_NAME = re.compile(r'[A-Za-z0-9+._?=-]{1,200}')
 SAFE_ARGUMENT = re.compile(r'[A-Za-z0-9_./+=-]+')
+REPAIR = 'sudo nix-store --verify --check-contents --repair'
 BUSY_STATES = ('active', 'activating', 'deactivating', 'reloading', 'refreshing')
 SAFE_BUILD = ['--option', 'pure-eval', 'true', '--option', 'allow-import-from-derivation', 'false',
               '--no-accept-flake-config', '--no-update-lock-file']
 LOG = None
 
 class Busy(RuntimeError):
+    pass
+
+class ToolError(RuntimeError):
     pass
 
 class Refusal(RuntimeError):
@@ -459,7 +464,40 @@ class Lock:
         self.close()
 
 def run_tool(name, *args):
-    subprocess.run([tool(name), *args], check=True, stdin=subprocess.DEVNULL)
+    result = subprocess.run([tool(name), *args], stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    if result.stderr:
+        sys.stderr.write(result.stderr)
+    if result.returncode:
+        lines = [clean(line) for line in (result.stderr or '').splitlines() if line.strip()][-8:]
+        raise ToolError(f'{name} failed (exit {result.returncode})' + (': ' + ' | '.join(lines) if lines else ''))
+
+def sync_store():
+    for path in (STORE, STORE.parent / 'var'):
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        except OSError:
+            continue
+        try:
+            if hasattr(os, 'syncfs'):
+                os.syncfs(fd)
+            else:
+                subprocess.run([tool('sync'), '-f', str(path)], check=True, stdin=subprocess.DEVNULL)
+        finally:
+            os.close(fd)
+
+def verify_path(path):
+    return subprocess.run([tool('nix-store'), '--verify-path', str(path)], stdin=subprocess.DEVNULL,
+                          capture_output=True).returncode == 0
+
+def usable_system(path, what):
+    try:
+        target = verify_toplevel(path)
+    except Refusal:
+        raise Refusal(f'The {what} {path} is missing from the Nix store. This can happen after a power loss. '
+                      f'If the store is damaged, repair it with: {REPAIR}') from None
+    if not verify_path(target):
+        raise Refusal(f'The {what} {path} fails verification. Repair the store with: {REPAIR}')
+    return target
 
 def rebuild_switch(target):
     run_tool('nixos-rebuild', 'switch', '--store-path', str(target))
@@ -574,6 +612,7 @@ def apply(options):
             if options.expect_target and str(target) != options.expect_target:
                 raise stale('The build is not the one you reviewed. Run the request again.')
             previous = verify_toplevel(PROFILE)
+            sync_store()
             recheck(dir_fd, identity, options.generation, options.digest)
             mode = stat.S_IMODE(info.st_mode) if info else 0o644
             record = {'schema': 1, 'id': secrets.token_hex(16), 'kind': options.kind, 'who': options.who,
@@ -586,18 +625,23 @@ def apply(options):
             publish(True, options.who, int(time.time()))
             if read_trusted(dir_fd, name, optional=True)[0] != before:
                 raise stale()
-            replace_file(dir_fd, name, proposal, mode)
+            switched = False
             try:
+                replace_file(dir_fd, name, proposal, mode)
+                switched = True
                 rebuild_switch(target)
             except Exception as error:
+                full = isinstance(error, OSError) and error.errno == errno.ENOSPC
                 record['failed'] = True
-                record['error'] = clean(str(error))[:300] or type(error).__name__
+                record['error'] = ('the disk is full' if full else clean(str(error))[:280]) or type(error).__name__
                 save_journal(state_fd, record)
-                say(f'The switch failed: {record["error"]}')
+                say(f'The update stopped because {record["error"]}.' if full else f'The switch failed: {record["error"]}')
                 try:
                     wait_activation_idle()
-                    notes = go_back(dir_fd, state_fd, record)
-                    say('The previous system was restored.' + ''.join(' ' + note for note in notes))
+                    notes = go_back(dir_fd, state_fd, record, switched)
+                    say(('Nothing was switched and the files are as they were.' if not switched else 'The previous system was restored.')
+                        + ''.join(' ' + note for note in notes)
+                        + (' Free some disk space and run the update again.' if full else ''))
                 except Exception as second:
                     say(f'Going back also failed: {second}. Run sudo oninix-maintenance recover.')
                 raise Refusal('The update did not complete.') from None
@@ -614,9 +658,9 @@ def current_file(dir_fd, name):
     data, info = read_trusted(dir_fd, name, optional=True)
     return (None if data is None else sha256(data)), info
 
-def go_back(dir_fd, state_fd, record):
+def go_back(dir_fd, state_fd, record, switched=True):
     number = record['previousGeneration']
-    target = verify_toplevel(generation_link(number))
+    target = usable_system(generation_link(number), 'previous system')
     if str(target) != record['previousTarget']:
         raise Refusal(f'Generation {number} is no longer the system that was running before the update.')
     plan, notes = [], []
@@ -632,7 +676,9 @@ def go_back(dir_fd, state_fd, record):
                 plan.append((name, item, data))
         elif now != item['before']:
             notes.append(f'{name} was edited since the update, so I left it as it is.')
-    switch_to_generation(number)
+    if switched:
+        sync_store()
+        switch_to_generation(number)
     for name, item, data in plan:
         now, info = current_file(dir_fd, name)
         if now != item['after'] or info is None or stat.S_IMODE(info.st_mode) != item['mode']:
@@ -645,10 +691,28 @@ def go_back(dir_fd, state_fd, record):
     return notes
 
 def retry(dir_fd, state_fd, record):
-    target = verify_toplevel(record['target'])
+    target = usable_system(record['target'], 'recorded system')
     if tree_digest(dir_fd, True) != record['treeAfter']:
         raise Refusal('The flake directory is not the one this update was built from. Go back or close the record.')
     rebuild_switch(target)
+    record['failed'] = False
+    record['error'] = ''
+    close_record(state_fd, record, 'retry')
+
+def rebuild(dir_fd, state_fd, record):
+    entries = read_tree(dir_fd, True)
+    if entries_digest(entries) != record['treeAfter']:
+        raise Refusal('The flake directory is not the one this update was built from, so it cannot be rebuilt as it was.')
+    with tempfile.TemporaryDirectory(prefix='rebuild-', dir=RUN_DIR) as work:
+        snapshot = Path(work) / 'flake'
+        write_tree(entries, snapshot)
+        target = build_system(snapshot, Path(work) / 'result')
+        sync_store()
+        previous = usable_system(generation_link(record['previousGeneration']), 'previous system')
+        record['target'] = str(target)
+        save_journal(state_fd, record)
+        pin(**{'pending-target': target, 'pending-previous': previous})
+        rebuild_switch(target)
     record['failed'] = False
     record['error'] = ''
     close_record(state_fd, record, 'retry')
@@ -695,6 +759,8 @@ def recover_action(options):
                         say(note)
                 elif options.action == 'retry':
                     retry(dir_fd, state_fd, record)
+                elif options.action == 'rebuild':
+                    rebuild(dir_fd, state_fd, record)
                 else:
                     close_record(state_fd, record, 'kept')
             finally:
@@ -717,7 +783,7 @@ def worker_main(args):
     change.add_argument('--expect-target', default='')
     change.add_argument('--request', required=True)
     fix = commands.add_parser('recover')
-    fix.add_argument('--action', choices=('retry', 'back', 'keep', 'archive'), required=True)
+    fix.add_argument('--action', choices=('retry', 'rebuild', 'back', 'keep', 'archive'), required=True)
     fix.add_argument('--id', required=True)
     fix.add_argument('--request', required=True)
     status = commands.add_parser('publish-status')
@@ -751,7 +817,7 @@ def worker_main(args):
     except Refusal as error:
         say(str(error))
         return error.code
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, ToolError, subprocess.SubprocessError) as error:
         say(f'Failed: {error}')
         return REFUSED_EXIT
     return 0
@@ -841,9 +907,10 @@ def recover_interactive(ask=None):
         print(f'Record {record["id"]}: the update ({record["kind"]}, started {stamp(record["started"])}) {outcome}. '
               f'It changes {", ".join(record["files"])} and switches to {record["target"]}. '
               f'The previous system is generation {record["previousGeneration"]}.')
-        choices = {'r': 'retry', 'b': 'back', 'k': 'keep', 'a': 'archive'}
-        prompt = ('[r] retry the same target, [b] go back to the previous generation, [k] keep the current system and close '
-                  'the record, [a] set the record aside, anything else leaves it: ')
+        choices = {'r': 'retry', 'w': 'rebuild', 'b': 'back', 'k': 'keep', 'a': 'archive'}
+        prompt = ('[r] retry the same target, [w] rebuild the same change (if the target was lost), [b] go back to the previous '
+                  'generation, [k] keep the current system and close the record, [a] set the record aside, '
+                  'anything else leaves it: ')
         identity = record['id']
     if not sys.stdin.isatty():
         raise RuntimeError('Run sudo oninix-maintenance recover from a terminal.')

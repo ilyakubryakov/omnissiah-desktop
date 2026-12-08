@@ -212,6 +212,7 @@ def launch():
                                     '--class', 'oninix-update', '--title', 'OniNix update',
                                     'bash', '-c', script, '_', str(FLAKE), str(Path(__file__).resolve()),
                                     expected_revision()],
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                    start_new_session=True)
         write_json(SESSION, {'pid': process.pid, 'startedAt': time.time()})
         return {}

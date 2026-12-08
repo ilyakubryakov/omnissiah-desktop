@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import fcntl
 import importlib.machinery
 import importlib.util
@@ -213,6 +214,7 @@ class SystemCase(unittest.TestCase):
         self.enterContext(patch.object(system, 'rebuild_switch', side_effect=self.switch))
         self.enterContext(patch.object(system, 'switch_to_generation', side_effect=self.generation_switch))
         self.enterContext(patch.object(system, 'build_system', side_effect=self.build))
+        self.enterContext(patch.object(system, 'verify_path', return_value=True))
 
     def toplevel(self, name, number):
         path = self.store / name
@@ -483,6 +485,127 @@ class WorkerTests(SystemCase):
             self.assertEqual(self.apply(), system.REFUSED_EXIT)
         self.assertEqual(self.unfinished(), 'failed')
         self.assertIn('recover', self.err)
+
+    def recreate_new(self):
+        shutil.rmtree(self.new, ignore_errors=True)
+        (self.new / 'bin').mkdir(parents=True)
+        (self.new / 'nixos-version').write_text('x')
+        (self.new / 'bin/switch-to-configuration').write_text('#!/bin/sh\n')
+        (self.new / 'bin/switch-to-configuration').chmod(0o755)
+
+    def test_the_store_is_made_durable_before_anything_points_into_it(self):
+        order = []
+        self.on_build = lambda: order.append('build')
+        with patch.object(system, 'sync_store', side_effect=lambda: order.append(('sync', self.journal_path().exists()))):
+            self.assertEqual(self.apply(), 0)
+        self.assertEqual(order[:2], ['build', ('sync', False)])
+        self.point(self.old, 7)
+        lock_file(self.flake / 'flake.lock', 'a' * 40)
+        (self.flake / 'settings.nix').write_text('before')
+        shutil.rmtree(self.root / 'var')
+        self.interrupt()
+        order.clear()
+        with patch.object(system, 'sync_store', side_effect=lambda: order.append('sync')), \
+                patch.object(system, 'switch_to_generation', side_effect=lambda number: order.append('back')):
+            self.recover('back')
+        self.assertEqual(order[:2], ['sync', 'back'])
+
+    def test_sync_store_flushes_the_store_and_the_database_file_systems(self):
+        (self.root / 'var').mkdir(exist_ok=True)
+        with patch.object(system.os, 'syncfs', create=True) as syncfs:
+            system.sync_store()
+        self.assertEqual(syncfs.call_count, 2)
+
+    def test_a_lost_target_is_named_and_the_repair_command_is_printed(self):
+        self.interrupt()
+        shutil.rmtree(self.new)
+        self.assertEqual(self.recover('retry'), system.REFUSED_EXIT)
+        self.assertIn('missing from the Nix store', self.err)
+        self.assertIn('nix-store --verify --check-contents --repair', self.err)
+        self.assertEqual(self.unfinished(), 'interrupted')
+
+    def test_a_target_that_fails_verification_is_not_used(self):
+        self.interrupt()
+        with patch.object(system, 'verify_path', return_value=False):
+            self.assertEqual(self.recover('retry'), system.REFUSED_EXIT)
+            self.assertIn('fails verification', self.err)
+            self.assertEqual(self.recover('back'), system.REFUSED_EXIT)
+        self.assertEqual(self.unfinished(), 'interrupted')
+
+    def test_the_same_change_can_be_rebuilt_when_the_target_was_lost(self):
+        self.interrupt()
+        shutil.rmtree(self.new)
+        self.on_build = self.recreate_new
+        self.assertEqual(self.recover('rebuild'), 0)
+        self.assertEqual(self.unfinished(), 'none')
+        self.assertEqual(self.journal()['resolution'], 'retry')
+        self.assertEqual(self.profile.resolve(), self.new)
+        self.assertEqual(list((self.root / 'gcroots').glob('pending-*')), [])
+
+    def test_rebuild_refuses_when_the_inputs_changed(self):
+        self.interrupt()
+        shutil.rmtree(self.new)
+        (self.flake / 'hardware-configuration.nix').write_text('edited')
+        self.assertEqual(self.recover('rebuild'), system.REFUSED_EXIT)
+        self.assertEqual(self.unfinished(), 'interrupted')
+
+    def test_a_missing_previous_generation_names_the_store_repair(self):
+        self.interrupt()
+        shutil.rmtree(self.old)
+        self.assertEqual(self.recover('back'), system.REFUSED_EXIT)
+        self.assertIn('--repair', self.err)
+        self.assertEqual(self.recover('keep'), 0)
+
+    def test_the_menu_offers_rebuild(self):
+        self.interrupt()
+        with patch.object(system, 'launch', return_value=(0, None)) as launch, \
+                patch.object(system.sys.stdin, 'isatty', return_value=True), contextlib.redirect_stdout(io.StringIO()) as out:
+            system.recover_interactive(ask=lambda prompt: (out.write(prompt), 'w')[1])
+        self.assertEqual(launch.call_args.args[0][:3], ['recover', '--action', 'rebuild'])
+        self.assertIn('rebuild the same change', out.getvalue())
+
+    def test_the_real_error_of_a_tool_reaches_the_terminal(self):
+        failure = Mock(returncode=1, stderr='noise\nerror: opening file "/nix/store/x-source": No such file or directory\n')
+        with patch.object(system.subprocess, 'run', return_value=failure), contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(system.ToolError) as caught:
+            system.run_tool('nix', 'build')
+        self.assertIn('opening file "/nix/store/x-source"', str(caught.exception))
+        self.on_build = lambda: (_ for _ in ()).throw(system.ToolError(str(caught.exception)))
+        self.assertEqual(self.apply(), system.REFUSED_EXIT)
+        self.assertIn('Failed: nix failed (exit 1)', self.err)
+        self.assertIn('No such file or directory', self.err)
+        request = next((self.run_dir / 'requests').iterdir())
+        self.assertIn('No such file or directory', (request / 'log').read_text())
+
+    def test_a_full_disk_while_writing_the_config_goes_back_and_says_why(self):
+        original = system.replace_file
+
+        def full(dir_fd, name, data, mode):
+            if name == 'settings.nix':
+                raise OSError(errno.ENOSPC, 'No space left on device')
+            return original(dir_fd, name, data, mode)
+
+        with patch.object(system, 'replace_file', side_effect=full):
+            self.assertEqual(self.apply(), system.REFUSED_EXIT)
+        self.assertIn('the disk is full', self.err)
+        self.assertIn('Nothing was switched', self.err)
+        self.assertIn('Free some disk space', self.err)
+        self.assertEqual(self.calls, [])
+        self.assertEqual((self.flake / 'settings.nix').read_text(), 'before')
+        record = self.journal()
+        self.assertTrue(record['failed'])
+        self.assertEqual((record['resolution'], record['error']), ('back', 'the disk is full'))
+        self.assertEqual(self.unfinished(), 'none')
+        self.assertEqual(self.apply(), 0)
+
+    def test_the_update_terminal_is_fully_detached_from_the_caller(self):
+        with patch.object(maintenance, 'STATE', self.root / 'state'), patch.object(maintenance, 'SESSION', self.root / 'state/s.json'), \
+                patch.object(maintenance.shutil, 'which', return_value='/bin/kitty'), \
+                patch.object(maintenance.subprocess, 'Popen', return_value=Mock(pid=5)) as popen:
+            self.assertEqual(maintenance.launch(), {})
+        options = popen.call_args.kwargs
+        self.assertEqual((options['stdin'], options['stdout'], options['stderr']), (subprocess.DEVNULL,) * 3)
+        self.assertTrue(options['start_new_session'])
 
     def test_a_still_loaded_activation_unit_delays_automatic_go_back(self):
         self.fail_on = 'new'
@@ -916,7 +1039,7 @@ class LayerTests(SystemCase):
                 raise subprocess.CalledProcessError(1, 'nix')
             profile.unlink()
             profile.symlink_to(f'profile-{number}-link')
-        return Mock(returncode=0)
+        return Mock(returncode=0, stderr='')
 
     def apply(self):
         with contextlib.redirect_stdout(io.StringIO()):
