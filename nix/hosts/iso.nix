@@ -75,6 +75,12 @@ in
   documentation.enable = lib.mkForce false;
   documentation.nixos.enable = lib.mkForce false;
   nixpkgs.overlays = [ (_final: prev: {
+    gparted = prev.symlinkJoin {
+      name = "gparted-without-launcher-${prev.gparted.version}";
+      paths = [ prev.gparted ];
+      postBuild = "rm -rf $out/share/applications";
+      meta.mainProgram = "gparted";
+    };
     speechd = prev.speechd.override {
       espeak = prev.espeak.override { mbrolaSupport = false; };
     };
