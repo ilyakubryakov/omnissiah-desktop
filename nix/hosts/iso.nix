@@ -79,11 +79,39 @@ in
       Type = "oneshot";
       RemainAfterExit = true;
     };
-    path = [ pkgs.coreutils config.boot.initrd.systemd.package.util-linux ];
+    path = [ pkgs.coreutils pkgs.gnused config.boot.initrd.systemd.package.util-linux config.boot.initrd.systemd.package ];
     script = ''
-      source=$(findmnt -n -o SOURCE --target /sysroot/iso)
+      record=/sysroot/var/lib/oninix-boot-source
       mkdir -p /sysroot/var/lib
-      readlink -f "$source" > /sysroot/var/lib/oninix-boot-source || echo "$source" > /sysroot/var/lib/oninix-boot-source
+      : > "$record"
+      resolve() {
+        name=$1
+        base=/sys/class/block/$name
+        [ -e "$base" ] || return 0
+        if [ -e "$base/partition" ]; then
+          resolve "$(basename "$(dirname "$(readlink -f "$base")")")"
+          return 0
+        fi
+        if [ -e "$base/loop/backing_file" ]; then
+          file=$(cat "$base/loop/backing_file")
+          dev=$(findmnt -n -o SOURCE --target "$file" | cut -d'[' -f1)
+          case $dev in /dev/*) resolve "$(basename "$(readlink -f "$dev")")" ;; esac
+          return 0
+        fi
+        if [ -n "$(ls "$base/slaves" 2>/dev/null)" ]; then
+          for slave in "$base"/slaves/*; do resolve "$(basename "$slave")"; done
+          return 0
+        fi
+        seq=$(cat "$base/diskseq" 2>/dev/null || true)
+        size=$(cat "$base/size")
+        props=$(udevadm info -q property -n "/dev/$name" 2>/dev/null || true)
+        serial=$(printf '%s\n' "$props" | sed -n 's/^ID_SERIAL_SHORT=//p' | head -n 1)
+        wwn=$(printf '%s\n' "$props" | sed -n 's/^ID_WWN=//p' | head -n 1)
+        if [ -n "$seq" ]; then printf '%s\t%s\t%s\t%s\n' "$seq" "$size" "$serial" "$wwn" >> "$record"; fi
+      }
+      source=$(findmnt -n -o SOURCE --target /sysroot/iso)
+      resolve "$(basename "$(readlink -f "$source")")"
+      if [ ! -s "$record" ]; then readlink -f "$source" > "$record" || echo "$source" > "$record"; fi
     '';
   };
 
