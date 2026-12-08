@@ -83,17 +83,22 @@ def accounts():
             'choices': [{'id': row['id'], 'name': row['name'], 'installed': row['installed']} for row in rows]}
 
 INSTRUCTIONS = Path('/etc/oninix/agents/system.md')
+DELIVERED = Path('/etc/claude-code/.claude/skills/oninix-system-change/SKILL.md')
 
 def harness():
     explicit = os.environ.get('FLEETWRIGHT_CONFIG')
     config = Path(explicit).expanduser() if explicit else Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'fleetwright/config.toml'
+    configured, invalid = None, False
     try:
         configured = tomllib.loads(config.read_text()).get('vault_path')
+    except FileNotFoundError:
+        pass
     except (OSError, ValueError):
-        configured = None
+        invalid = True
     notes = configured if isinstance(configured, str) and configured else '~/Vault'
     return {'installed': bool(shutil.which('fleet-search') and shutil.which('agent')),
-            'instructions': INSTRUCTIONS.is_file(), 'notes': notes, 'notesExist': Path(notes).expanduser().is_dir()}
+            'references': INSTRUCTIONS.is_file(), 'instructions': DELIVERED.is_file(),
+            'notes': notes, 'notesExist': Path(notes).expanduser().is_dir(), 'configInvalid': invalid}
 
 def meter(key, fetch, refresh):
     if not shutil.which(key):
