@@ -156,13 +156,16 @@ def check():
             latest = upstream(node)
             candidate = revision(latest)
             newer = changed(locked, latest)
-            unapplied = not newer and not LAYER_PROFILE and not system.applied_here(locked)
+            source = 'applied' if LAYER_PROFILE else system.source_state(locked)
+            differs = not LAYER_PROFILE and source == 'applied' and system.configuration_state(FLAKE) == 'differs'
+            unapplied = not newer and (source == 'pending' or differs)
             info = describe_release(locked, latest, newer)
             item = {'name': 'OniNix', 'kind': 'release', 'status': 'available' if newer or unapplied else 'current',
                     'current': current[:12], 'latest': candidate[:12], 'latestRev': candidate,
                     'lockedAt': locked.get('lastModified') or None, 'release': info,
                     'detail': info['headline'] + (' · No newer release' if not newer and not unapplied else
-                                                  ' · The running system was not built from this release' if unapplied else '')}
+                                                  ' · The running system was not built from this release or this configuration' if unapplied else
+                                                  ' · Cannot tell whether the running system matches; rebuild to be sure' if source == 'unknown' and not newer else '')}
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
             item = {'name': 'OniNix', 'kind': 'error', 'status': 'unknown',
                     'detail': 'Could not check the OniNix input. Check the machine flake, network and repository access.'}
@@ -270,10 +273,19 @@ def apply_system(flake, expect=None, assume_yes=False):
         plan = plan_update(locked, candidate)
     show_plan(plan)
     if not plan['newer']:
-        if system.applied_here(locked):
+        source = system.source_state(locked)
+        config = system.configuration_state(flake)
+        if source == 'applied' and config != 'differs':
             print('OniNix is already at the newest release.')
+            print('Configuration: /etc/nixos matches the running system.' if config == 'same' else
+                  'Configuration: this system was not built by the updater yet, so /etc/nixos cannot be compared with it.')
             return
-        print('The running system was not built from the release that /etc/nixos locks. I will apply what /etc/nixos says.')
+        if source == 'unknown':
+            print('I cannot tell whether the running system matches the locked release, because the input has no revision or hash. Rebuilding to be sure.')
+        elif source == 'applied':
+            print('The release is installed, but /etc/nixos differs from what the running system was built from. I will apply what /etc/nixos says.')
+        else:
+            print('The running system was not built from the release that /etc/nixos locks. I will apply what /etc/nixos says.')
     if not confirm_plan(plan, expect, assume_yes):
         print('Nothing was changed.')
         return

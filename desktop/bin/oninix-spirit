@@ -310,17 +310,9 @@ def ask(args):
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         say('The agent failed: ' + str(error), CRIMSON)
         return 1
-    (WORK / EDITABLE).unlink()
-    (WORK / EDITABLE).write_text(after)
-    if after == before:
-        say('Nothing to change. ' + summary, BRASS)
-        return 0
-    try:
-        result = build()
-    except subprocess.CalledProcessError:
-        say('The proposed configuration does not build; nothing was changed.', CRIMSON)
-        return 1
-    say(summary, BRASS)
+    return review_and_apply(request, summary, name, before, after, original_hash)
+
+def show_preview(before, after, result):
     diff = difflib.unified_diff(before.splitlines(keepends=True), after.splitlines(keepends=True),
                                 f'{EDITABLE} (now)', f'{EDITABLE} (proposed)')
     for line in diff:
@@ -335,6 +327,23 @@ def ask(args):
                                                      '--profile', LAYER_PROFILE], text=True))
         current, = profile['elements']['layer']['storePaths']
     subprocess.run(['nvd', 'diff', current, str(result)], check=True)
+
+def review_and_apply(request, summary, name, before, after, original_hash, preview_only=False):
+    (WORK / EDITABLE).unlink()
+    (WORK / EDITABLE).write_text(after)
+    if after == before:
+        say('Nothing to change. ' + summary, BRASS)
+        return 0
+    try:
+        result = build()
+    except subprocess.CalledProcessError:
+        say('The proposed configuration does not build; nothing was changed.', CRIMSON)
+        return 1
+    say(summary, BRASS)
+    show_preview(before, after, result)
+    if preview_only:
+        say('Preview only. Nothing was changed.', MUTED)
+        return 0
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         raise RuntimeError('Open the machine spirit in a terminal to review and apply this change.')
     if subprocess.run(['gum', 'confirm', 'Apply this change?', '--default=false']).returncode != 0:
@@ -351,6 +360,34 @@ def ask(args):
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     say('Applied. `oninix-spirit undo` brings back the previous system.')
     return 0
+
+def apply_settings(args):
+    preview = '--preview' in args
+    files = [item for item in args if item != '--preview']
+    if len(files) != 1 or files[0].startswith('-'):
+        raise SystemExit('Usage: oninix-spirit apply-settings [--preview] FILE')
+    path = Path(files[0])
+    try:
+        text = read_regular(path, PROPOSAL_LIMIT).decode('utf-8')
+    except (OSError, UnicodeDecodeError, RuntimeError) as error:
+        say(f'{path} cannot be used as a proposal: {error}', CRIMSON)
+        return 1
+    if '\0' in text:
+        say(f'{path} must be UTF-8 text without NUL bytes.', CRIMSON)
+        return 1
+    original_hash = prepare()
+    before = (WORK / EDITABLE).read_text()
+    if text == before:
+        say('Nothing to change.', BRASS)
+        return 0
+    if LAYER_PROFILE:
+        try:
+            if layer_shape(before) != layer_shape(text):
+                raise RuntimeError('Only the extraPackages list may change.')
+        except RuntimeError as error:
+            say(str(error), CRIMSON)
+            return 1
+    return review_and_apply('apply-settings ' + path.name, 'Applied from a file.', '', before, text, original_hash, preview)
 
 def set_timezone(zone):
     if LAYER_PROFILE:
@@ -500,7 +537,18 @@ def use(name):
     set_default(name)
     return 0
 
+USAGE = '''Usage: oninix-spirit [REQUEST...]            ask the machine spirit for a change
+       oninix-spirit apply-settings [--preview] FILE
+                                         review and apply a complete settings.nix from FILE; --preview builds and shows the diffs only
+       oninix-spirit undo                bring back the previous system and settings
+       oninix-spirit set-timezone ZONE   change the time zone
+       oninix-spirit use claude|codex    choose the agent
+       oninix-spirit status              show agent logins'''
+
 def main(args):
+    if args in (['--help'], ['-h'], ['help']):
+        print(USAGE)
+        return 0
     if args == ['status']:
         print(json.dumps(login_state()))
         return 0
@@ -517,6 +565,8 @@ def main(args):
     if args[:1] == ['ask']:
         args = args[1:]
     action = undo if undo_requested else lambda: ask(args)
+    if args[:1] == ['apply-settings']:
+        action = lambda: apply_settings(args[1:])
     if args[:1] == ['set-timezone']:
         if len(args) != 2:
             raise SystemExit('Usage: oninix-spirit set-timezone TIMEZONE')

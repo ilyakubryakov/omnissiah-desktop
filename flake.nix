@@ -76,7 +76,8 @@
     {
       nixosModules.default = {
         imports = [ ./nix/modules ];
-        oninix.sourceRevision = lib.mkDefault (self.rev or self.dirtyRev or self.narHash or "");
+        oninix.sourceRevision = lib.mkDefault (self.rev or self.dirtyRev or "");
+        oninix.sourceNarHash = lib.mkDefault (self.narHash or "");
       };
       nixosModules.oninix = self.nixosModules.default;
 
