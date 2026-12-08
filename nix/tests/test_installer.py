@@ -790,6 +790,18 @@ class InstallRecord(unittest.TestCase):
                 release.assert_called_once()
                 self.assertFalse(any('rw' in ' '.join(call[0][0]) for call in runner.call_args_list))
 
+    def test_repair_refuses_a_btrfs_without_the_oninix_subvolume(self):
+        good = '12345678-1234-1234-1234-123456789abc'
+        with tempfile.TemporaryDirectory() as folder, patch.object(m, 'uuid_owners', return_value=['8:2']), \
+                patch.object(subprocess, 'run') as run, patch.object(m, 'make_target', return_value=Path(folder)), \
+                patch.object(Path, 'read_text', return_value=''), patch.object(m, 'release_target') as release, \
+                patch.object(m, 'run', side_effect=subprocess.CalledProcessError(32, ['mount'])):
+            run.return_value.stdout = 'TYPE=btrfs\n'
+            with self.assertRaises(m.PlanError) as caught:
+                m.repair_boot(good)
+        self.assertIn('no @ subvolume', str(caught.exception))
+        release.assert_called_once()
+
     def test_repair_refuses_a_mounted_root_and_ambiguous_uuid(self):
         good = '12345678-1234-1234-1234-123456789abc'
         with patch.object(m, 'uuid_owners', return_value=['8:2', '8:3']), self.assertRaises(m.PlanError):

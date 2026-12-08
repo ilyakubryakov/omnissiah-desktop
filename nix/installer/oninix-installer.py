@@ -1795,7 +1795,11 @@ def repair_boot(root_uuid):
     sess = Session(make_target(), False)
     sess.root_uuid, sess.root_dev, sess.root_devt = root_uuid.lower(), node, (major, minor)
     try:
-        run(['mount', '-o', 'ro,subvol=@,' + ','.join(MOUNT_OPTIONS), node, str(sess.target)])
+        try:
+            run(['mount', '-o', 'ro,subvol=@,' + ','.join(MOUNT_OPTIONS), node, str(sess.target)])
+        except subprocess.CalledProcessError:
+            raise PlanError('This btrfs filesystem has no @ subvolume, so it is not an OniNix root and carries no '
+                            'install record. It was not written to.')
         record = read_record(sess.target)
         if not record or record.get('version') != 1 or record.get('root_uuid', '').lower() != root_uuid.lower():
             raise PlanError('This root carries no OniNix install record that matches, so it will not be written to.')
