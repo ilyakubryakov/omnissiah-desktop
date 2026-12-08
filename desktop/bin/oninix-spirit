@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 import difflib
-import fcntl
 import ipaddress
 import json
 import os
@@ -16,6 +15,7 @@ import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+import oninix_system as system
 from oninix_agent_config import default_agent as agent, set_default
 
 BRASS, GLOW, BONE, CRIMSON, MUTED = '#c1893e', '#e0a95a', '#d9c4a3', '#b8473a', '#a68a6f'
@@ -384,29 +384,28 @@ def install_settings(text):
             subprocess.run(['sudo', 'rm', '-f', str(staged)], check=True)
             raise
 
-def activate(system):
-    subprocess.run(['sudo', 'nix-env', '--profile', str(SYSTEM_PROFILE), '--set', str(system)], check=True)
-    subprocess.run(['sudo', 'systemd-run', '--collect', '--no-ask-password', '--quiet',
-                    '--service-type=exec', '--pipe', str(system / 'bin/switch-to-configuration'), 'switch'], check=True)
+def activate(target):
+    subprocess.run(['sudo', sys.executable, system.__file__, 'switch', '--who', 'oninix-spirit', str(target)], check=True)
 
 def apply_system(before, after, result, original_hash):
     subprocess.run(['sudo', '-v'], check=True)
-    with tempfile.TemporaryDirectory(prefix='preview-check-', dir=STATE) as temp:
-        snapshot = Path(temp) / 'flake'
-        copy_flake(snapshot)
-        if flake_hash(snapshot) != original_hash:
-            raise RuntimeError('The machine configuration changed during the preview. Run the request again.')
-    previous = SYSTEM_PROFILE.resolve(strict=True)
-    if previous != Path('/run/current-system').resolve(strict=True):
-        raise RuntimeError('The active and boot-default systems differ. Boot the default generation before applying.')
-    install_settings(after)
-    try:
-        activate(result)
-    except (OSError, subprocess.CalledProcessError):
-        install_settings(before)
-        activate(previous)
-        raise
-    SYSTEM_UNDO.write_text(json.dumps({'before': before, 'after': after, 'previous': str(previous), 'current': str(result)}))
+    with system.Lock('oninix-spirit'):
+        with tempfile.TemporaryDirectory(prefix='preview-check-', dir=STATE) as temp:
+            snapshot = Path(temp) / 'flake'
+            copy_flake(snapshot)
+            if flake_hash(snapshot) != original_hash:
+                raise RuntimeError('The machine configuration changed during the preview. Run the request again.')
+        previous = SYSTEM_PROFILE.resolve(strict=True)
+        if previous != Path('/run/current-system').resolve(strict=True):
+            raise RuntimeError('The active and boot-default systems differ. Boot the default generation before applying.')
+        install_settings(after)
+        try:
+            activate(result)
+        except (OSError, subprocess.CalledProcessError):
+            install_settings(before)
+            activate(previous)
+            raise
+        SYSTEM_UNDO.write_text(json.dumps({'before': before, 'after': after, 'previous': str(previous), 'current': str(result)}))
 
 def write_flake(text):
     dest = FLAKE / EDITABLE
@@ -463,13 +462,16 @@ def undo():
         raise RuntimeError('The previous NixOS generation is no longer available.')
     say('Returning to the previous system…', BRASS)
     subprocess.run(['sudo', '-v'], check=True)
-    install_settings(change['before'])
-    try:
-        activate(previous)
-    except (OSError, subprocess.CalledProcessError):
-        install_settings(change['after'])
-        activate(current)
-        raise
+    with system.Lock('oninix-spirit'):
+        if SYSTEM_PROFILE.resolve(strict=True) != current:
+            raise RuntimeError('The system changed while waiting. Run undo again.')
+        install_settings(change['before'])
+        try:
+            activate(previous)
+        except (OSError, subprocess.CalledProcessError):
+            install_settings(change['after'])
+            activate(current)
+            raise
     SYSTEM_UNDO.unlink()
     record({'request': 'undo', 'summary': 'rolled back', 'agent': ''})
     say('Done. The previous system and its settings are back.')
@@ -514,13 +516,12 @@ def main(args):
     lock_path = Path(LAYER_PROFILE).with_name('lock') if LAYER_PROFILE else STATE / 'lock'
     if LAYER_PROFILE and undo_requested:
         action = undo_layer
-    with lock_path.open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        try:
+    try:
+        with system.Lock('oninix-spirit', lock_path):
             return action()
-        except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
-            say(str(error), CRIMSON)
-            return 1
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+        say(str(error), CRIMSON)
+        return 1
 
 if __name__ == '__main__':
     raise SystemExit(main(sys.argv[1:]))

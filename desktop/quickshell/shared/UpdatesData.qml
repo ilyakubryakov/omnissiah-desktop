@@ -20,6 +20,7 @@ Singleton {
     readonly property int count: assessment.count || 0
     readonly property var reasons: assessment.reasons || []
     readonly property var unreachable: assessment.unreachable || []
+    readonly property var release: (items.find(i => i.kind === "release") || ({})).release || ({})
     readonly property var nix: items.find(i => i.kind === "nix") || ({})
     readonly property var available: items.filter(i => i.status === "available" && i.kind !== "nix" && i.kind !== "input")
     readonly property var packages: nix.changes || []
