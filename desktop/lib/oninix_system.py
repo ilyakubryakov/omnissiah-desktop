@@ -37,7 +37,7 @@ JOURNAL = 'journal.json'
 FILE_LIMIT = 1024 * 1024
 TREE_BYTES, TREE_ENTRIES, TREE_DEPTH = 64 * 1024 * 1024, 4000, 8
 STATUS_LIMIT = 4096
-BUSY_EXIT, REFUSED_EXIT, STALE_EXIT, RECOVER_EXIT = 75, 2, 3, 4
+BUSY_EXIT, REFUSED_EXIT, STALE_EXIT, RECOVER_EXIT, KEEP_EXIT = 75, 2, 3, 4, 5
 KINDS = ('update', 'settings', 'undo')
 WHO = ('update', 'spirit', 'recover')
 UNFINISHED = ('none', 'interrupted', 'failed', 'unknown')
@@ -45,6 +45,7 @@ RESOLUTIONS = (None, 'done', 'back', 'retry', 'kept')
 KIND_FILE = {'update': 'flake.lock', 'settings': 'settings.nix', 'undo': 'settings.nix'}
 JOURNAL_KEYS = {'schema', 'id', 'kind', 'who', 'target', 'previousGeneration', 'previousTarget', 'treeAfter', 'files',
                 'started', 'finished', 'resolution', 'failed', 'error'}
+WORKER_TEMP = re.compile(r'\.(?:flake\.lock|settings\.nix)\.[0-9a-f]{8}\.oninix-new')
 HEX64 = re.compile(r'[0-9a-f]{64}')
 HEX32 = re.compile(r'[0-9a-f]{32}')
 REQUEST = re.compile(r'[0-9a-f]{16}')
@@ -165,7 +166,7 @@ def read_tree(dir_fd, check):
             raise Refusal(f'The flake directory is nested more than {TREE_DEPTH} levels deep.')
         for entry in sorted(os.scandir(fd), key=lambda item: item.name):
             name = entry.name
-            if name.endswith('.oninix-new') or (not prefix and (name == '.git' or (name == 'result' and entry.is_symlink()))):
+            if not prefix and (WORKER_TEMP.fullmatch(name) or name == '.git' or (name == 'result' and entry.is_symlink())):
                 continue
             relative = prefix + name
             totals[0] += 1
@@ -320,20 +321,35 @@ def valid_journal(record):
     except Exception:
         return False
 
-def load_journal(state_fd):
+def token_of(info):
+    return f'unknown-{info.st_dev}-{info.st_ino}-{info.st_mtime_ns}-{info.st_size}'
+
+def load_journal_token(state_fd):
     try:
-        data, info = read_bounded(JOURNAL, FILE_LIMIT, dir_fd=state_fd)
+        fd = os.open(JOURNAL, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOFOLLOW, dir_fd=state_fd)
     except FileNotFoundError:
-        return 'none', None
-    except Exception:
-        return 'unknown', None
-    try:
-        record = strict_loads(data)
-        if trusted(info) and valid_journal(record):
-            return ('none' if record['finished'] else 'unfinished'), record
-    except Exception:
-        pass
-    return 'unknown', None
+        return 'none', None, None
+    except OSError:
+        return 'unknown', None, 'unknown-unopenable'
+    with os.fdopen(fd, 'rb') as handle:
+        info = os.fstat(handle.fileno())
+        token = token_of(info)
+        try:
+            if not stat.S_ISREG(info.st_mode):
+                raise OSError('not a regular file')
+            data = handle.read(FILE_LIMIT + 1)
+            if len(data) > FILE_LIMIT:
+                raise OSError('too large')
+            record = strict_loads(data)
+            if trusted(info) and valid_journal(record):
+                return ('none' if record['finished'] else 'unfinished'), record, None
+        except Exception:
+            pass
+    return 'unknown', None, token
+
+def load_journal(state_fd):
+    state, record, _ = load_journal_token(state_fd)
+    return state, record
 
 def save_journal(state_fd, record):
     if not valid_journal(record):
@@ -523,8 +539,18 @@ def build_system(snapshot, link):
              f'path:{snapshot}#nixosConfigurations.oninix.config.system.build.toplevel')
     return verify_toplevel(Path(link).resolve(strict=True))
 
+def make_durable_dir(path):
+    missing = []
+    probe = Path(path)
+    while not probe.exists():
+        missing.append(probe)
+        probe = probe.parent
+    for folder in reversed(missing):
+        folder.mkdir(exist_ok=True)
+        sync_path(folder.parent)
+
 def pin(**targets):
-    GCROOTS.mkdir(parents=True, exist_ok=True)
+    make_durable_dir(GCROOTS)
     for name, target in targets.items():
         temporary = GCROOTS / f'.{name}.{secrets.token_hex(4)}'
         temporary.symlink_to(target)
@@ -544,7 +570,7 @@ def write_state(state_fd, record, backups):
     save_journal(state_fd, record)
 
 def close_record(state_fd, record, resolution):
-    record['finished'] = time.time()
+    record['finished'] = max(time.time(), record['started'])
     record['resolution'] = resolution
     save_journal(state_fd, record)
     unpin()
@@ -640,17 +666,64 @@ def prune_requests(keep):
     finally:
         os.close(root_fd)
 
-def running_revision(root):
+def running_identity(root):
     try:
         data = strict_loads(read_bounded(Path(root).resolve() / 'etc/oninix/release.json', FILE_LIMIT, follow=True)[0])
-        value = data.get('revision')
-        return value if isinstance(value, str) and value else None
     except Exception:
-        return None
+        return None, None
+    values = [data.get(key) for key in ('revision', 'narHash')]
+    return tuple(value if isinstance(value, str) and value else None for value in values)
+
+def running_revision(root):
+    return running_identity(root)[0]
+
+def source_state(locked):
+    wanted_rev, wanted_hash = locked.get('rev'), locked.get('narHash')
+    if not wanted_rev and not wanted_hash:
+        return 'unknown'
+    for root in (CURRENT, PROFILE):
+        revision, content = running_identity(root)
+        if wanted_hash and content:
+            same = content == wanted_hash
+        elif wanted_rev and revision:
+            same = revision == wanted_rev
+        else:
+            same = False
+        if not same:
+            return 'pending'
+    return 'applied'
 
 def applied_here(locked):
-    identity = locked.get('rev') or locked.get('narHash')
-    return bool(identity) and all(running_revision(root) == identity for root in (CURRENT, PROFILE))
+    return source_state(locked) == 'applied'
+
+def read_applied():
+    try:
+        data = strict_loads(read_bounded(STATE_DIR / 'applied.json', STATUS_LIMIT)[0])
+        if is_store_path(data['target']) and isinstance(data['tree'], str) and HEX64.fullmatch(data['tree']):
+            return data
+    except Exception:
+        pass
+    return None
+
+def configuration_state(flake):
+    applied = read_applied()
+    if not applied:
+        return 'unknown'
+    try:
+        if Path(applied['target']) != CURRENT.resolve():
+            return 'unknown'
+        return 'same' if tree_digest(flake) == applied['tree'] else 'differs'
+    except (OSError, Refusal):
+        return 'unknown'
+
+def write_applied(target, tree):
+    with contextlib.suppress(OSError):
+        atomic_write(STATE_DIR / 'applied.json', json.dumps({'target': str(target), 'tree': tree}), mode=0o644,
+                     fsync=True, fsync_parent=True)
+
+def forget_applied():
+    with contextlib.suppress(OSError):
+        (STATE_DIR / 'applied.json').unlink()
 
 def apply(options):
     name = KIND_FILE[options.kind]
@@ -735,7 +808,12 @@ def run_apply(options, name, proposal, request_fd):
                 except Exception as second:
                     say(f'Going back also failed: {second}. Run sudo oninix-maintenance recover.')
                 raise Refusal('The update did not complete.') from None
-            close_record(state_fd, record, 'done')
+            try:
+                close_record(state_fd, record, 'done')
+            except Exception as error:
+                raise Refusal(f'The new system is active, but the record of the update could not be closed ({error}). '
+                              'Run sudo oninix-maintenance recover and choose keep.', RECOVER_EXIT) from None
+            write_applied(target, record['treeAfter'])
             receipt = {'id': record['id'], 'kind': options.kind,
                        'before': {'generation': options.generation, 'target': str(previous), 'tree': options.digest},
                        'after': {'generation': generation(), 'target': str(target), 'tree': record['treeAfter']}}
@@ -767,14 +845,18 @@ def restore_plan(dir_fd, state_fd, record):
     return plan, notes
 
 def apply_restore(dir_fd, plan, notes):
+    restored = []
     for name, item, data in plan:
         now, info = current_file(dir_fd, name)
         if now != item['after'] or info is None or stat.S_IMODE(info.st_mode) != item['mode']:
             notes.append(f'{name} was edited while the old system started, so I left it as it is.')
         elif data is None:
             remove_file(dir_fd, name)
+            restored.append(name)
         else:
             replace_file(dir_fd, name, data, item['mode'], info.st_gid)
+            restored.append(name)
+    return restored
 
 def go_back(dir_fd, state_fd, record, switched=True):
     number = record['previousGeneration']
@@ -787,13 +869,16 @@ def go_back(dir_fd, state_fd, record, switched=True):
         switch_to_generation(number)
     apply_restore(dir_fd, plan, notes)
     close_record(state_fd, record, 'back')
+    forget_applied()
     return notes
 
 def restore_files(dir_fd, state_fd, record):
     plan, notes = restore_plan(dir_fd, state_fd, record)
-    apply_restore(dir_fd, plan, notes)
+    restored = apply_restore(dir_fd, plan, notes)
     close_record(state_fd, record, 'kept')
-    return notes + ['The files in /etc/nixos were put back to match the running system. The system itself was not touched.']
+    forget_applied()
+    summary = ('Restored: ' + ', '.join(restored) + '.') if restored else 'Restored: nothing.'
+    return [summary, *notes, 'The running system was not touched.']
 
 def disagreement(record):
     try:
@@ -801,13 +886,9 @@ def disagreement(record):
     except (OSError, Refusal):
         return []
     try:
-        notes = []
-        for name, item in record['files'].items():
-            if current_file(dir_fd, name)[0] == item['after'] and CURRENT.resolve() != Path(record['target']):
-                notes.append(f'/etc/nixos/{name} already holds the new version, but the running system is not the one built from it. '
-                             'Run sudo oninix-maintenance apply-system to apply what /etc/nixos says, or use recover with the restore action '
-                             'to put the old file back.')
-        return notes
+        names = [name for name, item in record['files'].items()
+                 if current_file(dir_fd, name)[0] == item['after'] and CURRENT.resolve() != Path(record['target'])]
+        return [f'/etc/nixos/{name} already holds the new version, but the running system is not the one built from it.' for name in names]
     except Exception:
         return []
     finally:
@@ -821,6 +902,7 @@ def retry(dir_fd, state_fd, record):
     record['failed'] = False
     record['error'] = ''
     close_record(state_fd, record, 'retry')
+    write_applied(target, record['treeAfter'])
 
 def rebuild(dir_fd, state_fd, record):
     identity = (os.fstat(dir_fd).st_dev, os.fstat(dir_fd).st_ino)
@@ -842,16 +924,25 @@ def rebuild(dir_fd, state_fd, record):
     record['failed'] = False
     record['error'] = ''
     close_record(state_fd, record, 'retry')
+    write_applied(target, record['treeAfter'])
 
-def record_identity(base_fd, state_fd):
+def directory_token(base_fd):
     try:
-        info = os.stat(JOURNAL, dir_fd=state_fd, follow_symlinks=False) if state_fd is not None else \
-            os.stat(TRANSACTION, dir_fd=base_fd, follow_symlinks=False)
+        fd = os.open(TRANSACTION, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=base_fd)
     except OSError:
-        return 'unknown-none'
-    return f'unknown-{info.st_dev}-{info.st_ino}-{info.st_mtime_ns}-{info.st_size}'
+        try:
+            return token_of(os.stat(TRANSACTION, dir_fd=base_fd, follow_symlinks=False))
+        except OSError:
+            return 'unknown-none'
+    try:
+        return token_of(os.fstat(fd))
+    finally:
+        os.close(fd)
 
-def archive(base_fd):
+def archive(base_fd, state_fd, expected):
+    state, record, token = load_journal_token(state_fd) if state_fd is not None else ('unknown', None, directory_token(base_fd))
+    if (record['id'] if state == 'unfinished' else token) != expected:
+        raise Refusal('The record changed since you looked at it.', RECOVER_EXIT)
     os.rename(TRANSACTION, f'{TRANSACTION}.archived-{int(time.time())}-{secrets.token_hex(4)}', src_dir_fd=base_fd, dst_dir_fd=base_fd)
     os.fsync(base_fd)
     unpin()
@@ -869,23 +960,26 @@ def recover_action(options):
         try:
             if activation_running():
                 raise Refusal('The system is still activating. Wait and try again.', RECOVER_EXIT)
-            state, record = ('unknown', None) if state_fd is None else load_journal(state_fd)
+            state, record, token = ('unknown', None, directory_token(base_fd)) if state_fd is None else load_journal_token(state_fd)
             if state == 'none':
                 say('There is no unfinished update.')
                 return
-            shown = record['id'] if state == 'unfinished' else record_identity(base_fd, state_fd)
+            shown = record['id'] if state == 'unfinished' else token
             if shown != options.id:
                 raise Refusal('The record changed since you looked at it.', RECOVER_EXIT)
             if options.action == 'archive':
-                archive(base_fd)
+                archive(base_fd, state_fd, options.id)
                 say('The record and its saved files were set aside together as one directory in /var/lib/oninix. Nothing else was changed.')
                 return
             if state == 'unknown':
                 raise Refusal('The update record cannot be used. Only setting it aside is possible.', RECOVER_EXIT)
-            if options.action == 'keep':
+            if options.action in ('keep', 'keep-anyway'):
+                notes = disagreement(record)
+                if notes and options.action == 'keep':
+                    raise Refusal(' '.join(notes) + ' Restore the old files first, or close the record anyway. Nothing was changed.', KEEP_EXIT)
                 close_record(state_fd, record, 'kept')
-                for note in disagreement(record):
-                    say(note)
+                for note in notes:
+                    say(note + ' The record was closed and /etc/nixos was left as it is. Running sudo oninix-maintenance apply-system applies what /etc/nixos says.')
                 return
             dir_fd = open_dir(FLAKE_DIR)
             try:
@@ -919,7 +1013,7 @@ def worker_main(args):
     change.add_argument('--expect-target', default='')
     change.add_argument('--request', required=True)
     fix = commands.add_parser('recover')
-    fix.add_argument('--action', choices=('retry', 'rebuild', 'back', 'restore', 'keep', 'archive'), required=True)
+    fix.add_argument('--action', choices=('retry', 'rebuild', 'back', 'restore', 'keep', 'keep-anyway', 'archive'), required=True)
     fix.add_argument('--id', required=True)
     fix.add_argument('--request', required=True)
     status = commands.add_parser('publish-status')
@@ -1039,10 +1133,10 @@ def describe_journal():
         except FileNotFoundError:
             return 'none', None, None
         except Exception:
-            return 'unknown', None, record_identity(base_fd, None)
+            return 'unknown', None, directory_token(base_fd)
         try:
-            state, record = load_journal(state_fd)
-            return state, record, (record_identity(base_fd, state_fd) if state == 'unknown' else None)
+            state, record, token = load_journal_token(state_fd)
+            return state, record, token
         finally:
             os.close(state_fd)
     finally:
@@ -1077,6 +1171,12 @@ def recover_interactive(ask=None):
     if not action:
         return 'left'
     code, _ = launch(['recover', '--action', action, '--id', identity])
+    if code == KEEP_EXIT and action == 'keep':
+        follow_up = {'s': 'restore', 'k': 'keep-anyway'}.get(ask('[s] restore the old files first, [k] close the record anyway, anything else leaves it: ').strip().lower())
+        if not follow_up:
+            return 'left'
+        action = follow_up
+        code, _ = launch(['recover', '--action', action, '--id', identity])
     if code:
         raise RuntimeError(f'Recovery did not finish (exit {code}). The record was kept. If going back is impossible, close the record with the keep option.')
     return action
@@ -1125,6 +1225,8 @@ def layer_guarded_restore(file, written, old):
 
 def layer_end(profile):
     folder = Path(profile).parent
+    sync_path(folder)
+    sync_store()
     for name in (LAYER_JOURNAL, LAYER_BACKUP):
         with contextlib.suppress(FileNotFoundError):
             (folder / name).unlink()
