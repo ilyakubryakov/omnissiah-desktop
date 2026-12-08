@@ -1,3 +1,4 @@
+import atexit
 import errno
 import fcntl
 import hashlib
@@ -242,8 +243,7 @@ def inventory_from_lsblk(data, sequence=lambda path: None, holders=lambda path: 
         is_removable, is_usb = removable(dev['path']), usb(dev['path'])
         live = (any(entry.get('fstype') == 'iso9660' or (entry.get('label') or '').startswith('oninix-')
                     for entry in entries) or dev['path'] in live_sources
-                or any(item['seq'] == sequence(dev['path']) and item['size'] == int(dev['size']) // 512
-                       for item in recorded)
+                or any(item['seq'] == sequence(dev['path']) for item in recorded)
                 or (uncertain and (is_removable is not False or is_usb is not False)))
         result.append({
             'path': dev['path'], 'model': (dev.get('model') or '').strip() or 'disk',
@@ -291,41 +291,50 @@ def physical_disks(name, seen=None):
         return set()
 
 def parse_boot_record(text):
-    recorded, sources = [], []
+    recorded, sources, malformed = [], [], False
     for line in text.splitlines():
+        if not line.strip():
+            continue
         fields = line.split('\t')
-        if len(fields) >= 2 and fields[0].isdigit() and fields[1].isdigit():
+        if len(fields) >= 2 and fields[0].isdigit() and fields[1].isdigit() and int(fields[1]) > 0:
             recorded.append({'seq': int(fields[0]), 'size': int(fields[1]),
                              'serial': fields[2] if len(fields) > 2 else '', 'wwn': fields[3] if len(fields) > 3 else ''})
         elif line.startswith('/dev/'):
             sources.append(line.strip())
-    return recorded, sources
+        else:
+            malformed = True
+    return recorded, sources, malformed
 
 def boot_sources():
-    recorded, sources = [], []
+    recorded, sources, malformed = [], [], False
     try:
-        recorded, sources = parse_boot_record(BOOT_RECORD.read_text())
+        recorded, sources, malformed = parse_boot_record(BOOT_RECORD.read_text())
     except OSError:
         pass
+    if malformed:
+        recorded = []
     for target in ('/iso', '/nix/.ro-store'):
         source = subprocess.run(['findmnt', '--noheadings', '--output', 'SOURCE', target],
                                 capture_output=True, text=True).stdout.strip().split('[')[0]
         if source:
             sources.append(source)
-    return recorded, sources
+    return recorded, sources, malformed
 
-def medium_state():
+def copytoram_requested():
     try:
         cmdline = Path('/proc/cmdline').read_text().split()
     except OSError:
-        cmdline = []
-    recorded, sources = boot_sources()
+        return False
+    return 'copytoram' in cmdline or 'boot.copytoram' in cmdline
+
+def medium_state():
+    recorded, sources, malformed = boot_sources()
     names = set()
     for source in sources:
         if source.startswith('/dev/'):
             names |= physical_disks(Path(os.path.realpath(source)).name)
-    ram = 'copytoram' in cmdline or 'boot.copytoram' in cmdline
-    if names or recorded:
+    ram = copytoram_requested()
+    if (names or recorded) and not malformed:
         state = 'resolved'
     else:
         state = 'ram_unresolved' if ram else 'boot_unresolved'
@@ -396,6 +405,13 @@ def read_inventory(with_esp=True):
             for part in disk['partitions']:
                 if is_esp(part) and part['fstype'] == 'vfat' and not part['mounted'] and disk['diskseq'] is not None:
                     part['esp'] = esp_info(stable_path(disk, part))
+    if state == 'resolved' and any(item['seq'] == disk['diskseq'] and item['size'] != disk['size'] // 512
+                                    for item in recorded for disk in disks):
+        state = 'ram_unresolved' if copytoram_requested() else 'boot_unresolved'
+        uncertain = state == 'ram_unresolved'
+        for disk in disks:
+            if uncertain and (disk['removable'] is not False or disk['usb'] is not False):
+                disk['live'] = True
     try:
         boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
     except OSError:
@@ -561,11 +577,11 @@ def choice_label(disk, part):
 
 def disk_identity(disk):
     return {key: disk[key] for key in ('path', 'model', 'serial', 'wwn', 'size', 'diskseq', 'pttype', 'ro',
-                                       'mounted', 'holders', 'live', 'removable', 'usb', 'signatures', 'fstype')}
+                                       'mounted', 'holders', 'live', 'removable', 'usb', 'signatures', 'fstype', 'members')}
 
 def partition_identity(part):
     return {key: part[key] for key in ('path', 'parent', 'start', 'size', 'ro', 'fstype', 'uuid', 'partuuid',
-                                       'parttype', 'mounted', 'holders', 'signatures')}
+                                       'parttype', 'mounted', 'holders', 'signatures', 'members')}
 
 def target_description(disk):
     serial = f' serial {disk["serial"]}' if disk['serial'] else ' no serial'
@@ -1198,36 +1214,80 @@ def assert_no_signatures(anchor, label):
         raise PlanError(f'{label} carries the signature(s) {", ".join(found)} that this run did not write, '
                         'so it will not be formatted.')
 
-PARTITION_EDITORS = {'gparted', 'cfdisk', 'parted', 'gdisk', 'sgdisk', 'fdisk', 'sfdisk', 'gnome-disks', 'partitionmanager'}
+PARTITION_EDITORS = {'gparted', 'gpartedbin', 'gparted-pkexec', 'oninix-gparted', 'cfdisk', 'parted', 'gdisk', 'sgdisk',
+                     'fdisk', 'sfdisk', 'gnome-disks', 'gnome-disk-utility', 'partitionmanager', 'cgdisk'}
+
+def normalized_name(name):
+    name = name.strip().lstrip('.')
+    return name.removesuffix('-wrapped')
+
+def process_names(entry):
+    names = set()
+    try:
+        names.add((entry / 'comm').read_text().strip())
+    except OSError:
+        pass
+    try:
+        names.add(os.path.basename(os.readlink(entry / 'exe')))
+    except OSError:
+        pass
+    try:
+        argv = (entry / 'cmdline').read_bytes().split(b'\0')
+        if argv and argv[0]:
+            names.add(os.path.basename(argv[0].decode(errors='replace')))
+        if len(argv) > 1 and argv[1]:
+            names.add(os.path.basename(argv[1].decode(errors='replace')))
+    except OSError:
+        pass
+    return {name for name in names if name}
 
 def running_partition_editors(proc=Path('/proc')):
     found = set()
     for entry in proc.iterdir():
         if not entry.name.isdigit() or int(entry.name) == os.getpid():
             continue
-        try:
-            name = (entry / 'comm').read_text().strip()
-        except OSError:
-            continue
-        if name in PARTITION_EDITORS or name.lstrip('.').removesuffix('-wrapped') in PARTITION_EDITORS:
-            found.add(name)
+        for name in process_names(entry):
+            if normalized_name(name) in PARTITION_EDITORS:
+                found.add(normalized_name(name))
     return sorted(found)
 
+AUTOMOUNT_UNIT = 'udisks2.service'
+
+def unit_property(name, prop):
+    result = subprocess.run(['systemctl', 'show', '-p', prop, '--value', name], capture_output=True, text=True,
+                            timeout=30, stdin=subprocess.DEVNULL)
+    return result.stdout.strip()
+
 class AutomountInhibit:
+    def __init__(self):
+        self.held = False
+
     def __enter__(self):
         try:
-            subprocess.run(['systemctl', 'mask', '--runtime', '--now', 'udisks2.service'], capture_output=True,
+            subprocess.run(['systemctl', 'mask', '--runtime', '--now', AUTOMOUNT_UNIT], capture_output=True,
                            timeout=30, stdin=subprocess.DEVNULL)
+            load, active = unit_property(AUTOMOUNT_UNIT, 'LoadState'), unit_property(AUTOMOUNT_UNIT, 'ActiveState')
         except (OSError, subprocess.TimeoutExpired):
-            pass
+            raise PlanError('Could not stop and mask the desktop automounter (udisks2), so nothing was written.')
+        self.held = True
+        if load not in ('masked', 'not-found') or active not in ('inactive', 'failed', ''):
+            self.release()
+            raise PlanError(f'The desktop automounter (udisks2) is not blocked (load state {load}, active state '
+                            f'{active}), so nothing was written.')
         return self
 
-    def __exit__(self, *args):
+    def release(self):
+        if not self.held:
+            return
+        self.held = False
         try:
-            subprocess.run(['systemctl', 'unmask', '--runtime', 'udisks2.service'], capture_output=True,
+            subprocess.run(['systemctl', 'unmask', '--runtime', AUTOMOUNT_UNIT], capture_output=True,
                            timeout=30, stdin=subprocess.DEVNULL)
         except (OSError, subprocess.TimeoutExpired):
             pass
+
+    def __exit__(self, *args):
+        self.release()
         return False
 
 def checked_run(sess, args, anchors, **kwargs):
@@ -1458,6 +1518,7 @@ class Session:
         self.esp_number = 0
         self.esp_disk_node = ''
         self.anchors = []
+        self.inhibit = None
         self.mapping_verified = False
         self.mounts = {}
         self.destructive = False
@@ -1703,11 +1764,31 @@ def read_record(target):
     except (OSError, ValueError):
         return None
 
+def make_public_dirs(path, root):
+    missing = []
+    current = Path(path)
+    while not current.exists() and current != root:
+        missing.append(current)
+        current = current.parent
+    for directory in reversed(missing):
+        directory.mkdir()
+        os.chmod(directory, 0o755)
+
+CONFIG_FILES = ('flake.nix', 'flake.lock', 'disko.nix', 'settings.nix', 'hardware-configuration.nix', 'AGENTS.md', 'CLAUDE.md')
+
+def set_config_modes(etc):
+    for directory in (etc.parent, etc):
+        os.chmod(directory, 0o755)
+    for name in CONFIG_FILES:
+        if (etc / name).exists():
+            os.chmod(etc / name, 0o644)
+            if os.geteuid() == 0:
+                os.chown(etc / name, 0, 0)
+
 def write_record(sess):
     path = sess.target / INSTALL_RECORD
-    if not path.parent.exists():
-        path.parent.mkdir(parents=True, mode=0o700)
-        os.chmod(path.parent, 0o700)
+    make_public_dirs(path.parent, sess.target)
+    os.chmod(path.parent, 0o755)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, 'w') as handle:
         json.dump(sess.identity(), handle)
@@ -1857,7 +1938,7 @@ def install_to(plan, answers, work, sess, guard, consume=lambda: None):
     mount_layout(sess, target, sess.esp_mount, esp_options)
     sess.stage = 'installing the system'
     etc = target / 'etc/nixos'
-    etc.mkdir(parents=True, exist_ok=True)
+    make_public_dirs(etc, target)
     progress('Writing the machine configuration')
     run(['nixos-generate-config', '--no-filesystems', '--root', str(target)])
     hardware = etc / 'hardware-configuration.nix'
@@ -1870,13 +1951,13 @@ def install_to(plan, answers, work, sess, guard, consume=lambda: None):
     save_wired_profiles(answers['wired_profiles'], target)
     for name in ('AGENTS.md', 'CLAUDE.md'):
         shutil.copy(TEMPLATE / name, etc / name)
-    for name in ('flake.nix', 'disko.nix', 'settings.nix', 'AGENTS.md', 'CLAUDE.md'):
-        os.chmod(etc / name, 0o644)
+    set_config_modes(etc)
     progress('Locking the flake inputs')
     lock = ['nix', '--extra-experimental-features', 'nix-command flakes', 'flake', 'lock', str(etc)]
     if SOURCE:
         lock += ['--override-input', 'oninix', 'path:' + SOURCE]
     run(lock)
+    set_config_modes(etc)
     progress('Building and installing the system')
     run(['nixos-install', '--root', str(target), '--flake', f'{etc}#oninix',
          '--no-root-passwd', '--no-channel-copy', '--no-bootloader'])
@@ -1918,13 +1999,19 @@ def execute(plan, answers, retry_network=True):
                          'Nothing was changed.')
     def guard(skip):
         try:
-            verify_identity(plan, read_inventory(), skip or ())
+            inventory = read_inventory()
+            verify_identity(plan, inventory, skip or ())
+            if build_plan(answers, inventory)['digest'] != plan['digest']:
+                raise PlanError('The plan no longer holds on the current disks, so nothing was written.')
         except PlanError as error:
             raise SystemExit(str(error))
     sess = Session(make_target(), plan['encrypt'])
     keep = False
     try:
-        with work_directory() as work, AutomountInhibit():
+        sess.inhibit = AutomountInhibit()
+        sess.inhibit.__enter__()
+        atexit.register(sess.inhibit.__exit__, None, None, None)
+        with work_directory() as work:
             install_to(plan, answers, Path(work), sess, guard, lambda: delete_secrets(answers))
     except BootloaderFailed:
         keep = True
@@ -1953,6 +2040,8 @@ def close_session(sess):
         except OSError:
             pass
     sess.anchors = []
+    if sess.inhibit is not None:
+        sess.inhibit.__exit__(None, None, None)
 
 def state_description(sess):
     return ('The selected storage was partly rewritten and is not a working install; run the installer again on '
@@ -2008,6 +2097,7 @@ def repair_boot(root_uuid):
     sess = Session(make_target(), False)
     sess.root_uuid, sess.root_dev, sess.root_devt = root_uuid.lower(), node, (major, minor)
     try:
+        root_anchor = sess.track(open_anchor(node, 'the root device'))
         try:
             run(['mount', '-o', 'ro,rescue=nologreplay,subvol=@', node, str(sess.target)])
         except subprocess.CalledProcessError:
@@ -2023,25 +2113,26 @@ def repair_boot(root_uuid):
         sess.esp_mount, sess.loader = record['esp_mount'], record['loader']
         if sess.esp_mount not in ('/boot', '/boot/efi'):
             raise PlanError('The install record names an unexpected EFI mount point.')
-        mapping_uuid, slave_probe, slave_node = '', {}, None
+        mapping_uuid, slave_probe, slave_anchor = '', {}, None
         if record['luks_uuid']:
             base = Path('/sys/dev/block') / owners[0]
             mapping_uuid = sys_read(base / 'dm' / 'uuid')
             slaves = sorted(entry.name for entry in (base / 'slaves').iterdir())
             if len(slaves) != 1:
                 raise PlanError('The LUKS mapping does not sit on exactly one device.')
-            slave_node = '/dev/block/' + sys_read(Path('/sys/class/block') / slaves[0] / 'dev')
-            slave_probe = probe_node(slave_node)
+            slave_anchor = sess.track(open_anchor('/dev/block/' + sys_read(Path('/sys/class/block') / slaves[0] / 'dev'),
+                                                  'the LUKS partition'))
+            slave_probe = blkid_probe(slave_anchor.fd)
         esp_owners = uuid_owners(sess.esp_uuid)
         if len(esp_owners) != 1:
             raise PlanError(f'Exactly one device must carry the EFI UUID {sess.esp_uuid}; found {len(esp_owners)}.')
         esp_node = f'/dev/block/{esp_owners[0]}'
-        problems = check_ancestry(record, probe_node(node), mapping_uuid, slave_probe, probe_node(esp_node))
+        esp_anchor = sess.track(open_anchor(esp_node, 'the EFI partition'))
+        problems = check_ancestry(record, blkid_probe(root_anchor.fd), mapping_uuid, slave_probe,
+                                  blkid_probe(esp_anchor.fd))
         if problems:
             raise PlanError('The devices do not match the install record: ' + '; '.join(problems) + '. Nothing was written.')
-        for anchor_node, label in ((node, 'the root device'), (esp_node, 'the EFI partition'),
-                                   *(((slave_node, 'the LUKS partition'),) if slave_node else ())):
-            sess.track(open_anchor(anchor_node, label))
+        partuuid_unique(sess.esp_partuuid)
         sess.esp_devt = tuple(int(part) for part in esp_owners[0].split(':'))
         sess.esp_dev = esp_node
         base = Path(os.path.realpath(Path('/sys/dev/block') / esp_owners[0]))
