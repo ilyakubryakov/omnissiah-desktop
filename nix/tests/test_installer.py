@@ -303,11 +303,12 @@ class DigestBinding(unittest.TestCase):
                        laptop=False, features=[], virt='', wired_profiles=[], password='abcd', luks='')
         inv = inventory(disk())
         with patch.object(m, 'load_answers', return_value=answers), patch.object(m, 'read_inventory', return_value=inv), \
-                patch.object(m, 'execute') as execute, patch('builtins.print'):
+                patch.object(m, 'load_secrets') as secrets_read, patch.object(m, 'execute') as execute, patch('builtins.print'):
             for digest in (None, '', 'abc', 'g' * 64, '0' * 64):
                 with self.subTest(digest), self.assertRaises(SystemExit):
                     m.backend_apply('x.json', digest)
             execute.assert_not_called()
+            secrets_read.assert_not_called()
             m.backend_apply('x.json', m.build_plan(answers, inv)['digest'])
             execute.assert_called_once()
 

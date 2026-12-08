@@ -1097,6 +1097,16 @@ def open_secret(path):
     validate_secret(value, f'The secret in {path}')
     return value
 
+def load_secrets(answers):
+    if not isinstance(answers.get('password_file'), str):
+        raise PlanError('The answers need "password_file".')
+    if answers['encrypt'] and not isinstance(answers.get('luks_file'), str):
+        raise PlanError('The answers need "luks_file" when "encrypt" is true.')
+    answers['password'] = open_secret(answers['password_file'])
+    answers['luks'] = open_secret(answers['luks_file']) if answers['encrypt'] else ''
+    if answers.get('keep_static_ethernet'):
+        answers['wired_profiles'] = static_wired_profiles()
+
 def load_answers(path, secrets_wanted=True):
     try:
         answers = json.loads(Path(path).read_text())
@@ -1115,14 +1125,7 @@ def load_answers(path, secrets_wanted=True):
     answers['wired_profiles'] = []
     validate_answers(answers)
     if secrets_wanted:
-        if not isinstance(answers.get('password_file'), str):
-            raise PlanError('The answers need "password_file".')
-        if answers['encrypt'] and not isinstance(answers.get('luks_file'), str):
-            raise PlanError('The answers need "luks_file" when "encrypt" is true.')
-        answers['password'] = open_secret(answers['password_file'])
-        answers['luks'] = open_secret(answers['luks_file']) if answers['encrypt'] else ''
-        if answers.get('keep_static_ethernet'):
-            answers['wired_profiles'] = static_wired_profiles()
+        load_secrets(answers)
     return answers
 
 def emit_json(value, code=0):
@@ -1142,7 +1145,7 @@ def backend_apply(path, digest):
     try:
         if not re.fullmatch(r'[0-9a-f]{64}', digest or ''):
             raise PlanError('--plan-digest must be the 64-hex Plan ID printed by --plan.')
-        answers = load_answers(path)
+        answers = load_answers(path, secrets_wanted=False)
         inventory = read_inventory()
         if not inventory['uefi']:
             raise PlanError('OniNix needs a UEFI boot.')
@@ -1150,6 +1153,7 @@ def backend_apply(path, digest):
         if plan['digest'] != digest:
             raise PlanError('The plan no longer matches the reviewed Plan ID, so nothing was touched. '
                             'Run --plan again and review it.')
+        load_secrets(answers)
     except PlanError as error:
         print(f'result: error {error}', flush=True)
         raise SystemExit(2)
