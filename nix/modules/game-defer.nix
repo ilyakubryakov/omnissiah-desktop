@@ -132,7 +132,8 @@ let
     ++ lib.optional config.services.fwupd.enable "fwupd-refresh";
   scrub = config.services.btrfs.autoScrub;
   scrubUnits = lib.optionals scrub.enable (map (fs: "btrfs-scrub@${utils.escapeSystemdPath fs}") scrub.fileSystems);
-  systemQueue = queue "system" systemState systemGame (scheduled ++ scrubUnits) [ ];
+  knownSystemJobs = [ "oninix-backup" "oninix-backup-check" "nix-gc" "nix-optimise" "fstrim" "fwupd-refresh" ];
+  systemQueue = queue "system" systemState systemGame (scheduled ++ scrubUnits) (lib.subtractLists scheduled knownSystemJobs);
   agentJobs = lib.optionals cfg.agents.enable [ "fleetwright-ledger" "fleetwright-search" ];
   userJobs = [ "oninix-update-check" ] ++ agentJobs;
   retiredJobs = lib.optionals (!cfg.agents.enable) [ "fleetwright-ledger" "fleetwright-search" ];
