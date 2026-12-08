@@ -20,13 +20,13 @@ runCommand "oninix-checks" { nativeBuildInputs = [ fleetwright nodejs python3 lu
   done
   python3 -I -m py_compile nix/agents/oninix-agents
   ruff check --isolated --select E9,F --no-cache nix/agents/oninix-agents
+  sed 's|@fleetwrightLib@|${fleetwright}/libexec/fleetwright/lib|; s|@configDocs@|/nonexistent|' nix/agents/oninix-agents > "$TMPDIR/oninix-agents"
   seed_home=$TMPDIR/agents-home
   mkdir -p "$seed_home"
   env -i PATH="$PATH" HOME="$seed_home" \
-    ONINIX_AGENTS_FLEETWRIGHT_LIB=${fleetwright}/libexec/fleetwright/lib \
     ONINIX_AGENTS_VAULT_TEMPLATE=${fleetwright}/share/fleetwright/templates/vault \
     ONINIX_AGENTS_SUBAGENTS=${fleetwright}/share/fleetwright/templates/subagents \
-    python3 -I nix/agents/oninix-agents seed
+    python3 -I "$TMPDIR/oninix-agents" seed
   env -i PATH="$PATH" HOME="$seed_home" fleet-search index > /dev/null
   env -i PATH="$PATH" HOME="$seed_home" fleet-search query 'project map' --no-save --source vault | grep -q 'Project Map.md'
   env -i PATH="$PATH" HOME="$seed_home" agent-docs-check "$seed_home/Vault" | grep -q clean
@@ -37,7 +37,7 @@ runCommand "oninix-checks" { nativeBuildInputs = [ fleetwright nodejs python3 lu
   env -i PATH="$stubs:$PATH" HOME="$seed_home" agent --list | grep -q "claude .*stubs/claude"
   env -i PATH="$stubs:$PATH" HOME="$seed_home" agent --set claude | grep -q 'default agent: claude'
   env -i PATH="$stubs:$PATH" HOME="$seed_home" agent --which | grep -qx claude
-  env -i PATH="$PATH" HOME="$seed_home" ONINIX_AGENTS_FLEETWRIGHT_LIB=${fleetwright}/libexec/fleetwright/lib python3 -I nix/agents/oninix-agents seed | wc -l | grep -qx 0
+  env -i PATH="$PATH" HOME="$seed_home" python3 -I "$TMPDIR/oninix-agents" seed | wc -l | grep -qx 0
   test -f ${fleetwright}/share/doc/fleetwright/templates/vault/README.md
   for test in nix/tests/*.test.lua; do
     HOME=$TMPDIR lua "$test"

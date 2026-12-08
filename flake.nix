@@ -56,6 +56,7 @@
         environment.etc."claude-code/CLAUDE.md".text = "own policy\n";
       };
       firstWord = text: builtins.head (lib.splitString " " text);
+      systemCatchUp = config: firstWord config.systemd.services.oninix-game-catch-up.serviceConfig.ExecStart;
       catchUp = config: firstWord config.systemd.user.services.oninix-game-catch-up.serviceConfig.ExecStart;
       hasUnit = config: kind: name: builtins.hasAttr name config.systemd.user.${kind};
     in
@@ -165,6 +166,19 @@
             ${configured} "$queue" || true
             test -e "$queue/fleetwright-search"
             test -e "$queue/btrfs-scrub@added-by-administrator"
+            queue=$TMPDIR/system
+            mkdir -p "$queue"
+            : > "$queue/oninix-backup"
+            : > "$queue/oninix-backup-check"
+            : > "$queue/nix-gc"
+            : > "$queue/btrfs-scrub@added-by-administrator"
+            : > "$queue/added-by-administrator"
+            ${systemCatchUp agentsOn.config} "$queue" || true
+            test ! -e "$queue/oninix-backup"
+            test ! -e "$queue/oninix-backup-check"
+            test -e "$queue/nix-gc"
+            test -e "$queue/btrfs-scrub@added-by-administrator"
+            test -e "$queue/added-by-administrator"
             touch $out
           '';
         gaming-titlebars =
