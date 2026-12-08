@@ -1,5 +1,7 @@
 import json
+import os
 import re
+import stat
 import unicodedata
 from pathlib import Path
 
@@ -10,7 +12,7 @@ LEGACY = '0.3 or earlier'
 MAX_RELEASES = 40
 MAX_NOTES = 12
 MAX_LINE = 200
-MAX_FILE = 256 * 1024
+MAX_FILE = 64 * 1024
 
 def clean(text):
     text = ''.join(ch for ch in str(text) if unicodedata.category(ch) not in ('Cc', 'Cf', 'Cs', 'Zl', 'Zp'))
@@ -42,17 +44,36 @@ def parse(text):
         raise ValueError('releases must be newest first without repeats')
     return releases
 
+def read_regular(name, limit=MAX_FILE, dir_fd=None, follow=False):
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | (0 if follow else os.O_NOFOLLOW)
+    with os.fdopen(os.open(name, flags, dir_fd=dir_fd), 'rb') as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise OSError('not a regular file')
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise OSError('file is too large')
+    return data
+
 def load(path):
     try:
-        path = Path(path)
-        if path.stat().st_size > MAX_FILE:
-            return None
-        return parse(path.read_text())
+        return parse(read_regular(path, follow=True).decode('utf-8'))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 def load_source(root):
-    return load(Path(root) / SOURCE_RELEASE)
+    try:
+        directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            folder = os.open(Path(SOURCE_RELEASE).parent.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                             dir_fd=directory)
+            try:
+                return parse(read_regular(Path(SOURCE_RELEASE).name, dir_fd=folder).decode('utf-8'))
+            finally:
+                os.close(folder)
+        finally:
+            os.close(directory)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
 
 def newest(releases):
     return releases[0] if releases else None
