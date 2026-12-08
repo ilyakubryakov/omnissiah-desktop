@@ -950,6 +950,93 @@ class WorkerTests(SystemCase):
         self.assertIn('keep.oninix-new', names)
         self.assertIn('sub/.settings.nix.0123abcd.oninix-new', names)
 
+    def spirit_file(self, text='after'):
+        path = self.root / 'proposal.nix'
+        path.write_text(text)
+        return path
+
+    def run_apply_settings(self, args, confirm=0, tty=True):
+        calls = {'gum': [], 'apply': []}
+        receipt = {'before': {'generation': 7, 'target': str(self.old), 'tree': 'a' * 64},
+                   'after': {'generation': 8, 'target': str(self.new), 'tree': 'b' * 64}}
+
+        def run(command, **options):
+            if command[0] == 'gum':
+                calls['gum'].append(command)
+                return Mock(returncode=confirm)
+            return Mock(returncode=0)
+
+        def send(*arguments):
+            calls['apply'].append(arguments)
+            return receipt
+
+        with patch.object(spirit, 'FLAKE', self.flake), patch.object(spirit, 'STATE', self.root / 'spirit'), \
+                patch.object(spirit, 'WORK', self.root / 'spirit/work'), patch.object(spirit, 'SYSTEM_UNDO', self.root / 'spirit/undo.json'), \
+                patch.object(spirit, 'HISTORY', self.root / 'spirit/history.jsonl'), patch.object(spirit, 'build', return_value=self.new), \
+                patch.object(spirit.subprocess, 'run', side_effect=run), patch.object(spirit, 'apply_as_root', side_effect=send), \
+                patch.object(spirit.sys.stdin, 'isatty', return_value=tty), \
+                patch.object(spirit, 'say') as say, contextlib.redirect_stdout(io.StringIO()) as out:
+            out.isatty = lambda: tty
+            (self.root / 'spirit').mkdir(exist_ok=True)
+            code = spirit.apply_settings(args)
+        calls.update(code=code, out=out.getvalue(), say=[call.args[0] for call in say.call_args_list])
+        return calls
+
+    def test_apply_settings_previews_confirms_applies_and_stores_the_receipt_for_undo(self):
+        calls = self.run_apply_settings([str(self.spirit_file())])
+        self.assertEqual(calls['code'], 0)
+        self.assertIn('-before', calls['out'])
+        self.assertIn('+after', calls['out'])
+        self.assertEqual(calls['gum'][0][:2], ['gum', 'confirm'])
+        number, digest = 7, system.tree_digest(self.flake)
+        self.assertEqual(calls['apply'], [('settings', 'after', number, digest, self.new)])
+        undo = json.loads((self.root / 'spirit/undo.json').read_text())
+        self.assertEqual((undo['before'], undo['after']), ('before', 'after'))
+        self.assertEqual(undo['receipt']['after']['generation'], 8)
+
+    def test_apply_settings_preview_changes_nothing_and_never_asks(self):
+        calls = self.run_apply_settings(['--preview', str(self.spirit_file())], tty=False)
+        self.assertEqual((calls['code'], calls['gum'], calls['apply']), (0, [], []))
+        self.assertIn('+after', calls['out'])
+        self.assertFalse((self.root / 'spirit/undo.json').exists())
+
+    def test_apply_settings_needs_a_human_and_respects_a_no(self):
+        calls = self.run_apply_settings([str(self.spirit_file())], confirm=1)
+        self.assertEqual((calls['code'], calls['apply']), (0, []))
+        with self.assertRaisesRegex(RuntimeError, 'terminal'):
+            self.run_apply_settings([str(self.spirit_file())], tty=False)
+
+    def test_apply_settings_refuses_bad_files_and_has_no_yes_flag(self):
+        refused = {'directory': self.root, 'missing': self.root / 'none.nix'}
+        fifo = self.root / 'fifo.nix'
+        os.mkfifo(fifo)
+        refused['fifo'] = fifo
+        big = self.root / 'big.nix'
+        big.write_text('x' * (spirit.PROPOSAL_LIMIT + 1))
+        refused['large'] = big
+        nul = self.root / 'nul.nix'
+        nul.write_bytes(b'a\0b')
+        refused['nul'] = nul
+        for label, path in refused.items():
+            with self.subTest(label):
+                calls = self.run_apply_settings([str(path)])
+                self.assertEqual((calls['code'], calls['apply'], calls['gum']), (1, [], []))
+        same = self.run_apply_settings([str(self.spirit_file('before'))])
+        self.assertEqual((same['code'], same['apply']), (0, []))
+        self.assertIn('Nothing to change.', same['say'])
+        for args in (['--yes', str(self.spirit_file())], [], ['a', 'b']):
+            with self.assertRaises(SystemExit):
+                self.run_apply_settings(args)
+
+    def test_the_help_lists_the_command_and_it_is_routed_from_main(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(spirit.main(['--help']), 0)
+        self.assertIn('apply-settings [--preview] FILE', out.getvalue())
+        with patch.object(spirit, 'apply_settings', return_value=0) as run, patch.object(spirit, 'STATE', self.root / 'spirit2'), \
+                patch.object(spirit.system, 'Lock'):
+            self.assertEqual(spirit.main(['apply-settings', 'x.nix']), 0)
+        run.assert_called_once_with(['x.nix'])
+
     def test_a_still_loaded_activation_unit_delays_automatic_go_back(self):
         self.fail_on = 'new'
         with patch.object(system, 'unit_state', return_value=('loaded', 'failed')), \
