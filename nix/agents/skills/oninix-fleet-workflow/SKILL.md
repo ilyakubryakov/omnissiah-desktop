@@ -5,7 +5,7 @@ description: Use the Fleetwright harness on this computer. Use at the start of a
 
 # Fleetwright workflow
 
-The notes vault is the folder named by `vault_path` in `~/.config/fleetwright/config.toml` (`~/Vault` by default). Below, VAULT means that folder.
+The notes vault is the folder from the Fleetwright config (`/etc/oninix/agents/fleetwright.md` says where to look). Below, VAULT means that folder.
 
 1. Start with `fleet-search query WORDS --no-save`. Read only the sections it returns (path and line).
 2. Do the work. Treat old notes as evidence and check them against the live system.

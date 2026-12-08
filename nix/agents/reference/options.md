@@ -21,7 +21,7 @@ Set these in `/etc/nixos/settings.nix` under `oninix`. Everything not listed her
 | `oninix.features.unity` | bool, false | Unity Hub and editor launcher. |
 | `oninix.features.ai` | bool, false | Claude Code, Codex, Ollama and the agent harness. |
 | `oninix.agents.enable` | bool, follows `features.ai` | The Fleetwright harness: tools, hourly timers, starter notes. |
-| `oninix.agents.instructions.enable` | bool, follows `agents.enable` | System-wide instruction files for Claude Code and Codex. |
+| `oninix.agents.instructions.enable` | bool, false (the installer sets true with the AI set) | System-wide instruction files for Claude Code and Codex. |
 | `oninix.agents.vaultPath` | string, `~/Vault` | Where the first seed creates the notes folder. Later changes go into the Fleetwright config. |
 | `oninix.voice.enable` | bool, true | Local dictation and voice for the machine spirit. |
 | `oninix.liveWallpapers.enable` | bool, follows `features.gaming` | Wallpaper Engine wallpapers. |

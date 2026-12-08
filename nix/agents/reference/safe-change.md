@@ -12,21 +12,14 @@ The machine is declarative: the files in `/etc/nixos` describe it and the system
 
 ## Procedure
 
-1. Check that nothing else is changing the system: no running `oninix-spirit`, `oninix-maintenance apply-system` or `nixos-rebuild` (`pgrep -a -f 'oninix-spirit|oninix-maintenance|nixos-rebuild'`). If something runs, wait or ask.
-2. `scratch=$(mktemp -d)`, then `cp -r /etc/nixos "$scratch/nixos"` and `cp /etc/nixos/settings.nix "$scratch/settings.nix.before"`. The second copy is your way back for the file.
-3. Read `settings.nix` and keep every setting the request does not touch. Edit `"$scratch/nixos/settings.nix"` only.
-4. Build with an explicit result path: `nix build --no-update-lock-file --out-link "$scratch/result" "path:$scratch/nixos#nixosConfigurations.oninix.config.system.build.toplevel"`. A failed build changes nothing.
-5. Show the owner two diffs: `diff -u /etc/nixos/settings.nix "$scratch/nixos/settings.nix"` and `nvd diff /run/current-system "$scratch/result"`. Review this exact result.
-6. Apply after the owner agrees. ONINIX_APPLY_STEP
-7. Never rebuild from a tree other than the one that was reviewed. If `/etc/nixos/flake.lock` or `settings.nix` changed since step 2 (an update ran), start again from step 2.
-8. Confirm: `oninix-doctor`, and `systemctl --failed`.
+1. `scratch=$(mktemp -d)`, then `cp -r /etc/nixos "$scratch/nixos"` and `cp "$scratch/nixos/settings.nix" "$scratch/settings.nix.before"`. Both come from the copy, so the baseline is exactly what you will edit.
+2. Read `settings.nix` and keep every setting the request does not touch. Edit `"$scratch/nixos/settings.nix"` only.
+3. Build with an explicit result path: `nix build --no-update-lock-file --out-link "$scratch/result" "path:$scratch/nixos#nixosConfigurations.oninix.config.system.build.toplevel"`. A failed build changes nothing.
+4. Show the owner two diffs: `diff -u "$scratch/settings.nix.before" "$scratch/nixos/settings.nix"` and `nvd diff /run/current-system "$scratch/result"`. Review this exact result.
+5. After the owner agrees, apply the reviewed result, check that nothing changed since the snapshot, and know the way back. ONINIX_APPLY_STEP
+6. Confirm afterwards: `oninix-doctor`, and `systemctl --failed`.
 
-## Going back
-
-- `sudo nixos-rebuild switch --rollback` returns to the previous generation. `nixos-rebuild list-generations` lists them. The boot menu lists recent generations (GRUB shows up to 20 by default).
-- Generation rollback restores the system only. It does not restore `/etc/nixos/settings.nix` or `/etc/nixos/flake.lock`. Put the saved `settings.nix.before` back, otherwise the next rebuild applies the change again.
-- `oninix-spirit undo` restores the previous settings and generation after a machine spirit change.
-- Files in the home directory keep their current contents.
+Never rebuild from a tree other than the one that was reviewed.
 
 ## Updates
 
