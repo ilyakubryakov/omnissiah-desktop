@@ -132,8 +132,6 @@ On Windows, in PowerShell in the download folder:
 
 Compare the result with the line for `oninix-latest-x86_64.iso` in [SHA256SUMS](https://oninix.k3lmiir.eu/iso/SHA256SUMS) (PowerShell prints it in capitals, that's fine).
 
-If that server is down, the same ISO is on [Releases](https://github.com/ilyakubryakov/omnissiah-desktop/releases) in two parts, because GitHub caps files at 2 GiB. The release notes say how to join them.
-
 ### Or build it
 
 You need about 25 GB of free disk. The first build downloads around 15 GB.
