@@ -832,7 +832,10 @@ class Settings(unittest.TestCase):
 
     def test_settings_carry_the_loader_id(self):
         plan = m.build_plan(whole(), inventory(disk()))
-        self.assertIn(f'boot.loader.grub.efiBootloaderId = "{plan["loader"]}";', m.settings(self.ANSWERS, plan))
+        text = m.settings(self.ANSWERS, plan)
+        self.assertIn(f'efiBootloaderId = "{plan["loader"]}"', text)
+        self.assertIn('lib.mkForce', text)
+        self.parse(text)
 
     def test_strip_swap(self):
         generated = 'x = 1;\n  swapDevices =\n    [ { device = "/dev/disk/by-uuid/zz"; }\n    ];\n  y = 2;\n'

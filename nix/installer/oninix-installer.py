@@ -694,9 +694,14 @@ def strip_swap(hardware):
 def settings(answers, plan=None):
     features = '\n'.join(f'      {key} = {"true" if key in answers["features"] else "false"};' for key, _ in FEATURES)
     boot = ''
+    header = ''
     if plan:
+        header = '{ lib, ... }:\n'
+        mount = plan['boot']['efi_mount']
         boot = f'''
-  boot.loader.grub.efiBootloaderId = {nix_string(plan['loader'])};
+  boot.loader.grub.mirroredBoots = lib.mkForce [
+    {{ path = "/boot"; devices = [ "nodev" ]; efiSysMountPoint = {nix_string(mount)}; efiBootloaderId = {nix_string(plan['loader'])}; }}
+  ];
 '''
     if plan and plan['mode'] == 'prepared':
         boot += f'''  boot.loader.efi.efiSysMountPoint = {nix_string(plan['boot']['efi_mount'])};
@@ -704,7 +709,7 @@ def settings(answers, plan=None):
   boot.loader.grub.efiInstallAsRemovable = false;
   boot.loader.grub.useOSProber = true;
 '''
-    return f'''{{
+    return f'''{header}{{
   oninix = {{
     enable = true;
     user = {{
