@@ -2,13 +2,19 @@
   "releases": [
     {
       "version": "0.4",
-      "date": null,
+      "date": "2026-12-08",
       "notes": [
-        "Every update now shows its release number and what changed before anything is built.",
-        "The update you confirm is exactly the one that gets built.",
-        "Updates and the machine spirit share one lock, so two system changes cannot run at once.",
-        "An interrupted update is reported with the way back to the previous generation.",
-        "Things a generation cannot roll back are now handled by small recorded migrations.",
+        "Installer: it shows a plan with the disk's model and serial before anything is erased, and installs exactly the plan you confirmed.",
+        "Installer: OniNix can go next to Windows on partitions you prepared yourself. GParted and cfdisk are on the install stick.",
+        "Installer: disks that belong to LVM, RAID or a multi-disk pool are refused instead of being wiped along with their neighbours.",
+        "If the boot loader step fails, the install is kept and can be retried or repaired from the stick.",
+        "The Update button works. Every update shows its release number and these notes before anything is built, and builds exactly what you confirmed.",
+        "Updates and the machine spirit go through one system service. An interrupted change is reported, with the choices for going on or back.",
+        "A source older than the installed system is no longer offered as an update.",
+        "The AI set brings the Fleetwright agent harness and instructions that teach Claude Code and Codex how this system works.",
+        "oninix-spirit apply-settings FILE applies a prepared settings file with the same preview, confirmation and undo.",
+        "The AI set no longer compiles Codex during the install.",
+        "The ISO is one download from oninix.k3lmiir.eu.",
         "On 0.3 the Update button did nothing. Update once from a terminal: sudo oninix-maintenance apply-system /etc/nixos (on the layer: oninix-maintenance apply-layer)."
       ]
     },
