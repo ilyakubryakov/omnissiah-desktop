@@ -156,11 +156,13 @@ def check():
             latest = upstream(node)
             candidate = revision(latest)
             newer = changed(locked, latest)
+            unapplied = not newer and not LAYER_PROFILE and not system.applied_here(locked)
             info = describe_release(locked, latest, newer)
-            item = {'name': 'OniNix', 'kind': 'release', 'status': 'available' if newer else 'current',
+            item = {'name': 'OniNix', 'kind': 'release', 'status': 'available' if newer or unapplied else 'current',
                     'current': current[:12], 'latest': candidate[:12], 'latestRev': candidate,
                     'lockedAt': locked.get('lastModified') or None, 'release': info,
-                    'detail': info['headline'] + (' · No newer release' if not newer else '')}
+                    'detail': info['headline'] + (' · No newer release' if not newer and not unapplied else
+                                                  ' · The running system was not built from this release' if unapplied else '')}
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
             item = {'name': 'OniNix', 'kind': 'error', 'status': 'unknown',
                     'detail': 'Could not check the OniNix input. Check the machine flake, network and repository access.'}
@@ -264,11 +266,14 @@ def apply_system(flake, expect=None, assume_yes=False):
         print(f'Resolving the OniNix input in {flake}', flush=True)
         resolve_online([*resolve_input(flake, candidate), '--refresh'], report=True)
         planned = candidate.read_bytes()
-        plan = plan_update(oninix_input(file)['locked'], candidate)
+        locked = oninix_input(file)['locked']
+        plan = plan_update(locked, candidate)
     show_plan(plan)
     if not plan['newer']:
-        print('OniNix is already at the newest release.')
-        return
+        if system.applied_here(locked):
+            print('OniNix is already at the newest release.')
+            return
+        print('The running system was not built from the release that /etc/nixos locks. I will apply what /etc/nixos says.')
     if not confirm_plan(plan, expect, assume_yes):
         print('Nothing was changed.')
         return
@@ -343,17 +348,19 @@ def apply_layer(expect=None, assume_yes=False):
             system.layer_begin(LAYER_PROFILE, 'oninix-maintenance', file, planned)
             try:
                 with system.interrupts_as_errors():
-                    atomic(file, planned, mode=mode)
+                    atomic(file, planned, mode=mode, fsync=True, fsync_parent=True)
                     subprocess.run(['nix', 'profile', 'upgrade', '--no-update-lock-file', '--profile', LAYER_PROFILE, 'layer'],
                                    check=True)
                     if profile_layer_paths() != [built]:
                         raise RuntimeError('The profile does not match the release that was reviewed.')
             except BaseException:
-                atomic(file, old, mode=mode)
+                edited = not system.layer_guarded_restore(file, planned, old)
                 try:
                     if system.layer_generation(LAYER_PROFILE) != number:
                         system.layer_rollback(LAYER_PROFILE, number)
-                    if file.read_bytes() != old:
+                    if edited:
+                        print('The flake lock was edited during the update, so I left it as it is.', file=sys.stderr, flush=True)
+                    elif file.read_bytes() != old:
                         raise RuntimeError('The flake lock was not restored.')
                     system.layer_end(LAYER_PROFILE)
                 except (OSError, RuntimeError, subprocess.SubprocessError) as error:

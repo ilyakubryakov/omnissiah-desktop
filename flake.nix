@@ -44,7 +44,10 @@
       demoConfig = self.nixosConfigurations.demo.config;
     in
     {
-      nixosModules.default = import ./nix/modules;
+      nixosModules.default = {
+        imports = [ ./nix/modules ];
+        oninix.sourceRevision = lib.mkDefault (self.rev or self.dirtyRev or self.narHash or "");
+      };
       nixosModules.oninix = self.nixosModules.default;
 
       templates.default = {

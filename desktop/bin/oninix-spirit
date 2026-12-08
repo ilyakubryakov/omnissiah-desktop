@@ -407,8 +407,12 @@ def apply_system(before, after, result, original_hash):
 def write_flake(text):
     dest = FLAKE / EDITABLE
     temp = dest.with_suffix('.nix.tmp')
-    temp.write_text(text)
+    with temp.open('w') as handle:
+        handle.write(text)
+        handle.flush()
+        os.fsync(handle.fileno())
     temp.replace(dest)
+    system.sync_path(dest.parent)
 
 def layer_paths():
     profile = json.loads(subprocess.check_output([*NIX, 'profile', 'list', '--json', '--profile', LAYER_PROFILE], text=True))
@@ -429,7 +433,8 @@ def apply_layer(before, after, result):
             if layer_paths() != [str(result)]:
                 raise RuntimeError('The profile does not match the reviewed build.')
     except BaseException:
-        write_flake(before)
+        if (FLAKE / EDITABLE).read_text() == after:
+            write_flake(before)
         try:
             if system.layer_generation(profile) != number:
                 system.layer_rollback(profile, number)
