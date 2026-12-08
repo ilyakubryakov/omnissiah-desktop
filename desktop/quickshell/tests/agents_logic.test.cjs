@@ -31,6 +31,6 @@ const harness = {installed: true, instructions: true, notes: '~/Vault', notesExi
 assert.deepEqual({...logic.readHarness(JSON.stringify(harness))}, harness);
 assert.equal(logic.readHarness(JSON.stringify({...harness, installed: 'yes'})), null);
 assert.equal(logic.readHarness('bad data'), null);
-assert.equal(logic.harnessNotes(harness), '~/Vault (created at next login)');
+assert.equal(logic.harnessNotes(harness), '~/Vault (not created yet)');
 assert.equal(logic.harnessNotes({...harness, notesExist: true}), '~/Vault');
 assert.match(page, /command: \[DesktopData.helper, "data", "agents-harness"\]/);

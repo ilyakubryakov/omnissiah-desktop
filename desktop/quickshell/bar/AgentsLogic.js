@@ -26,7 +26,7 @@ function readHarness(text) {
 }
 
 function harnessNotes(harness) {
-    return harness.notesExist ? harness.notes : harness.notes + " (created at next login)"
+    return harness.notesExist ? harness.notes : harness.notes + " (not created yet)"
 }
 
 function localModels(text) {

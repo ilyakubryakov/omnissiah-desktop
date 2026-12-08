@@ -3,15 +3,19 @@ import argparse
 import fcntl
 import json
 import os
-import shutil
+import stat
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 HOME = Path.home()
-CONFIG_HOME = Path(os.environ.get('XDG_CONFIG_HOME') or HOME / '.config')
 STATE_HOME = Path(os.environ.get('XDG_STATE_HOME') or HOME / '.local/state')
 STATE_FILE = STATE_HOME / 'oninix/agents-seed.json'
+CONFIG_DOCS = Path('@configDocs@')
+DOCS_TARGET = '/etc/nixos'
+DOC_NAMES = ('AGENTS.md', 'CLAUDE.md')
+EXCLUSIVE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 def source(name):
@@ -21,42 +25,79 @@ def source(name):
     return Path(value)
 
 
-def create(path, text, mode=0o644):
-    path.parent.mkdir(parents=True, exist_ok=True)
+def config_file():
+    explicit = os.environ.get('FLEETWRIGHT_CONFIG')
+    if explicit:
+        return Path(explicit).expanduser()
+    return Path(os.environ.get('XDG_CONFIG_HOME') or HOME / '.config') / 'fleetwright/config.toml'
+
+
+def toml_string(value):
+    out = ['"']
+    for char in value:
+        code = ord(char)
+        if char in '"\\':
+            out.append('\\' + char)
+        elif code < 0x20 or code == 0x7f:
+            out.append(f'\\u{code:04x}')
+        else:
+            out.append(char)
+    out.append('"')
+    return ''.join(out)
+
+
+def write_exclusive(path, data, mode, dir_fd=None):
     try:
-        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode), 'w') as handle:
-            handle.write(text)
+        fd = os.open(path, EXCLUSIVE, mode, dir_fd=dir_fd)
     except FileExistsError:
         return False
+    try:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, 'wb', closefd=False) as handle:
+            handle.write(data)
+            handle.flush()
+        os.fsync(fd)
+    finally:
+        os.close(fd)
     return True
+
+
+def create(path, text, mode=0o644):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return write_exclusive(path, text.encode(), mode)
 
 
 def copy_missing(origin, destination):
     created = 0
     for item in sorted(origin.rglob('*')):
         target = destination / item.relative_to(origin)
+        if item.is_symlink():
+            continue
         if item.is_dir():
             target.mkdir(parents=True, exist_ok=True)
-        elif not target.exists() and not target.is_symlink():
+        elif item.is_file():
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(item, target)
-            target.chmod(0o644)
-            created += 1
+            if write_exclusive(target, item.read_bytes(), 0o644):
+                created += 1
     return created
 
 
-def fleetwright_config(vault):
-    return f'vault_path = {json.dumps(vault)}\n'
+def configured_vault():
+    try:
+        value = tomllib.loads(config_file().read_text()).get('vault_path')
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, str) and value else None
 
 
 def seed_config(vault):
-    path = CONFIG_HOME / 'fleetwright/config.toml'
-    (CONFIG_HOME / 'fleetwright').mkdir(parents=True, exist_ok=True, mode=0o700)
-    return 'created' if create(path, fleetwright_config(vault), 0o600) else 'kept'
+    path = config_file()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return 'created' if create(path, f'vault_path = {toml_string(vault)}\n', 0o600) else 'kept'
 
 
 def seed_vault(vault):
-    root = Path(vault).expanduser()
+    root = Path(configured_vault() or vault).expanduser()
     if root.exists() and any(root.iterdir()):
         return 'kept'
     root.mkdir(parents=True, exist_ok=True)
@@ -119,21 +160,28 @@ def seed(args):
     return 1 if failed else 0
 
 
-def config_docs(args):
-    target = Path(args.target)
-    if not target.is_dir():
-        print(f'oninix-agents: {target} is not a directory', file=sys.stderr)
+def write_docs(target, templates, owner):
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        fd = os.open(target, flags)
+    except OSError as error:
+        print(f'oninix-agents: cannot open {target}: {error.strerror}', file=sys.stderr)
         return 1
-    folder = source('ONINIX_AGENTS_CONFIG_DOCS')
-    for name in ('AGENTS.md', 'CLAUDE.md'):
-        destination = target / name
-        if destination.exists() or destination.is_symlink():
-            print(f'{name}: kept')
-        else:
-            shutil.copyfile(folder / name, destination)
-            destination.chmod(0o644)
-            print(f'{name}: created')
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != owner or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            print(f'oninix-agents: {target} must be owned by the administrator and not writable by others', file=sys.stderr)
+            return 1
+        for name in DOC_NAMES:
+            data = (Path(templates) / name).read_bytes()
+            print(f'{name}: {"created" if write_exclusive(name, data, 0o644, dir_fd=fd) else "kept"}')
+    finally:
+        os.close(fd)
     return 0
+
+
+def config_docs(_args):
+    return write_docs(DOCS_TARGET, CONFIG_DOCS, 0)
 
 
 def main(argv):
@@ -142,8 +190,7 @@ def main(argv):
     first = commands.add_parser('seed', help='create missing per-user files once; never overwrites')
     first.add_argument('--vault', default=os.environ.get('ONINIX_AGENTS_VAULT', '~/Vault'))
     first.set_defaults(run=seed)
-    docs = commands.add_parser('config-docs', help='add AGENTS.md and CLAUDE.md to the system configuration folder')
-    docs.add_argument('--target', default='/etc/nixos')
+    docs = commands.add_parser('config-docs', help='add AGENTS.md and CLAUDE.md to /etc/nixos when missing; run with sudo')
     docs.set_defaults(run=config_docs)
     args = parser.parse_args(argv)
     return args.run(args)

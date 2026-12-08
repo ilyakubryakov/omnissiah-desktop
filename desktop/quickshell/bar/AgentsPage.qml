@@ -159,7 +159,7 @@ ColumnLayout {
     SettingsGroup {
         title: "Agent harness"
         visible: root.harness !== null && (root.harness.installed || root.harness.instructions)
-        footer: "Run agent in a terminal to start or reattach a session."
+        footer: "The notes folder is read from the Fleetwright config. Run agent in a terminal to start or reattach a session."
         SettingsRow {
             title: "Fleetwright"
             subtitle: root.harness?.installed ? "Installed" : "Not installed"
@@ -169,7 +169,7 @@ ColumnLayout {
             subtitle: root.harness?.instructions ? "Installed for Claude Code and Codex" : "Not installed"
         }
         SettingsRow {
-            title: "Notes"
+            title: "Notes folder"
             subtitle: root.harness ? Logic.harnessNotes(root.harness) : ""
         }
     }

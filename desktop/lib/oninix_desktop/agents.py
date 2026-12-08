@@ -85,7 +85,8 @@ def accounts():
 INSTRUCTIONS = Path('/etc/oninix/agents/system.md')
 
 def harness():
-    config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'fleetwright/config.toml'
+    explicit = os.environ.get('FLEETWRIGHT_CONFIG')
+    config = Path(explicit).expanduser() if explicit else Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'fleetwright/config.toml'
     try:
         configured = tomllib.loads(config.read_text()).get('vault_path')
     except (OSError, ValueError):
