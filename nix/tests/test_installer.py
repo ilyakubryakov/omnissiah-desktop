@@ -1680,35 +1680,46 @@ class WriterReservation(unittest.TestCase):
             return result
         return calls, run
 
-    def test_automount_is_masked_verified_and_restored(self):
+    def inhibit(self, folder):
+        class Inhibit(REAL_INHIBIT):
+            CONTROL = Path(folder) / 'system.control'
+        return Inhibit
+
+    def test_automount_is_masked_through_the_control_directory_verified_and_restored(self):
         calls, run = self.automount_run()
-        with patch.object(subprocess, 'run', side_effect=run):
-            with REAL_INHIBIT():
+        with tempfile.TemporaryDirectory() as folder, patch.object(subprocess, 'run', side_effect=run):
+            inhibit = self.inhibit(folder)
+            link = Path(folder) / 'system.control' / m.AUTOMOUNT_UNIT
+            with inhibit():
                 calls.append(['work'])
+                self.assertEqual(os.readlink(link), '/dev/null')
+            self.assertFalse(link.is_symlink())
         kinds = [call[1] if call[0] == 'systemctl' else call[0] for call in calls]
-        self.assertEqual(kinds, ['mask', 'show', 'show', 'work', 'unmask'])
-        self.assertTrue(all('--runtime' in call for call in calls if call[:2] in (['systemctl', 'mask'], ['systemctl', 'unmask'])))
+        self.assertEqual(kinds, ['daemon-reload', 'stop', 'show', 'show', 'work', 'daemon-reload'])
 
     def test_automount_that_is_not_blocked_stops_the_install(self):
         for load, active in (('loaded', 'inactive'), ('masked', 'active'), ('masked', 'activating')):
             calls, run = self.automount_run(load, active)
-            with self.subTest(load=load, active=active), patch.object(subprocess, 'run', side_effect=run):
+            with self.subTest(load=load, active=active), tempfile.TemporaryDirectory() as folder, \
+                    patch.object(subprocess, 'run', side_effect=run):
                 with self.assertRaises(m.PlanError) as caught:
-                    with REAL_INHIBIT():
+                    with self.inhibit(folder)():
                         calls.append(['work'])
                 self.assertIn('not blocked', str(caught.exception))
                 self.assertNotIn(['work'], calls)
-                self.assertEqual(calls[-1][1], 'unmask')
+                self.assertEqual(calls[-1][1], 'daemon-reload')
+                self.assertFalse((Path(folder) / 'system.control' / m.AUTOMOUNT_UNIT).is_symlink())
         calls, run = self.automount_run('not-found', '')
-        with patch.object(subprocess, 'run', side_effect=run):
-            with REAL_INHIBIT():
+        with tempfile.TemporaryDirectory() as folder, patch.object(subprocess, 'run', side_effect=run):
+            with self.inhibit(folder)():
                 calls.append(['work'])
 
     def test_automount_failure_to_run_systemctl_refuses(self):
-        with patch.object(subprocess, 'run', side_effect=OSError('no systemctl')):
+        with tempfile.TemporaryDirectory() as folder, patch.object(subprocess, 'run', side_effect=OSError('no systemctl')):
             with self.assertRaises(m.PlanError):
-                with REAL_INHIBIT():
+                with self.inhibit(folder)():
                     pass
+            self.assertFalse((Path(folder) / 'system.control' / m.AUTOMOUNT_UNIT).is_symlink())
 
     def test_inhibition_is_held_through_retry_and_released_on_completion_or_abandon(self):
         sess = m.Session(Path('/nonexistent-session'), False)

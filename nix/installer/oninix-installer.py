@@ -1259,17 +1259,30 @@ def unit_property(name, prop):
     return result.stdout.strip()
 
 class AutomountInhibit:
+    CONTROL = Path('/run/systemd/system.control')
+
     def __init__(self):
         self.held = False
+        self.link = None
+
+    def systemctl(self, *args):
+        subprocess.run(['systemctl', *args], capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
 
     def __enter__(self):
         try:
-            subprocess.run(['systemctl', 'mask', '--runtime', '--now', AUTOMOUNT_UNIT], capture_output=True,
-                           timeout=30, stdin=subprocess.DEVNULL)
+            self.CONTROL.mkdir(parents=True, exist_ok=True)
+            link = self.CONTROL / AUTOMOUNT_UNIT
+            if link.is_symlink() or link.exists():
+                link.unlink()
+            link.symlink_to('/dev/null')
+            self.link = link
+            self.held = True
+            self.systemctl('daemon-reload')
+            self.systemctl('stop', AUTOMOUNT_UNIT)
             load, active = unit_property(AUTOMOUNT_UNIT, 'LoadState'), unit_property(AUTOMOUNT_UNIT, 'ActiveState')
         except (OSError, subprocess.TimeoutExpired):
+            self.release()
             raise PlanError('Could not stop and mask the desktop automounter (udisks2), so nothing was written.')
-        self.held = True
         if load not in ('masked', 'not-found') or active not in ('inactive', 'failed', ''):
             self.release()
             raise PlanError(f'The desktop automounter (udisks2) is not blocked (load state {load}, active state '
@@ -1281,8 +1294,9 @@ class AutomountInhibit:
             return
         self.held = False
         try:
-            subprocess.run(['systemctl', 'unmask', '--runtime', AUTOMOUNT_UNIT], capture_output=True,
-                           timeout=30, stdin=subprocess.DEVNULL)
+            if self.link is not None:
+                self.link.unlink(missing_ok=True)
+            self.systemctl('daemon-reload')
         except (OSError, subprocess.TimeoutExpired):
             pass
 
