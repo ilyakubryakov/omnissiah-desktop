@@ -46,20 +46,41 @@ def toml_string(value):
     return ''.join(out)
 
 
+class SeedError(Exception):
+    pass
+
+
+def publish(dir_fd, name, data, mode):
+    temp = f'.{name}.{os.getpid()}.tmp'
+    fd = os.open(temp, EXCLUSIVE, mode, dir_fd=dir_fd)
+    try:
+        try:
+            os.fchmod(fd, mode)
+            with os.fdopen(fd, 'wb', closefd=False) as handle:
+                handle.write(data)
+                handle.flush()
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        try:
+            os.link(temp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd, follow_symlinks=False)
+        except FileExistsError:
+            return False
+        os.fsync(dir_fd)
+        return True
+    finally:
+        os.unlink(temp, dir_fd=dir_fd)
+
+
 def write_exclusive(path, data, mode, dir_fd=None):
+    if dir_fd is not None:
+        return publish(dir_fd, path, data, mode)
+    path = Path(path)
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
-        fd = os.open(path, EXCLUSIVE, mode, dir_fd=dir_fd)
-    except FileExistsError:
-        return False
-    try:
-        os.fchmod(fd, mode)
-        with os.fdopen(fd, 'wb', closefd=False) as handle:
-            handle.write(data)
-            handle.flush()
-        os.fsync(fd)
+        return publish(fd, path.name, data, mode)
     finally:
         os.close(fd)
-    return True
 
 
 def create(path, text, mode=0o644):
@@ -82,22 +103,35 @@ def copy_missing(origin, destination):
     return created
 
 
-def configured_vault():
+def check_config():
     try:
-        value = tomllib.loads(config_file().read_text()).get('vault_path')
-    except (OSError, ValueError):
+        return tomllib.loads(config_file().read_text())
+    except FileNotFoundError:
         return None
-    return value if isinstance(value, str) and value else None
+    except (OSError, ValueError) as error:
+        raise SeedError(f'invalid Fleetwright config {config_file()}: {error}')
+
+
+def effective_vault():
+    lib = os.environ.get('ONINIX_AGENTS_FLEETWRIGHT_LIB')
+    if not lib:
+        raise SeedError('ONINIX_AGENTS_FLEETWRIGHT_LIB is not set')
+    sys.path.insert(0, lib)
+    from fleetwright import config
+    return config.vault_path()
 
 
 def seed_config(vault):
     path = config_file()
+    if check_config() is not None:
+        return 'kept'
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     return 'created' if create(path, f'vault_path = {toml_string(vault)}\n', 0o600) else 'kept'
 
 
-def seed_vault(vault):
-    root = Path(configured_vault() or vault).expanduser()
+def seed_vault(_vault):
+    check_config()
+    root = effective_vault()
     if root.exists() and any(root.iterdir()):
         return 'kept'
     root.mkdir(parents=True, exist_ok=True)
@@ -151,7 +185,7 @@ def seed(args):
                 continue
             try:
                 items[name] = action(args.vault)
-            except OSError as error:
+            except (OSError, SeedError) as error:
                 print(f'oninix-agents: {name}: {error}', file=sys.stderr)
                 failed = True
                 continue

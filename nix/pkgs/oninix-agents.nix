@@ -2,7 +2,7 @@
 
 stdenvNoCC.mkDerivation {
   pname = "oninix-agents";
-  version = "2";
+  version = "3";
   src = ../agents;
   nativeBuildInputs = [ makeWrapper ];
   buildInputs = [ python3 ];
@@ -14,6 +14,7 @@ stdenvNoCC.mkDerivation {
     patchShebangs $out/libexec/oninix-agents
     makeWrapper $out/libexec/oninix-agents $out/bin/oninix-agents \
       --set-default ONINIX_AGENTS_VAULT ${lib.escapeShellArg vaultPath} \
+      --set-default ONINIX_AGENTS_FLEETWRIGHT_LIB ${fleetwright}/libexec/fleetwright/lib \
       --set-default ONINIX_AGENTS_VAULT_TEMPLATE ${fleetwright}/share/fleetwright/templates/vault \
       --set-default ONINIX_AGENTS_SUBAGENTS ${fleetwright}/share/fleetwright/templates/subagents
   '';
