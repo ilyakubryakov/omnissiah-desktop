@@ -20,15 +20,14 @@ GB = 10**9
 ESP = m.ESP_TYPE
 LINUX = m.LINUX_TYPE
 MSDATA = 'ebd0a0a2-b9e5-4433-87c0-68b6b72699c7'
-START = {'vda1': 2048, 'vda2': 206848, 'vda3': 239616, 'vda4': 6531072}
 
 
 def part(path, size, fstype='', label='', parttype=LINUX, uuid=None, mounted=False, parent='/dev/vda', esp=None):
     name = path.rsplit('/', 1)[1]
-    result = {'path': path, 'number': int(name[-1]), 'parent': parent, 'start': START.get(name, 4096),
+    result = {'path': path, 'number': int(name[-1]), 'parent': parent, 'start': 0,
               'ro': False, 'size': size, 'fstype': fstype, 'label': label, 'uuid': uuid if uuid is not None else f'uuid-{name}',
               'partuuid': f'partuuid-{name}', 'parttype': parttype, 'partlabel': '', 'mounted': mounted,
-              'holders': [], 'signatures': [fstype] if fstype else []}
+              'holders': [], 'signatures': [fstype] if fstype else [], 'members': 1}
     if esp is not None:
         result['esp'] = esp
     return result
@@ -36,9 +35,27 @@ def part(path, size, fstype='', label='', parttype=LINUX, uuid=None, mounted=Fal
 
 def disk(path='/dev/vda', size=512 * GB, partitions=(), pttype='gpt', diskseq=7, mounted=False,
          model='Test Disk', serial='SN123', ro=False, wwn='', live=False, holders=()):
+    parts = layout(list(partitions))
     return {'path': path, 'model': model, 'serial': serial, 'wwn': wwn, 'size': size, 'diskseq': diskseq,
             'ro': ro, 'pttype': pttype, 'fstype': '', 'mounted': mounted, 'holders': list(holders),
-            'live': live, 'removable': False, 'usb': False, 'signatures': [], 'partitions': list(partitions)}
+            'live': live, 'removable': False, 'usb': False, 'signatures': [],
+            'table': table_of(parts, size), 'partitions': parts}
+
+
+def layout(parts):
+    cursor = 2048
+    for item in parts:
+        if not item['start']:
+            item['start'] = cursor
+        cursor = item['start'] + item['size'] // 512 + 2048
+        cursor += (-cursor) % 2048
+    return parts
+
+
+def table_of(parts, size):
+    return {'label': 'gpt', 'id': 'diskguid', 'first': 2048, 'last': size // 512 - 34,
+            'extents': [{'start': item['start'], 'size': item['size'] // 512, 'uuid': item['partuuid'],
+                         'type': item['parttype']} for item in parts]}
 
 
 GOOD_ESP = {'free': 90 * 10**6, 'dirs': ['boot', 'microsoft']}
@@ -151,6 +168,7 @@ class PreparedPlan(unittest.TestCase):
         self.assertEqual([entry['target'] for entry in plan['untouched']], ['/dev/vda2', '/dev/vda3'])
         self.assertEqual(plan['untouched'][1]['text'], 'untouched: /dev/vda3 ntfs 200 GB "Windows"')
         self.assertEqual(plan['devices'], {'disk': '/dev/disk/by-diskseq/7',
+                                           'esp_disk': '/dev/disk/by-diskseq/7',
                                            'root': '/dev/disk/by-diskseq/7-part4',
                                            'esp': '/dev/disk/by-diskseq/7-part1'})
         self.assertTrue(any('first firmware boot entry' in note for note in plan['notes']))
@@ -251,14 +269,15 @@ class DigestBinding(unittest.TestCase):
             'diskseq': lambda d: d.update(diskseq=8),
             'size': lambda d: d.update(size=500 * GB),
             'partuuid': lambda d: d['partitions'][3].update(partuuid='x'),
-            'start': lambda d: d['partitions'][3].update(start=1),
-            'ntfs untouched partition': lambda d: d['partitions'][2].update(size=1),
+            'start': lambda d: d['partitions'][3].update(start=d['partitions'][3]['start'] + 2048),
+            'ntfs untouched partition': lambda d: d['partitions'][2].update(size=d['partitions'][2]['size'] - 512 * 2048),
             'esp free': lambda d: d['partitions'][0]['esp'].update(free=80 * 10**6),
         }
         for name, mutate in mutations.items():
             with self.subTest(name):
                 other = copy.deepcopy(inv)
                 mutate(other['disks'][0])
+                other['disks'][0]['table'] = table_of(other['disks'][0]['partitions'], other['disks'][0]['size'])
                 self.assertNotEqual(first, m.build_plan(prepared(), other)['digest'])
 
     def test_replaced_device_name_changes_digest(self):
@@ -411,9 +430,13 @@ class PlanId(unittest.TestCase):
         two = self.digest(self.base(features=['gaming', 'coding'], virt='kvm', password_file='/run/x'))
         self.assertEqual(one, two)
 
-    def test_wired_profiles_count_like_the_flag(self):
-        self.assertEqual(self.digest(self.base(keep_static_ethernet=True)),
-                         self.digest(self.base(wired_profiles=[('u', 'eth0', b'x')])))
+    def test_static_ethernet_is_fingerprinted(self):
+        none = self.digest(self.base())
+        flag = self.digest(self.base(keep_static_ethernet=True))
+        one = self.digest(self.base(wired_profiles=[('u', 'eth0', b'address=1')]))
+        other = self.digest(self.base(wired_profiles=[('u', 'eth0', b'address=2')]))
+        self.assertEqual(len({none, flag, one, other}), 4)
+        self.assertEqual(one, self.digest(self.base(wired_profiles=[('u', 'eth0', b'address=1')])))
 
     def test_loader_id_is_derived_and_covered(self):
         plan = m.build_plan(whole(), inventory(disk()))
@@ -509,6 +532,278 @@ class LiveMedium(unittest.TestCase):
             self.assertEqual(m.medium_state(), (set(), True))
 
 
+class Geometry(unittest.TestCase):
+    def table(self, d, **change):
+        table = copy.deepcopy(d['table'])
+        table.update(change)
+        d['table'] = table
+        return d
+
+    def refuse(self, d, text):
+        with self.assertRaises(m.PlanError) as caught:
+            m.build_plan(prepared(), inventory(d))
+        self.assertIn(text, str(caught.exception))
+
+    def test_root_inside_a_larger_extent_is_refused(self):
+        d = windows_disk()
+        big = d['partitions'][2]
+        d['partitions'][3].update(start=big['start'] + 2048, size=10 * GB)
+        d['table'] = table_of(d['partitions'], d['size'])
+        self.refuse(d, 'overlap')
+
+    def test_overlapping_table_entries_are_refused_even_if_the_kernel_agrees(self):
+        d = windows_disk()
+        d['partitions'][1]['size'] = d['partitions'][2]['start'] * 512
+        d['table'] = table_of(d['partitions'], d['size'])
+        self.refuse(d, 'overlap')
+
+    def test_out_of_bounds_entry_is_refused(self):
+        d = windows_disk()
+        d['partitions'][3].update(size=d['size'])
+        d['table'] = table_of(d['partitions'], d['size'])
+        self.refuse(d, 'out of bounds')
+        e = windows_disk()
+        e['table']['extents'][0]['start'] = 10
+        e['partitions'][0]['start'] = 10
+        self.refuse(e, 'out of bounds')
+
+    def test_kernel_view_must_equal_the_on_disk_table(self):
+        d = windows_disk()
+        d['table']['extents'].pop(1)
+        self.refuse(d, "kernel's partition list differs")
+        e = windows_disk()
+        e['table']['extents'][3]['size'] += 2048
+        self.refuse(e, 'differs')
+        f = windows_disk()
+        f['table']['extents'][3]['uuid'] = 'other'
+        self.refuse(f, 'exactly one on-disk table entry')
+
+    def test_unreadable_table_is_refused(self):
+        d = windows_disk()
+        d['table'] = None
+        self.refuse(d, 'could not be read')
+
+    def test_good_table_passes(self):
+        m.build_plan(prepared(), inventory(windows_disk()))
+
+    def test_btrfs_member_count_comes_from_the_superblock(self):
+        for members in (2, None, 0):
+            d = disk(partitions=[dict(part('/dev/vda1', 100 * GB, 'btrfs', uuid='solo'), members=members)])
+            with self.subTest(members), self.assertRaises(m.PlanError) as caught:
+                m.build_plan(whole(), inventory(d))
+            self.assertIn('member', str(caught.exception))
+        m.build_plan(whole(), inventory(disk(partitions=[part('/dev/vda1', 100 * GB, 'btrfs', uuid='solo')])))
+
+    def test_superblock_reader(self):
+        with patch.object(subprocess, 'run') as run:
+            run.return_value.stdout = 'csum_type\t0\nnum_devices\t2\nsectorsize\t4096\n'
+            self.assertEqual(m.btrfs_members('/dev/x'), 2)
+            run.return_value.stdout = ''
+            self.assertIsNone(m.btrfs_members('/dev/x'))
+
+
+class Ancestry(unittest.TestCase):
+    def build(self, root):
+        sys_class = root / 'class'
+        sys_class.mkdir()
+        devices = root / 'devices'
+        (devices / 'sda/sda1').mkdir(parents=True)
+        (devices / 'sda/slaves').mkdir()
+        (devices / 'sda/sda1/partition').write_text('1')
+        (devices / 'sda/sda1/slaves').mkdir()
+        (devices / 'sdb').mkdir()
+        (devices / 'sdb/slaves').mkdir()
+        (devices / 'loop0/slaves').mkdir(parents=True)
+        (devices / 'loop0/loop').mkdir()
+        (devices / 'loop0/loop/backing_file').write_text('/iso/nix-store.squashfs\n')
+        (devices / 'dm-0/slaves').mkdir(parents=True)
+        (devices / 'dm-0/slaves/sda1').symlink_to(devices / 'sda/sda1')
+        (devices / 'dm-1/slaves').mkdir(parents=True)
+        (devices / 'dm-1/slaves/dm-0').symlink_to(devices / 'dm-0')
+        for name, target in (('sda', 'sda'), ('sda1', 'sda/sda1'), ('sdb', 'sdb'), ('loop0', 'loop0'),
+                             ('dm-0', 'dm-0'), ('dm-1', 'dm-1')):
+            (sys_class / name).symlink_to(devices / target)
+        return sys_class
+
+    def walk(self, name, backing_source=''):
+        with tempfile.TemporaryDirectory() as folder:
+            sys_class = self.build(Path(folder))
+            with patch.object(m, 'sys_block', side_effect=lambda n: sys_class / n), patch.object(subprocess, 'run') as run:
+                run.return_value.stdout = backing_source
+                return m.physical_disks(name)
+
+    def test_plain_disk_with_an_empty_slaves_directory_is_its_own_physical_disk(self):
+        self.assertEqual(self.walk('sdb'), {'sdb'})
+        self.assertEqual(self.walk('sda'), {'sda'})
+
+    def test_partition_resolves_to_its_parent_disk(self):
+        self.assertEqual(self.walk('sda1'), {'sda'})
+
+    def test_device_mapper_chain_resolves_through_slaves(self):
+        self.assertEqual(self.walk('dm-0'), {'sda'})
+        self.assertEqual(self.walk('dm-1'), {'sda'})
+
+    def test_loop_device_follows_its_backing_file_to_the_filesystem_device(self):
+        self.assertEqual(self.walk('loop0', '/dev/sda1\n'), {'sda'})
+        self.assertEqual(self.walk('loop0', '/dev/sdb[/iso]\n'), {'sdb'})
+        self.assertEqual(self.walk('loop0', 'tmpfs\n'), set())
+        self.assertEqual(self.walk('loop0', ''), set())
+
+    def test_unknown_device_resolves_to_nothing(self):
+        self.assertEqual(self.walk('nvme9n9'), set())
+
+    def test_boot_record_and_mounts_are_sources(self):
+        with tempfile.TemporaryDirectory() as folder:
+            record = Path(folder) / 'rec'
+            record.write_text('/dev/sdb1\n')
+            with patch.object(m, 'BOOT_RECORD', record), patch.object(subprocess, 'run') as run:
+                run.return_value.stdout = '/dev/loop0\n'
+                self.assertEqual(m.boot_sources(), ['/dev/sdb1', '/dev/loop0', '/dev/loop0'])
+
+    def test_resolved_record_under_copy_to_ram_is_certain(self):
+        with patch.object(Path, 'read_text', return_value='quiet copytoram'), patch.object(m, 'boot_sources', return_value=['/dev/sdb1']), \
+                patch.object(m, 'physical_disks', return_value={'sdb'}), patch.object(m.os.path, 'realpath', return_value='/dev/sdb1'):
+            self.assertEqual(m.medium_state(), ({'/dev/sdb'}, False))
+        with patch.object(Path, 'read_text', return_value='quiet copytoram'), patch.object(m, 'boot_sources', return_value=[]):
+            self.assertEqual(m.medium_state(), (set(), True))
+
+
+class Confirmations(unittest.TestCase):
+    def test_unresolved_copy_to_ram_needs_the_serial_tail(self):
+        inv = inventory(disk(serial='SN1234567'))
+        inv['live_uncertain'] = True
+        with self.assertRaises(m.PlanError) as caught:
+            m.build_plan(whole(), inv)
+        self.assertIn('last 4 characters', str(caught.exception))
+        with self.assertRaises(m.PlanError):
+            m.build_plan(whole(confirm_serial_tail='0000'), inv)
+        plan = m.build_plan(whole(confirm_serial_tail='4567'), inv)
+        self.assertTrue(plan['serial_confirmed'])
+        self.assertTrue(m.build_plan(whole(confirm_serial_tail='4567'), inv)['digest'])
+        no_serial = inventory(disk(serial=''))
+        no_serial['live_uncertain'] = True
+        with self.assertRaises(m.PlanError):
+            m.build_plan(whole(confirm_serial_tail=''), no_serial)
+
+    def test_certain_medium_needs_no_confirmation(self):
+        self.assertFalse(m.build_plan(whole(), inventory(disk()))['serial_confirmed'])
+
+    def test_missing_boot_id_refuses(self):
+        inv = inventory(disk())
+        inv['boot_id'] = ''
+        with self.assertRaises(m.PlanError):
+            m.build_plan(whole(), inv)
+
+    def test_unconfirmed_root_is_refused_before_secrets_are_read(self):
+        answers = dict(prepared(), fullname='A', user='a', hostname='h', timezone='UTC', layout='us', gpu='none',
+                       laptop=False, features=[], virt='', wired_profiles=[])
+        del answers['confirm_format_root']
+        inv = inventory(windows_disk())
+        digest = m.build_plan(answers, inv)['digest']
+        with patch.object(m, 'load_answers', return_value=answers), patch.object(m, 'read_inventory', return_value=inv), \
+                patch.object(m, 'load_secrets') as secrets_read, patch.object(m, 'wait_for_network'), \
+                patch.object(m, 'execute') as execute, patch('builtins.print') as printed:
+            with self.assertRaises(SystemExit):
+                m.backend_apply('x.json', digest)
+        secrets_read.assert_not_called()
+        execute.assert_not_called()
+        self.assertIn('not confirmed', printed.call_args[0][0])
+
+    def test_secrets_are_consumed_only_after_the_fresh_plan_check(self):
+        order = []
+        plan = m.build_plan(whole(), inventory(disk()))
+        answers = dict(whole(), fullname='A', user='a', hostname='h', timezone='UTC', layout='us', gpu='none',
+                       laptop=False, features=[], virt='', wired_profiles=[], password='abcd', luks='')
+        plan = m.build_plan(answers, inventory(disk()))
+        class Stop(Exception):
+            pass
+        def delete(a):
+            order.append('delete')
+            raise Stop
+        with patch.object(m, 'wait_for_network'), patch.object(m, 'read_inventory', return_value=inventory(disk())), \
+                patch.object(m, 'delete_secrets', side_effect=delete), patch.object(m, 'release_target'), \
+                patch.object(m, 'make_target', return_value=Path('/nonexistent-target')), patch.object(m, 'work_directory', return_value=FakeWork()), patch.object(m, 'install_to') as install:
+            with self.assertRaises(Stop):
+                m.execute(plan, answers)
+        self.assertEqual(order, ['delete'])
+        install.assert_not_called()
+        changed = inventory(disk(serial='OTHER'))
+        with patch.object(m, 'wait_for_network'), patch.object(m, 'read_inventory', return_value=changed), \
+                patch.object(m, 'delete_secrets') as deleted:
+            with self.assertRaises(SystemExit):
+                m.execute(plan, answers)
+        deleted.assert_not_called()
+
+    def test_failures_after_the_first_wipe_say_the_disk_was_changed(self):
+        answers = dict(whole(), fullname='A', user='a', hostname='h', timezone='UTC', layout='us', gpu='none',
+                       laptop=False, features=[], virt='', wired_profiles=[], password='abcd', luks='')
+        plan = m.build_plan(answers, inventory(disk()))
+        def broken(plan_, answers_, work, sess, guard):
+            sess.destructive, sess.stage = True, 'formatting the new partitions'
+            raise m.PlanError('mkfs failed')
+        with patch.object(m, 'wait_for_network'), patch.object(m, 'read_inventory', return_value=inventory(disk())), \
+                patch.object(m, 'delete_secrets'), patch.object(m, 'release_target'), \
+                patch.object(m, 'make_target', return_value=Path('/nonexistent-target')), patch.object(m, 'work_directory', return_value=FakeWork()), patch.object(m, 'install_to', side_effect=broken):
+            with self.assertRaises(m.DestructiveStageFailed) as caught:
+                m.execute(plan, answers)
+        self.assertIn('already changed', str(caught.exception))
+        self.assertIn('formatting the new partitions', str(caught.exception))
+        def early(plan_, answers_, work, sess, guard):
+            raise m.PlanError('before any write')
+        with patch.object(m, 'wait_for_network'), patch.object(m, 'read_inventory', return_value=inventory(disk())), \
+                patch.object(m, 'delete_secrets'), patch.object(m, 'release_target'), \
+                patch.object(m, 'make_target', return_value=Path('/nonexistent-target')), patch.object(m, 'work_directory', return_value=FakeWork()), patch.object(m, 'install_to', side_effect=early):
+            with self.assertRaises(m.PlanError):
+                m.execute(plan, answers)
+
+
+class InstallRecord(unittest.TestCase):
+    def sess(self, folder):
+        sess = m.Session(Path(folder), False)
+        sess.root_uuid, sess.root_partuuid, sess.esp_uuid, sess.esp_partuuid = 'r-uuid', 'rp', 'AAAA-BBBB', 'ep'
+        sess.loader, sess.esp_mount = 'OniNix-abcd1234', '/boot/efi'
+        return sess
+
+    def test_record_is_private_and_round_trips(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / 'etc/nixos').mkdir(parents=True)
+            sess = self.sess(folder)
+            m.write_record(sess)
+            path = Path(folder) / m.INSTALL_RECORD
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(m.read_record(Path(folder)), sess.identity())
+            self.assertIsNone(m.read_record(Path(folder) / 'missing'))
+
+    def test_repair_refuses_a_root_without_a_matching_record(self):
+        good = '12345678-1234-1234-1234-123456789abc'
+        for record in (None, {'version': 1, 'root_uuid': 'other'}, {'version': 2, 'root_uuid': good}):
+            with self.subTest(record), tempfile.TemporaryDirectory() as folder, \
+                    patch.object(m, 'uuid_owners', return_value=['8:2']), patch.object(subprocess, 'run') as run, \
+                    patch.object(m, 'make_target', return_value=Path(folder)), patch.object(m, 'run') as runner, \
+                    patch.object(m, 'read_record', return_value=record), patch.object(m, 'release_target') as release, \
+                    patch.object(Path, 'read_text', return_value=''):
+                run.return_value.stdout = 'TYPE=btrfs\n'
+                with self.assertRaises(m.PlanError) as caught:
+                    m.repair_boot(good)
+                self.assertIn('record', str(caught.exception))
+                self.assertEqual(runner.call_args_list[0][0][0][:3], ['mount', '-o', 'ro,subvol=@,compress=zstd,noatime'])
+                release.assert_called_once()
+                self.assertFalse(any('rw' in ' '.join(call[0][0]) for call in runner.call_args_list))
+
+    def test_repair_refuses_a_mounted_root_and_ambiguous_uuid(self):
+        good = '12345678-1234-1234-1234-123456789abc'
+        with patch.object(m, 'uuid_owners', return_value=['8:2', '8:3']), self.assertRaises(m.PlanError):
+            m.repair_boot(good)
+        with patch.object(m, 'uuid_owners', return_value=['8:2']), patch.object(subprocess, 'run') as run, \
+                patch.object(Path, 'read_text', return_value='36 29 0:30 / /mnt rw - btrfs /dev/vda2 rw'), \
+                patch.object(m.os, 'stat') as stat_:
+            run.return_value.stdout = 'TYPE=btrfs\n'
+            stat_.return_value.st_rdev = m.os.makedev(8, 2)
+            with self.assertRaises(m.PlanError) as caught:
+                m.repair_boot(good)
+        self.assertIn('already mounted', str(caught.exception))
+
+
 class DescriptorBinding(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -597,82 +892,184 @@ class DescriptorBinding(unittest.TestCase):
 ESP_TYPE_UPPER = m.ESP_TYPE.upper()
 
 
+class FakeWork:
+    def __enter__(self):
+        return '/nonexistent-work'
+
+    def __exit__(self, *args):
+        return False
+
+
+class FakeAnchor:
+    def __init__(self, fd=3, fail=None):
+        self.fd, self.fail, self.checks = fd, fail, 0
+
+    def check(self):
+        self.checks += 1
+        if self.fail and self.checks >= self.fail:
+            raise m.DeviceGone('gone')
+
+
 class StageGuards(unittest.TestCase):
-    def test_whole_disk_write_stops_when_the_handle_stops_matching(self):
-        plan = m.build_plan(whole(), inventory(disk()))
-        calls = []
-        checks = {'n': 0}
-        def verify(fd, target):
-            checks['n'] += 1
-            if checks['n'] == 2:
-                raise m.PlanError('replaced')
-            return Path('/nonexistent')
-        with patch.object(m, 'verify_disk_handle', side_effect=verify), patch.object(m, 'assert_not_busy'), \
-                patch.object(m, 'run', side_effect=lambda args, **k: calls.append(args[0])):
-            with self.assertRaises(m.PlanError):
-                m.write_whole_disk(plan, 3, lambda skip: None, [])
-        self.assertEqual(calls, ['wipefs'])
+    def sess(self):
+        return m.Session(Path('/tmp'), False)
 
     def test_guard_runs_before_the_first_write(self):
         plan = m.build_plan(whole(), inventory(disk()))
         calls = []
         def guard(skip):
             raise SystemExit('changed')
-        with patch.object(m, 'verify_disk_handle', return_value=Path('/x')), patch.object(m, 'assert_not_busy'), \
+        with patch.object(m, 'open_anchor', return_value=FakeAnchor()), patch.object(m, 'verify_disk_handle'), \
+                patch.object(m.os, 'open', side_effect=lambda *a, **k: calls.append('open')), \
                 patch.object(m, 'run', side_effect=lambda args, **k: calls.append(args[0])):
             with self.assertRaises(SystemExit):
-                m.write_whole_disk(plan, 3, guard, [])
+                m.write_whole_disk(plan, self.sess(), guard)
         self.assertEqual(calls, [])
 
-    def test_prepared_opens_only_the_pinned_paths_and_checks_before_wipe(self):
-        plan = m.build_plan(prepared(), inventory(windows_disk()))
-        opened_paths, calls = [], []
-        sess = m.Session(Path('/tmp'), False)
-        def fake_open(path, flags):
-            opened_paths.append(path)
-            return 10 + len(opened_paths)
-        def guard(skip):
-            calls.append('guard')
-        with patch.object(m.os, 'open', side_effect=fake_open), patch.object(m, 'verify_disk_handle'), \
-                patch.object(m, 'verify_partition_handle', side_effect=m.PlanError('replaced')), \
-                patch.object(m, 'run', side_effect=lambda args, **k: calls.append(args[0])):
-            with self.assertRaises(m.PlanError):
-                m.prepare_prepared(plan, guard, [], sess)
-        self.assertEqual(opened_paths, ['/dev/disk/by-diskseq/7', '/dev/disk/by-diskseq/7-part4'])
+    def test_table_phase_claims_the_disk_and_checks_the_reread(self):
+        plan = m.build_plan(whole(), inventory(disk()))
+        calls = []
+        sess = self.sess()
+        with patch.object(m, 'open_anchor', return_value=FakeAnchor()), patch.object(m, 'verify_disk_handle'), \
+                patch.object(m.os, 'open', return_value=9), patch.object(m.os, 'close'), \
+                patch.object(m, 'fd_devt', return_value=(8, 0)), \
+                patch.object(m.fcntl, 'ioctl', side_effect=OSError(errno_busy(), 'busy')), \
+                patch.object(m, 'run', side_effect=lambda args, **k: calls.append(args)):
+            with self.assertRaises(m.PlanError) as caught:
+                m.write_whole_disk(plan, sess, lambda skip: None)
+        self.assertIn('refused the new partition table', str(caught.exception))
+        self.assertEqual(calls[0][:2], ['sfdisk', '--no-reread'])
+        self.assertTrue(sess.destructive)
+        self.assertEqual(len(calls), 1)
+
+    def test_dead_descriptor_stops_checked_runs(self):
+        sess = self.sess()
+        sess.anchors = [FakeAnchor(fail=2)]
+        calls = []
+        with patch.object(m, 'run', side_effect=lambda args, **k: calls.append(args)):
+            with self.assertRaises(m.DeviceGone):
+                m.checked_run(sess, ['mkfs.vfat', 'x'], sess.anchors)
+        self.assertEqual(len(calls), 1)
+        sess.anchors = [FakeAnchor(fail=1)]
+        calls.clear()
+        with patch.object(m, 'run', side_effect=lambda args, **k: calls.append(args)):
+            with self.assertRaises(m.DeviceGone):
+                m.checked_run(sess, ['mkfs.vfat', 'x'], sess.anchors)
         self.assertEqual(calls, [])
 
-    def test_prepared_handles_use_the_planned_geometry_of_both_partitions(self):
-        plan = m.build_plan(prepared(), inventory(windows_disk()))
-        expects = []
-        sess = m.Session(Path('/tmp'), False)
-        def verify(fd, seq, expect):
-            expects.append(expect)
-            if len(expects) == 3:
-                raise m.PlanError('stop here')
-        with patch.object(m.os, 'open', return_value=5), patch.object(m, 'verify_disk_handle'), \
-                patch.object(m, 'verify_partition_handle', side_effect=verify), \
-                patch.object(m, 'run'), patch.object(m, 'assert_not_busy'), patch.object(m, 'unique_uuid'), \
-                patch.object(m, 'blkid_probe', return_value={'UUID': 'AAAA-BBBB'}), patch.object(m, 'devt_path', return_value='/dev/x'):
-            with self.assertRaises(m.PlanError):
-                m.prepare_prepared(plan, lambda skip: None, [], sess)
-        self.assertEqual([(e['start'], e['size'], e['partuuid']) for e in expects[:2]],
-                         [(6531072, 100 * GB, 'partuuid-vda4'), (2048, 100 * 10**6, 'partuuid-vda1')])
+    def test_anchor_ioctls(self):
+        values = {m.BLKGETDISKSEQ: 7, m.BLKGETSIZE64: 1000, m.BLKSSZGET: 512, m.BLKROGET: 0}
+        def ioctl(fd, request, buffer, flag):
+            struct = __import__('struct')
+            fmt = '=Q' if request in (m.BLKGETDISKSEQ, m.BLKGETSIZE64) else '=i'
+            buffer[:] = struct.pack(fmt, values[request])
+        anchor = m.Anchor(3, 'disk', 7, 1000)
+        with patch.object(m.fcntl, 'ioctl', side_effect=ioctl):
+            anchor.check()
+            for change in ({m.BLKGETDISKSEQ: 8}, {m.BLKGETSIZE64: 999}, {m.BLKROGET: 1}):
+                saved = dict(values)
+                values.update(change)
+                with self.subTest(change), self.assertRaises(m.DeviceGone):
+                    anchor.check()
+                values.clear()
+                values.update(saved)
+        with patch.object(m.fcntl, 'ioctl', side_effect=OSError(19, 'No such device')):
+            with self.assertRaises(m.DeviceGone):
+                anchor.check()
+
+    def test_new_table_must_match_what_was_written(self):
+        good = {'label': 'gpt', 'id': 'dg', 'first': 2048, 'last': 10**8, 'extents': [
+            {'start': 2048, 'size': 2097152, 'uuid': 'e', 'type': m.ESP_TYPE},
+            {'start': 2099200, 'size': 5000000, 'uuid': 'r', 'type': m.LINUX_TYPE}]}
+        kids = [{'start': 2048, 'size': 2097152}, {'start': 2099200, 'size': 5000000}]
+        self.assertEqual(m.check_new_table(good, kids, 'DG', 'E', 'R'), [])
+        broken = {
+            'wrong id': {**good, 'id': 'other'},
+            'extra entry': {**good, 'extents': good['extents'] + [dict(good['extents'][0], uuid='x')]},
+            'esp start': {**good, 'extents': [dict(good['extents'][0], start=4096), good['extents'][1]]},
+            'esp type': {**good, 'extents': [dict(good['extents'][0], type=m.LINUX_TYPE), good['extents'][1]]},
+            'root gap': {**good, 'extents': [good['extents'][0], dict(good['extents'][1], start=3000000)]},
+            'root past the end': {**good, 'last': 100},
+        }
+        for name, table in broken.items():
+            with self.subTest(name):
+                self.assertTrue(m.check_new_table(table, kids, 'DG', 'E', 'R'))
+        self.assertTrue(m.check_new_table(good, kids[:1], 'DG', 'E', 'R'))
+        self.assertTrue(m.check_new_table(None, kids, 'DG', 'E', 'R'))
 
     def test_uuid_must_be_carried_by_exactly_one_device(self):
-        for listing, ok in (('AAAA-BBBB\nother\n', True), ('AAAA-BBBB\naaaa-bbbb\n', False), ('other\n', False)):
-            with patch.object(subprocess, 'run') as run:
-                run.return_value.returncode = 0
-                run.return_value.stdout = listing
-                if ok:
-                    m.unique_uuid('AAAA-BBBB')
-                else:
-                    with self.assertRaises(m.PlanError):
-                        m.unique_uuid('AAAA-BBBB')
+        with patch.object(m, 'uuid_owners', return_value=['8:2']), patch.object(m.os, 'stat') as stat_:
+            stat_.return_value.st_rdev = m.os.makedev(8, 2)
+            m.verify_uuid_binding('AAAA-BBBB', (8, 2))
+            stat_.return_value.st_rdev = m.os.makedev(8, 3)
+            with patch.object(m.time, 'sleep'), self.assertRaises(m.PlanError):
+                m.verify_uuid_binding('AAAA-BBBB', (8, 2))
+        for owners in ([], ['8:2', '8:9'], ['8:9']):
+            with self.subTest(owners), patch.object(m, 'uuid_owners', return_value=owners), self.assertRaises(m.PlanError):
+                m.verify_uuid_binding('AAAA-BBBB', (8, 2))
+
+    def test_mount_must_come_from_the_verified_device(self):
+        info = unittest.mock.Mock(st_mode=0o60660, st_rdev=m.os.makedev(8, 2))
+        line = '36 29 0:30 /@ /run/t rw,noatime - btrfs /dev/vda2 rw'
+        with patch.object(Path, 'read_text', return_value=line), patch.object(m.os, 'stat', return_value=info):
+            self.assertEqual(m.mount_source_devt('/run/t'), (8, 2))
+            m.verify_mount('/run/t', (8, 2))
+            with self.assertRaises(m.PlanError):
+                m.verify_mount('/run/t', (8, 3))
+            self.assertIsNone(m.mount_source_devt('/run/other'))
+
+    def test_dm_mapping_must_be_bound_to_the_verified_partition(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'dm/slaves').mkdir(parents=True)
+            (root / 'dm/dm').mkdir()
+            (root / 'dm/slaves/vda2').write_text('')
+            (root / 'dm/dm/uuid').write_text('CRYPT-LUKS2-aabbccdd-oninix-1234')
+            (root / 'dm/dm/name').write_text('oninix-1234')
+            sess = self.sess()
+            sess.luks_uuid, sess.mapping = 'aabbccdd', 'oninix-1234'
+            with patch.object(m, 'block_sysfs', side_effect=[root / 'dm', root / 'sda/vda2']), \
+                    patch.object(m.os.path, 'realpath', return_value='/sys/block/vda/vda2'):
+                m.verify_dm_mapping(sess, FakeAnchor(), 5)
+            (root / 'dm/dm/uuid').write_text('CRYPT-LUKS2-other-oninix-1234')
+            with patch.object(m, 'block_sysfs', side_effect=[root / 'dm', root / 'sda/vda2']), \
+                    patch.object(m.os.path, 'realpath', return_value='/sys/block/vda/vda2'), \
+                    self.assertRaises(m.PlanError):
+                m.verify_dm_mapping(sess, FakeAnchor(), 5)
+
+    def test_prepared_verifies_each_partition_against_its_own_disk(self):
+        d1 = disk('/dev/vda', diskseq=7, serial='A1', partitions=[
+            part('/dev/vda1', 100 * 10**6, 'vfat', 'SYSTEM', ESP, uuid='AAAA-BBBB', esp=dict(GOOD_ESP))])
+        d2 = disk('/dev/vdb', diskseq=9, serial='B2', partitions=[part('/dev/vdb1', 100 * GB, parent='/dev/vdb')])
+        plan = m.build_plan({'mode': 'prepared', 'root_partition': '/dev/vdb1', 'esp_partition': '/dev/vda1',
+                             'confirm_format_root': True}, inventory(d1, d2))
+        self.assertEqual(plan['target']['diskseq'], 9)
+        self.assertEqual(plan['esp_target']['diskseq'], 7)
+        self.assertEqual(plan['devices']['esp_disk'], '/dev/disk/by-diskseq/7')
+        self.assertEqual({entry['path'] for entry in plan['identity']['disks']}, {'/dev/vda', '/dev/vdb'})
+        self.assertIn('a different disk', plan['actions'][2]['text'])
+        seen = []
+        def fake_open(path, label, seq=None, size=None):
+            seen.append((path, seq))
+            return FakeAnchor(len(seen))
+        def verify_partition(fd, seq, expect):
+            seen.append(('partition', fd, seq))
+            if len([item for item in seen if item[0] == 'partition']) == 2:
+                raise m.PlanError('stop')
+        with patch.object(m, 'open_anchor', side_effect=fake_open), patch.object(m, 'verify_disk_handle'), \
+                patch.object(m, 'verify_partition_handle', side_effect=verify_partition):
+            with self.assertRaises(m.PlanError):
+                m.prepare_prepared(plan, self.sess(), lambda skip: None)
+        self.assertEqual(seen[0], ('/dev/disk/by-diskseq/9', 9))
+        self.assertEqual(seen[1], ('/dev/disk/by-diskseq/7', 7))
+        self.assertEqual([item for item in seen if item[0] == 'partition'][0][2], 9)
+        self.assertEqual([item for item in seen if item[0] == 'partition'][1][2], 7)
 
     def test_boot_loader_precheck(self):
-        sess = m.Session(Path('/tmp'), False)
-        sess.esp_uuid = 'AAAA-BBBB'
-        with patch.object(subprocess, 'run') as run, patch.object(m.os, 'statvfs') as statvfs:
+        sess = self.sess()
+        sess.esp_uuid, sess.esp_partuuid, sess.loader, sess.esp_devt = 'AAAA-BBBB', 'guid-1', 'OniNix-abcd1234', (8, 1)
+        with patch.object(m, 'verify_mount'), patch.object(subprocess, 'run') as run, patch.object(m.os, 'statvfs') as statvfs, \
+                patch.object(m, 'firmware_entries', return_value=[]):
             statvfs.return_value.f_bavail = 10**9
             statvfs.return_value.f_frsize = 4096
             outputs = ['/dev/vda1\n', 'AAAA-BBBB\n']
@@ -682,12 +1079,54 @@ class StageGuards(unittest.TestCase):
             with self.assertRaises(m.PlanError):
                 m.bootloader_precheck(sess)
             statvfs.return_value.f_bavail = 10**9
-            outputs[0] = 'tmpfs\n'
+            outputs[1] = 'OTHER\n'
             with self.assertRaises(m.PlanError):
                 m.bootloader_precheck(sess)
-            outputs[0], outputs[1] = '/dev/vda1\n', 'OTHER\n'
-            with self.assertRaises(m.PlanError):
+
+    def test_firmware_label_collision_on_another_esp_is_refused(self):
+        entries = [{'num': '0004', 'label': 'oninix-ABCD1234 (old)', 'partuuid': 'other', 'path': ''},
+                   {'num': '0005', 'label': 'Windows Boot Manager', 'partuuid': 'win', 'path': ''}]
+        bad = m.firmware_conflicts(entries, 'OniNix-abcd1234', 'guid-1')
+        self.assertEqual([entry['num'] for entry in bad], ['0004'])
+        self.assertEqual(m.firmware_conflicts([dict(entries[0], partuuid='guid-1')], 'OniNix-abcd1234', 'guid-1'), [])
+        sess = self.sess()
+        sess.esp_uuid, sess.esp_partuuid, sess.loader, sess.esp_devt = 'AAAA-BBBB', 'guid-1', 'OniNix-abcd1234', (8, 1)
+        with patch.object(m, 'verify_mount'), patch.object(subprocess, 'run') as run, patch.object(m.os, 'statvfs') as statvfs, \
+                patch.object(m, 'firmware_entries', return_value=entries):
+            statvfs.return_value.f_bavail = 10**9
+            statvfs.return_value.f_frsize = 4096
+            run.side_effect = lambda *a, **k: unittest.mock.Mock(stdout='/dev/vda1\n' if a[0][0] == 'findmnt' else 'AAAA-BBBB\n')
+            with self.assertRaises(m.PlanError) as caught:
                 m.bootloader_precheck(sess)
+        self.assertIn('Boot0004', str(caught.exception))
+
+    def test_efibootmgr_output_is_parsed(self):
+        text = ('BootCurrent: 0001\nBootOrder: 0005,0004\n'
+                'Boot0004* NixOS-boot-efi\tHD(1,GPT,8877dfc4-4b78-4f31-a34c-d1ec87856df2,0x800,0x1ff7df)/\\EFI\\NixOS-boot-efi\\grubx64.efi\n'
+                'Boot0005* OniNix-127440fb\tHD(1,GPT,66088d37-183e-4d84-a307-85f7853a6498,0x800,0x32000)/File(\\EFI\\OniNix-127440fb\\grubx64.efi)\n')
+        with patch.object(subprocess, 'run') as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = text
+            entries = m.firmware_entries()
+        self.assertEqual([(entry['num'], entry['label'], entry['partuuid'][:8]) for entry in entries],
+                         [('0004', 'NixOS-boot-efi', '8877dfc4'), ('0005', 'OniNix-127440fb', '66088d37')])
+
+    def test_session_mounts_and_record_are_verified_before_the_boot_loader(self):
+        sess = self.sess()
+        sess.root_uuid, sess.esp_uuid, sess.root_devt, sess.esp_devt, sess.esp_mount = 'r', 'e', (8, 2), (8, 1), '/boot/efi'
+        with patch.object(m, 'verify_mount') as verify, patch.object(m, 'read_record', return_value=sess.identity()):
+            m.verify_session_mounts(sess)
+        self.assertEqual(verify.call_count, 3)
+        with patch.object(m, 'verify_mount'), patch.object(m, 'read_record', return_value=dict(sess.identity(), root_uuid='x')):
+            with self.assertRaises(m.PlanError):
+                m.verify_session_mounts(sess)
+        with patch.object(m, 'verify_mount', side_effect=m.PlanError('foreign')), patch.object(m, 'read_record', return_value=sess.identity()):
+            with self.assertRaises(m.PlanError):
+                m.verify_session_mounts(sess)
+
+
+def errno_busy():
+    return 16
 
 
 class BootloaderRecovery(unittest.TestCase):
@@ -700,7 +1139,7 @@ class BootloaderRecovery(unittest.TestCase):
         plan, answers = self.make()
         with tempfile.TemporaryDirectory() as folder, patch.object(m, 'wait_for_network'), \
                 patch.object(m, 'read_inventory', return_value=inventory(disk())), \
-                patch.object(m.tempfile, 'mkdtemp', return_value=folder + '/t'), patch.object(m, 'install_to', side_effect=side_effect), \
+                patch.object(m, 'make_target', return_value=Path(folder) / 't'), patch.object(m, 'work_directory', return_value=FakeWork()), patch.object(m, 'install_to', side_effect=side_effect), \
                 patch.object(m, 'release_target') as release:
             Path(folder, 't').mkdir()
             try:
@@ -721,10 +1160,10 @@ class BootloaderRecovery(unittest.TestCase):
 
     def test_run_bootloader_wraps_failures(self):
         sess = m.Session(Path('/t'), False)
-        with patch.object(m, 'bootloader_precheck', side_effect=m.PlanError('full')):
+        with patch.object(m, 'verify_session_mounts'), patch.object(m, 'bootloader_precheck', side_effect=m.PlanError('full')):
             with self.assertRaises(m.BootloaderFailed):
                 m.run_bootloader(sess)
-        with patch.object(m, 'bootloader_precheck'), patch.object(m, 'install_bootloader',
+        with patch.object(m, 'verify_session_mounts'), patch.object(m, 'bootloader_precheck'), patch.object(m, 'install_bootloader',
                                                                   side_effect=subprocess.CalledProcessError(1, ['nixos-enter'])):
             with self.assertRaises(m.BootloaderFailed) as caught:
                 m.run_bootloader(sess)
@@ -825,7 +1264,7 @@ class Settings(unittest.TestCase):
         plan = m.build_plan(prepared(), inventory(windows_disk()))
         text = m.settings(self.ANSWERS, plan)
         for line in ('boot.loader.efi.efiSysMountPoint = "/boot/efi";', 'boot.loader.grub.useOSProber = true;',
-                     'boot.loader.efi.canTouchEfiVariables = true;', 'boot.loader.grub.efiInstallAsRemovable = false;'):
+                     'boot.loader.efi.canTouchEfiVariables = false;', 'boot.loader.grub.efiInstallAsRemovable = false;'):
             self.assertIn(line, text)
         self.parse(text)
 
@@ -930,15 +1369,18 @@ class Backend(unittest.TestCase):
         luks.write_text('goodpass\n')
         m.load_secrets(answers)
         self.assertEqual((answers['password'], answers['luks']), ('pass1234', 'goodpass'))
+        self.assertTrue(password.exists() and luks.exists())
+        m.delete_secrets(answers)
         self.assertFalse(password.exists())
         self.assertFalse(luks.exists())
 
     def test_failed_cleanup_is_reported(self):
         password = self.secret('pass1234\n', name='pw')
         answers = {'password_file': str(password), 'encrypt': False}
+        m.load_secrets(answers)
         with patch.object(m, 'delete_secret', return_value='Could not delete secret file x: busy.'), \
                 patch('builtins.print') as printed:
-            m.load_secrets(answers)
+            m.delete_secrets(answers)
         self.assertIn('Could not delete', printed.call_args[0][0])
 
     def test_secret_rules(self):
@@ -992,7 +1434,7 @@ class Backend(unittest.TestCase):
         with patch.object(m, 'known_timezones', return_value={'UTC'}), patch.object(m.pwd, 'getpwall', return_value=[]):
             loaded = m.load_answers(path)
         self.assertEqual(loaded['password'], 'pass1234')
-        self.assertFalse(password.exists())
+        self.assertTrue(password.exists())
 
     def test_plan_errors_are_json(self):
         path = self.root / 'a.json'

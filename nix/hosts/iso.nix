@@ -70,6 +70,23 @@ in
 
   boot.supportedFilesystems.zfs = lib.mkForce false;
 
+  boot.initrd.systemd.services.oninix-boot-source = {
+    description = "Record the live boot medium";
+    requiredBy = [ "initrd.target" ];
+    before = [ "copytoram.service" "initrd-switch-root.target" ];
+    unitConfig.RequiresMountsFor = "/sysroot/iso";
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+    };
+    path = [ pkgs.coreutils config.boot.initrd.systemd.package.util-linux ];
+    script = ''
+      source=$(findmnt -n -o SOURCE --target /sysroot/iso)
+      mkdir -p /sysroot/var/lib
+      readlink -f "$source" > /sysroot/var/lib/oninix-boot-source || echo "$source" > /sysroot/var/lib/oninix-boot-source
+    '';
+  };
+
   system.installer.channel.enable = false;
   documentation.enable = lib.mkForce false;
   documentation.nixos.enable = lib.mkForce false;
