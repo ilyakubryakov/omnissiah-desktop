@@ -15,6 +15,7 @@ in
     ./game-defer.nix
     ./voice.nix
     ./spirit.nix
+    ./agents.nix
     ./titlebars.nix
     ./live-wallpapers.nix
     ./laptop-power.nix

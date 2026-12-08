@@ -1,8 +1,9 @@
-{ lib, runCommand, nodejs, python3, lua5_4, nix, bash, qt6, ruff, shellcheck, ffmpeg-headless, quickshell, util-linux, tzdata }:
+{ lib, runCommand, callPackage, nodejs, python3, lua5_4, nix, bash, qt6, ruff, shellcheck, ffmpeg-headless, quickshell, util-linux, tzdata }:
 let
   src = lib.cleanSource ../.;
+  fleetwright = callPackage ./pkgs/fleetwright.nix { };
 in
-runCommand "oninix-checks" { nativeBuildInputs = [ nodejs python3 lua5_4 nix bash qt6.qtdeclarative ruff shellcheck ffmpeg-headless quickshell util-linux ]; } ''
+runCommand "oninix-checks" { nativeBuildInputs = [ fleetwright nodejs python3 lua5_4 nix bash qt6.qtdeclarative ruff shellcheck ffmpeg-headless quickshell util-linux ]; } ''
   cp -r ${src} repo
   chmod -R u+w repo
   cd repo
@@ -13,6 +14,21 @@ runCommand "oninix-checks" { nativeBuildInputs = [ nodejs python3 lua5_4 nix bas
   done
   python3 -IB nix/tests/test_desktop_scripts.py
   HOME=$TMPDIR python3 -IB nix/tests/test_core_hypr.py
+  HOME=$TMPDIR python3 -IB nix/tests/test_agents.py
+  for tool in agent fleet-search agent-ledger agent-budget agent-docs-check agent-drift agent-plan agent-ask agent-task agent-evals agent-smoke agent-review; do
+    HOME=$TMPDIR "$tool" --help > /dev/null
+  done
+  python3 -I -m py_compile nix/agents/oninix-agents
+  ruff check --isolated --select E9,F --no-cache nix/agents/oninix-agents
+  seed_home=$TMPDIR/agents-home
+  mkdir -p "$seed_home"
+  env -i PATH="$PATH" HOME="$seed_home" \
+    ONINIX_AGENTS_VAULT_TEMPLATE=${fleetwright}/share/fleetwright/templates/vault \
+    ONINIX_AGENTS_SUBAGENTS=${fleetwright}/share/fleetwright/templates/subagents \
+    python3 -I nix/agents/oninix-agents seed
+  env -i PATH="$PATH" HOME="$seed_home" fleet-search index > /dev/null
+  env -i PATH="$PATH" HOME="$seed_home" fleet-search query 'project map' --no-save --source vault | grep -q 'Project Map.md'
+  env -i PATH="$PATH" HOME="$seed_home" agent-docs-check "$seed_home/Vault" | grep -q clean
   for test in nix/tests/*.test.lua; do
     HOME=$TMPDIR lua "$test"
   done

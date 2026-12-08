@@ -127,7 +127,9 @@ let
   scrub = config.services.btrfs.autoScrub;
   scrubUnits = lib.optionals scrub.enable (map (fs: "btrfs-scrub@${utils.escapeSystemdPath fs}") scrub.fileSystems);
   systemQueue = queue "system" systemState systemGame (scheduled ++ scrubUnits);
-  userQueue = queue "user" userState "${gameActive}" [ "oninix-update-check" ];
+  agentJobs = lib.optionals cfg.agents.enable [ "fleetwright-ledger" "fleetwright-search" ];
+  userJobs = [ "oninix-update-check" ] ++ agentJobs;
+  userQueue = queue "user" userState "${gameActive}" userJobs;
 in
 lib.mkIf cfg.enable {
   systemd.services = lib.genAttrs scheduled (name: {
@@ -148,11 +150,14 @@ lib.mkIf cfg.enable {
   systemd.paths.oninix-game-catch-up = systemQueue.path;
   systemd.timers.oninix-game-catch-up = systemQueue.timer;
 
-  systemd.user.services.oninix-update-check.serviceConfig = {
-    ExecCondition = userQueue.condition "oninix-update-check";
-    ExecStopPost = userQueue.result "oninix-update-check";
+  systemd.user.services = lib.genAttrs userJobs (name: {
+    serviceConfig = {
+      ExecCondition = userQueue.condition name;
+      ExecStopPost = userQueue.result name;
+    };
+  }) // {
+    oninix-game-catch-up = userQueue.service;
   };
-  systemd.user.services.oninix-game-catch-up = userQueue.service;
   systemd.user.paths.oninix-game-catch-up = userQueue.path // { wantedBy = [ "default.target" ]; };
   systemd.user.timers.oninix-game-catch-up = userQueue.timer;
 }
