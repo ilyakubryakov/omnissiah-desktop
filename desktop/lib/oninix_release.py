@@ -60,20 +60,40 @@ def load(path):
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
-def load_source(root):
+VALID, ABSENT, UNREADABLE = 'valid', 'absent', 'unreadable'
+
+def read_source(root):
     try:
         directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except OSError:
+        return UNREADABLE, None
+    try:
         try:
             folder = os.open(Path(SOURCE_RELEASE).parent.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
                              dir_fd=directory)
+        except FileNotFoundError:
+            return ABSENT, None
+        except OSError:
+            return UNREADABLE, None
+        try:
             try:
-                return parse(read_regular(Path(SOURCE_RELEASE).name, dir_fd=folder).decode('utf-8'))
-            finally:
-                os.close(folder)
+                data = read_regular(Path(SOURCE_RELEASE).name, dir_fd=folder)
+            except FileNotFoundError:
+                return ABSENT, None
+            except OSError:
+                return UNREADABLE, None
+            try:
+                return VALID, parse(data.decode('utf-8'))
+            except (ValueError, KeyError, TypeError, AttributeError):
+                return UNREADABLE, None
         finally:
-            os.close(directory)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return None
+            os.close(folder)
+    finally:
+        os.close(directory)
+
+def load_source(root):
+    state, releases = read_source(root)
+    return releases
 
 def newest(releases):
     return releases[0] if releases else None

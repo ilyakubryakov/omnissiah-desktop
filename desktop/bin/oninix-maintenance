@@ -96,6 +96,7 @@ def flake_ref(locked):
     raise ValueError('Unsupported update source')
 
 UNREADABLE = object()
+ABSENT = object()
 
 def source_releases(locked, offline=False):
     try:
@@ -105,36 +106,39 @@ def source_releases(locked, offline=False):
         data = json.loads(result.stdout)
         if locked.get('narHash') and data.get('hash') != locked['narHash']:
             return UNREADABLE
-        return release.load_source(data['storePath'])
+        state, releases = release.read_source(data['storePath'])
+        return releases if state == release.VALID else ABSENT if state == release.ABSENT else UNREADABLE
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         return UNREADABLE
 
 def installed_releases(locked):
     return release.installed_releases(Path(os.environ.get('ONINIX_RELEASE_FILE', release.ETC_RELEASE))) \
-        or (lambda found: None if found is UNREADABLE else found)(source_releases(locked, offline=True))
+        or (lambda found: found if isinstance(found, list) else None)(source_releases(locked, offline=True))
 
-def describe_release(locked, latest, newer):
+def describe_release(locked, latest, newer, compare=False):
     installed_all = installed_releases(locked)
     installed = release.newest(installed_all)
     installed_version = installed['version'] if installed else None
-    candidate = None
-    candidate_all = None
-    unreadable = False
-    if newer:
-        candidate_all = source_releases(latest)
-        unreadable = candidate_all is UNREADABLE
-        candidate_all = None if unreadable else candidate_all
-        candidate = release.newest(candidate_all)
+    target = latest if newer else locked
+    outcome = None
+    if newer or compare:
+        outcome = source_releases(target)
+        outcome = ABSENT if outcome is None else outcome
+    candidate_all = outcome if isinstance(outcome, list) else None
+    candidate = release.newest(candidate_all)
     candidate_version = candidate['version'] if candidate else None
-    unreadable = newer and unreadable
+    gate = None
+    if outcome is not None and installed_version:
+        if outcome is UNREADABLE:
+            gate = 'unreadable'
+        elif candidate_all is None or release.version_key(candidate_version) < release.version_key(installed_version):
+            gate = 'older'
     value = {'installed': installed_version, 'installedDate': installed['date'] if installed else None,
              'candidate': candidate_version, 'candidateDate': candidate['date'] if candidate else None,
-             'lines': release.lines_since(candidate_all, installed_version) if newer else []}
-    older = bool(newer and not unreadable and installed_version and (
-        candidate_all is None or (candidate_version and release.version_key(candidate_version) < release.version_key(installed_version))))
-    value['older'] = older
-    if newer:
-        value['headline'] = release.headline(installed_version, candidate_version, revision(locked), revision(latest))
+             'lines': release.lines_since(candidate_all, installed_version) if newer else [], 'gate': gate,
+             'older': gate == 'older'}
+    if newer or gate:
+        value['headline'] = release.headline(installed_version, candidate_version, revision(locked), revision(target))
     else:
         value['headline'] = 'OniNix ' + (installed_version or release.LEGACY)
     return value
@@ -145,6 +149,10 @@ def assess(item, now):
                 'blocker': '', 'unreachable': [item['name']], 'nixpkgsAgeDays': None}
     locked_at = item.get('lockedAt')
     age = max(0, int((now - locked_at) / DAY)) if locked_at and locked_at > 0 else None
+    if item['status'] == 'uninspectable':
+        return {'level': 'uninspectable', 'count': 0, 'reasons': [],
+                'summary': 'The configured source could not be inspected, so it is not known whether it is older than this system.',
+                'blocker': '', 'unreachable': [], 'nixpkgsAgeDays': None}
     if item['status'] == 'older':
         return {'level': 'older', 'count': 0, 'reasons': [],
                 'summary': 'The configured source is older than this system and is not offered as an update.',
@@ -178,12 +186,14 @@ def check():
             config = 'same' if LAYER_PROFILE or source != 'applied' else system.configuration_state(FLAKE)
             unapplied = not newer and (source == 'pending' or config == 'differs')
             unverified = not newer and not unapplied and (source == 'unknown' or config == 'unknown')
-            info = describe_release(locked, latest, newer)
-            status = 'older' if newer and info['older'] else 'available' if newer or unapplied else 'unverified' if unverified else 'current'
+            info = describe_release(locked, latest, newer, not newer and source != 'applied')
+            status = ('older' if info['gate'] == 'older' else 'uninspectable' if info['gate'] == 'unreadable' else
+                      'available' if newer or unapplied else 'unverified' if unverified else 'current')
             item = {'name': 'OniNix', 'kind': 'release', 'status': status,
                     'current': current[:12], 'latest': candidate[:12], 'latestRev': consent_token(latest),
                     'lockedAt': locked.get('lastModified') or None, 'release': info,
                     'detail': info['headline'] + (' · The configured source is older than this system; it is not offered as an update' if status == 'older' else
+                                                  ' · The configured source could not be inspected, so its release is unknown' if status == 'uninspectable' else
                                                   ' · The running system was not built from this release or this configuration' if unapplied else
                                                   ' · Cannot tell whether the running system matches /etc/nixos; rebuild to be sure' if unverified else
                                                   ' · No newer release' if not newer else '')}
@@ -246,7 +256,7 @@ def launch():
 def plan_update(locked, candidate_file):
     latest = oninix_input(candidate_file)['locked']
     newer = changed(locked, latest)
-    info = describe_release(locked, latest, newer)
+    info = describe_release(locked, latest, newer, not newer and not LAYER_PROFILE and system.source_state(locked) != 'applied')
     return {'newer': newer, 'latest': consent_token(latest), 'current': revision(locked), 'info': info}
 
 def show_plan(plan):
@@ -256,14 +266,19 @@ def show_plan(plan):
         print('  - ' + line, flush=True)
 
 def confirm_plan(plan, expect, assume_yes, allow_older=False):
-    older = plan['info'].get('older')
-    if older:
+    gate = plan['info'].get('gate')
+    if gate == 'older':
         print('This goes back to an older release: ' + plan['info']['headline'] + '. The configured source is older than this system.', flush=True)
         if not allow_older:
             raise RuntimeError('Nothing was changed. To go back to the older release on purpose, run: '
                                'sudo oninix-maintenance apply-system /etc/nixos --allow-older')
         if assume_yes:
             raise RuntimeError('Going back to an older release needs your answer at the terminal, so --yes is not accepted.')
+    elif gate == 'unreadable':
+        print('The release of the configured source could not be checked, so I cannot rule out that this goes back to an older release.', flush=True)
+        if assume_yes:
+            raise RuntimeError('Nothing was changed. The release of the source could not be checked, so --yes is not accepted; '
+                               'run the update at a terminal and answer the question.')
     if expect and expect != plan['latest']:
         print(f'The upstream release changed since the last check (it showed {expect[:12]}, it is now {plan["latest"][:12]}).',
               flush=True)
@@ -273,8 +288,11 @@ def confirm_plan(plan, expect, assume_yes, allow_older=False):
         if not expect:
             raise RuntimeError('--yes needs --expect with the revision you reviewed.')
         return True
+    question = ('Go back to the older release?' if gate == 'older' else
+                'The release of this source could not be checked. Build and switch anyway?' if gate == 'unreadable' else
+                'Build and switch to this release?')
     try:
-        return system.confirm('Go back to the older release?' if older else 'Build and switch to this release?')
+        return system.confirm(question)
     except system.CannotAsk as error:
         raise RuntimeError(str(error)) from None
 

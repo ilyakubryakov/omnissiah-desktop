@@ -71,8 +71,11 @@ class Refusal(RuntimeError):
         super().__init__(message)
         self.code = code
 
+def visible_terminal():
+    return all(getattr(stream, 'isatty', lambda: False)() for stream in (sys.stdin, sys.stdout, sys.stderr))
+
 def confirm(prompt, ask=None):
-    if not sys.stdin.isatty():
+    if not visible_terminal():
         raise CannotAsk('I could not ask for confirmation on this terminal; run it in a terminal window. Nothing was changed.')
     try:
         answer = (ask or input)(prompt + ' [y/N] ')
