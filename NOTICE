@@ -12,6 +12,8 @@ The Tesla Day and Night palettes are inspired by the car UI. They contain my col
 
 OniNix is an unofficial fan project. Warhammer 40,000, Adeptus Mechanicus, Dark Angels, Black Legion and the Omnissiah are trademarks of Games Workshop Limited. This project is not made, endorsed or supported by Games Workshop. The Mechanicus mark and the wallpapers in desktop/themes/wallpapers depict this setting. The artwork is outside the code license. Its attribution and redistribution rights are pending verification before publication.
 
+The agent harness is Fleetwright (https://github.com/ilyakubryakov/fleetwright), under MIT, packaged by nix/pkgs/fleetwright.nix. Its notice is in the package at share/fleetwright/LICENSE. Its note templates are copied to a new notes vault.
+
 I also took ideas from Sweeteh (https://github.com/Aarav2709/Sweeteh) and the Linux desktop community.
 
 NixOS, Nixpkgs, Hyprland, Quickshell, Qt, GTK, KDE tools, whisper.cpp and the Whisper models, Papirus, the fonts and every other program are separate projects with their own licenses. Nix installs them from their upstream sources. Their licenses do not change because this desktop uses them.

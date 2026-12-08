@@ -37,6 +37,18 @@ I read the diff before I apply. You should too: a NixOS config can change anythi
 
 I wanted a way to ask for a change, read what it would do and keep a way back.
 
+## Agents and the harness
+
+With the AI set, an installed OniNix is ready for coding agents without setup. Claude Code and Codex come with instructions that explain this system: it is a NixOS flake in `/etc/nixos`, `settings.nix` is the file to change, build and read the diff before you switch, and `nixos-rebuild switch --rollback` takes you back. They also know the `oninix.*` options and the `oninix-*` tools.
+
+The instructions live in the system, so an OniNix update updates them. Claude Code reads `/etc/claude-code/CLAUDE.md` and two skills from `/etc/claude-code/.claude/skills`. Codex reads a short pointer from `/etc/codex/config.toml`. The longer pages (options, safe changes, tools, workflow) are in `/etc/oninix/agents`, and agents open them only when they need them. Your own `~/.claude` and `~/.codex` files stay yours.
+
+The harness is [Fleetwright](https://github.com/ilyakubryakov/fleetwright), packaged by OniNix. Open a terminal in a project and run `agent` to start Claude Code or Codex in a tmux session you can leave and come back to. `fleet-search` finds earlier decisions in your notes, `agent-ledger` shows where tokens went, and `agent-review` asks the other agent to check a change. Two user timers refresh the search index and the ledger every hour, and they wait while Game mode is on.
+
+At first login OniNix creates `~/Vault` with Fleetwright's starter notes and `~/.config/fleetwright/config.toml`, only if they don't exist. It never overwrites them. Control Station → Agents shows whether the harness and the instructions are in place. `oninix.agents.enable` turns the whole thing on or off on its own, and `oninix.agents.vaultPath` moves the notes.
+
+Machines installed before this release don't have `AGENTS.md` and `CLAUDE.md` in `/etc/nixos`, and OniNix doesn't write there by itself. Run `sudo oninix-agents config-docs` to add them.
+
 ## Voice
 
 Hold **Right Alt** in a text field, speak, let go. The text lands where your cursor is. Whisper runs on your machine, the audio doesn't go anywhere.
@@ -266,6 +278,7 @@ The video below was added locally as a video project. Installed video projects p
 | `nix/installer/` | The disk installer |
 | `nix/layer/`, `oninix-install` | The desktop layer and its distro installer |
 | `nix/template/` | The machine flake the installer writes |
+| `nix/agents/` | Instructions for coding agents and the per-user seed tool |
 | `desktop/hypr/` | Hyprland, in Lua |
 | `desktop/quickshell/` | Panels, Control Station, Notebook |
 | `desktop/bin/`, `desktop/lib/` | The `oninix-*` commands |
