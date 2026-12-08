@@ -298,7 +298,8 @@ class DigestBinding(unittest.TestCase):
                        laptop=False, features=[], virt='', wired_profiles=[], password='abcd', luks='')
         inv = inventory(disk())
         with patch.object(m, 'load_answers', return_value=answers), patch.object(m, 'read_inventory', return_value=inv), \
-                patch.object(m, 'load_secrets') as secrets_read, patch.object(m, 'execute') as execute, patch('builtins.print'):
+                patch.object(m, 'load_secrets') as secrets_read, patch.object(m, 'wait_for_network'), \
+                patch.object(m, 'execute') as execute, patch('builtins.print'):
             for digest in (None, '', 'abc', 'g' * 64, '0' * 64):
                 with self.subTest(digest), self.assertRaises(SystemExit):
                     m.backend_apply('x.json', digest)
