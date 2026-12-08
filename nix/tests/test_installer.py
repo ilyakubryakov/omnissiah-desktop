@@ -821,7 +821,7 @@ class InstallRecord(unittest.TestCase):
                 with self.assertRaises(m.PlanError) as caught:
                     m.repair_boot(good)
                 self.assertIn('record', str(caught.exception))
-                self.assertEqual(runner.call_args_list[0][0][0], ['mount', '-o', 'ro,nologreplay,subvol=@', '/dev/block/8:2', folder])
+                self.assertEqual(runner.call_args_list[0][0][0], ['mount', '-o', 'ro,rescue=nologreplay,subvol=@', '/dev/block/8:2', folder])
                 self.assertEqual(runner.call_args_list[1][0][0][0], 'umount')
                 release.assert_called_once()
                 self.assertFalse(any('compress' in ' '.join(call[0][0]) for call in runner.call_args_list))
@@ -1758,7 +1758,7 @@ class RoundFour(unittest.TestCase):
             with self.assertRaises(m.PlanError) as caught:
                 m.repair_boot(good)
         self.assertIn('do not match the install record', str(caught.exception))
-        self.assertEqual(calls[0][:3], ['mount', '-o', 'ro,nologreplay,subvol=@'])
+        self.assertEqual(calls[0][:3], ['mount', '-o', 'ro,rescue=nologreplay,subvol=@'])
         self.assertEqual(calls[1][0], 'umount')
         self.assertEqual(len(calls), 2)
         anchors.assert_not_called()

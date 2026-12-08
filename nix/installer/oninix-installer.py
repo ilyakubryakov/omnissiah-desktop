@@ -2006,10 +2006,10 @@ def repair_boot(root_uuid):
     sess.root_uuid, sess.root_dev, sess.root_devt = root_uuid.lower(), node, (major, minor)
     try:
         try:
-            run(['mount', '-o', 'ro,nologreplay,subvol=@', node, str(sess.target)])
+            run(['mount', '-o', 'ro,rescue=nologreplay,subvol=@', node, str(sess.target)])
         except subprocess.CalledProcessError:
-            raise PlanError('This btrfs filesystem has no @ subvolume, so it is not an OniNix root and carries no '
-                            'install record. It was not written to.')
+            raise PlanError('This btrfs filesystem has no @ subvolume or could not be mounted read-only without '
+                            'replaying its log, so it is not accepted as an OniNix root. It was not written to.')
         record = read_record(sess.target)
         run(['umount', str(sess.target)])
         if (not isinstance(record, dict) or any(key not in record for key in RECORD_KEYS) or record['version'] != 1
