@@ -13,6 +13,9 @@ HOME = Path.home()
 STATE_HOME = Path(os.environ.get('XDG_STATE_HOME') or HOME / '.local/state')
 STATE_FILE = STATE_HOME / 'oninix/agents-seed.json'
 CONFIG_DOCS = Path('@configDocs@')
+FLEETWRIGHT_LIB = '@fleetwrightLib@'
+TEMP_PREFIX = '.oninix-agents-tmp-'
+SEEDING_MARK = '.oninix-agents-seeding'
 DOCS_TARGET = '/etc/nixos'
 DOC_NAMES = ('AGENTS.md', 'CLAUDE.md')
 EXCLUSIVE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -51,7 +54,7 @@ class SeedError(Exception):
 
 
 def publish(dir_fd, name, data, mode):
-    temp = f'.{name}.{os.getpid()}.tmp'
+    temp = f'{TEMP_PREFIX}{name}.{os.getpid()}'
     fd = os.open(temp, EXCLUSIVE, mode, dir_fd=dir_fd)
     try:
         try:
@@ -105,17 +108,17 @@ def copy_missing(origin, destination):
 
 def check_config():
     try:
-        return tomllib.loads(config_file().read_text())
+        data = tomllib.loads(config_file().read_text())
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as error:
         raise SeedError(f'invalid Fleetwright config {config_file()}: {error}')
+    if 'vault_path' in data and not (isinstance(data['vault_path'], str) and data['vault_path']):
+        raise SeedError(f'invalid Fleetwright config {config_file()}: vault_path must be a non-empty string')
+    return data
 
 
-def effective_vault():
-    lib = os.environ.get('ONINIX_AGENTS_FLEETWRIGHT_LIB')
-    if not lib:
-        raise SeedError('ONINIX_AGENTS_FLEETWRIGHT_LIB is not set')
+def effective_vault(lib=FLEETWRIGHT_LIB):
     sys.path.insert(0, lib)
     from fleetwright import config
     return config.vault_path()
@@ -129,13 +132,29 @@ def seed_config(vault):
     return 'created' if create(path, f'vault_path = {toml_string(vault)}\n', 0o600) else 'kept'
 
 
+def clean_temporary(root):
+    for item in root.rglob(TEMP_PREFIX + '*'):
+        if item.is_file() and not item.is_symlink():
+            item.unlink()
+
+
+def has_content(root):
+    return any(not item.name.startswith(TEMP_PREFIX) and item.name != SEEDING_MARK for item in root.iterdir())
+
+
 def seed_vault(_vault):
     check_config()
     root = effective_vault()
-    if root.exists() and any(root.iterdir()):
+    mark = root / SEEDING_MARK
+    resuming = mark.is_file() and not mark.is_symlink()
+    if root.is_dir():
+        clean_temporary(root)
+    if not resuming and root.exists() and has_content(root):
         return 'kept'
     root.mkdir(parents=True, exist_ok=True)
+    create(mark, '')
     copy_missing(source('ONINIX_AGENTS_VAULT_TEMPLATE'), root)
+    mark.unlink()
     return 'created'
 
 
