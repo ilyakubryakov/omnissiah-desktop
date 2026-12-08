@@ -1229,8 +1229,11 @@ def check_filesystem(fd, uuid_value, fstype):
         raise PlanError(f'The device does not carry the {fstype} filesystem {uuid_value} that was just created.')
 
 def device_names():
-    return sorted(entry.name for entry in Path('/sys/class/block').iterdir()
-                  if not entry.name.startswith(('loop', 'ram', 'zram', 'sr')))
+    try:
+        return sorted(entry.name for entry in Path('/sys/class/block').iterdir()
+                      if not entry.name.startswith(('loop', 'ram', 'zram', 'sr')))
+    except OSError:
+        return []
 
 def uuid_owners(value):
     owners = []

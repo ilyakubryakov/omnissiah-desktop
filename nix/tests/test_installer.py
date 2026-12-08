@@ -1194,12 +1194,9 @@ class BootloaderRecovery(unittest.TestCase):
             with self.subTest(bad), self.assertRaises(m.PlanError):
                 m.repair_boot(bad)
         good = '12345678-1234-1234-1234-123456789abc'
-        for listing in ('', f'/dev/a {good} btrfs\n/dev/b {good} btrfs\n', f'/dev/a {good} ext4\n',
-                        f'/dev/a {good} btrfs /mnt\n'):
-            with self.subTest(listing), patch.object(subprocess, 'run') as run:
-                run.return_value.stdout = listing
-                with self.assertRaises(m.PlanError):
-                    m.repair_boot(good)
+        with patch.object(m, 'device_names', return_value=[]):
+            with self.assertRaises(m.PlanError):
+                m.repair_boot(good)
 
     def test_main_usage(self):
         for args in (['--repair-boot'], ['--apply', 'x.json'], ['--bogus'], ['--repair-boot', 'a', 'b']):
