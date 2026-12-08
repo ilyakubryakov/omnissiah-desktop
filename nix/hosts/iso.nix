@@ -12,6 +12,37 @@ let
     icon = "system-software-install";
     categories = [ "System" ];
   };
+  partitionTools = with pkgs; [
+    gparted ntfs3g exfatprogs dosfstools btrfs-progs e2fsprogs xfsprogs f2fs-tools mtools hdparm util-linux parted
+  ];
+  partitionEditor = pkgs.writeShellApplication {
+    name = "oninix-gparted";
+    runtimeInputs = partitionTools ++ [ pkgs.coreutils ];
+    text = ''
+      if [ "$(id -u)" -ne 0 ]; then
+        exec /run/wrappers/bin/sudo --preserve-env=WAYLAND_DISPLAY,DISPLAY,XDG_RUNTIME_DIR,XAUTHORITY -- "$0" "$@"
+      fi
+      runtime=''${XDG_RUNTIME_DIR:-}
+      if [ -z "$runtime" ] || [ "$runtime" = /run/user/0 ]; then
+        runtime=/run/user/''${SUDO_UID:-1000}
+      fi
+      export XDG_RUNTIME_DIR=$runtime
+      if [ -z "''${WAYLAND_DISPLAY:-}" ]; then
+        WAYLAND_DISPLAY=$(basename "$(find "$runtime" -maxdepth 1 -name 'wayland-*' ! -name '*.lock' -print -quit)")
+        export WAYLAND_DISPLAY
+      fi
+      export GDK_BACKEND=wayland,x11 GSETTINGS_BACKEND=memory NO_AT_BRIDGE=1
+      exec gparted "$@"
+    '';
+  };
+  partitionEditorEntry = pkgs.makeDesktopItem {
+    name = "oninix-gparted";
+    desktopName = "GParted";
+    comment = "Partition editor for preparing OniNix next to another system";
+    exec = "oninix-gparted";
+    icon = "gparted";
+    categories = [ "System" ];
+  };
 in
 {
   imports = [ "${modulesPath}/installer/cd-dvd/installation-cd-base.nix" ];
@@ -29,7 +60,7 @@ in
   services.displayManager.autoLogin.user = "nixos";
   services.udisks2.enable = true;
 
-  environment.systemPackages = [ installerEntry installer ];
+  environment.systemPackages = [ installerEntry installer partitionEditor partitionEditorEntry ] ++ partitionTools;
 
   image.baseName = lib.mkForce "oninix-${config.system.nixos.label}-${pkgs.stdenv.hostPlatform.system}";
   isoImage = {
