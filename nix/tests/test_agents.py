@@ -1,3 +1,4 @@
+import hashlib
 import importlib.machinery
 import importlib.util
 import json
@@ -19,6 +20,15 @@ from oninix_desktop import agents as desktop_agents
 TOOL = ROOT / 'nix/agents/oninix-agents'
 SHIPPED = [*sorted((ROOT / 'nix/agents').rglob('*.md')), ROOT / 'nix/template/AGENTS.md', ROOT / 'nix/template/CLAUDE.md']
 FORBIDDEN = ('/home/',)
+FORBIDDEN_WORDS = frozenset((
+    '338c6715466254eb',
+    '5ce320dbb52ea769',
+    '61f81855ff055930',
+    '8be0b5445fca6eb1',
+    'a1ce7a1b010b368f',
+    'c19617e6ad67d9f6',
+    'f94f71f41e59a99b',
+))
 PUBLIC_URL = 'github.com/ilyakubryakov/fleetwright'
 MAX_ALWAYS_LOADED = 4000
 APPLY_TOKEN = 'ONINIX_APPLY_STEP'
@@ -311,6 +321,8 @@ class ShippedInstructions(unittest.TestCase):
             for word in FORBIDDEN:
                 self.assertIsNone(re.search(r'(?<![a-z])' + re.escape(word) + r'(?![a-z])' if word.isalpha() else re.escape(word), lowered),
                                   f'{file} mentions {word}')
+            for word in set(re.findall(r'[a-z0-9]+', lowered.replace(PUBLIC_URL, ''))):
+                self.assertNotIn(hashlib.sha256(word.encode()).hexdigest()[:16], FORBIDDEN_WORDS, f'{file} contains a private word')
 
     def test_apply_step_placeholder_is_replaced(self):
         for file in (ROOT / 'nix/agents').rglob('*.md'):
