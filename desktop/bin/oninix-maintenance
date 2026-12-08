@@ -99,13 +99,13 @@ UNREADABLE = object()
 
 def source_releases(locked, offline=False):
     try:
-        args = ['nix', 'flake', 'metadata', '--json', *(['--offline'] if offline else []), flake_ref(locked)]
+        args = ['nix', 'flake', 'prefetch', '--json', *(['--offline'] if offline else []), flake_ref(locked)]
         result = subprocess.run(args, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
         result.check_returncode()
         data = json.loads(result.stdout)
-        if locked.get('narHash') and data.get('locked', {}).get('narHash') != locked['narHash']:
+        if locked.get('narHash') and data.get('hash') != locked['narHash']:
             return UNREADABLE
-        return release.load_source(data['path'])
+        return release.load_source(data['storePath'])
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         return UNREADABLE
 

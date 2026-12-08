@@ -102,7 +102,7 @@ class ReleaseTests(unittest.TestCase):
             (Path(temp) / 'nix').mkdir()
             (Path(temp) / 'nix/release.json').write_text(json.dumps(RELEASES))
             for answer, expected in (('sha256-x', '0.5'), ('sha256-other', None)):
-                output = json.dumps({'path': temp, 'locked': {'narHash': answer}})
+                output = json.dumps({'storePath': temp, 'hash': answer})
                 with patch.object(maintenance.subprocess, 'run', return_value=Mock(stdout=output, check_returncode=lambda: None)):
                     found = maintenance.source_releases(locked)
                 self.assertEqual(None if found is maintenance.UNREADABLE else found[0]['version'], expected)
