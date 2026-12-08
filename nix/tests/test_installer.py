@@ -1388,6 +1388,14 @@ class Settings(unittest.TestCase):
         self.assertNotIn('efiSysMountPoint', text)
         self.parse(text)
 
+    def test_settings_turn_agent_instructions_on_with_the_ai_set(self):
+        with_ai = m.settings({**self.ANSWERS, 'features': ['ai']})
+        self.assertIn('agents.instructions.enable = true;', with_ai)
+        self.parse(with_ai)
+        without = m.settings({**self.ANSWERS, 'features': ['gaming']})
+        self.assertIn('agents.instructions.enable = false;', without)
+        self.parse(without)
+
     def test_prepared_settings(self):
         plan = m.build_plan(prepared(), inventory(windows_disk()))
         text = m.settings(self.ANSWERS, plan)

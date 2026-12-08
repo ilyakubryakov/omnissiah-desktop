@@ -863,6 +863,7 @@ def settings(answers, plan=None):
     features = {{
 {features}
     }};
+    agents.instructions.enable = {"true" if "ai" in answers["features"] else "false"};
   }};
 
   networking.hostName = {nix_string(answers["hostname"])};
@@ -1867,7 +1868,9 @@ def install_to(plan, answers, work, sess, guard, consume=lambda: None):
     (etc / 'settings.nix').write_text(settings(answers, plan))
     write_record(sess)
     save_wired_profiles(answers['wired_profiles'], target)
-    for name in ('flake.nix', 'disko.nix', 'settings.nix'):
+    for name in ('AGENTS.md', 'CLAUDE.md'):
+        shutil.copy(TEMPLATE / name, etc / name)
+    for name in ('flake.nix', 'disko.nix', 'settings.nix', 'AGENTS.md', 'CLAUDE.md'):
         os.chmod(etc / name, 0o644)
     progress('Locking the flake inputs')
     lock = ['nix', '--extra-experimental-features', 'nix-command flakes', 'flake', 'lock', str(etc)]

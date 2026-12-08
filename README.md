@@ -113,27 +113,24 @@ The screenshots use a demo account. [Encrypted boot](docs/screenshots/luks-unloc
 
 ### Get the ISO
 
-Grab it from [Releases](https://github.com/ilyakubryakov/omnissiah-desktop/releases). GitHub caps files at 2 GiB, so the ISO comes in two parts. Download both parts and `SHA256SUMS` into one folder and join them.
+Download [oninix-latest-x86_64.iso](https://oninix.k3lmiir.eu/iso/oninix-latest-x86_64.iso). It is one file of about 4 GB, and the download can be resumed. Older releases and `SHA256SUMS` are in the [same folder](https://oninix.k3lmiir.eu/iso/).
 
-On Linux:
+Check it before writing it to a stick. On Linux:
 
 ```sh
+curl -fsSO https://oninix.k3lmiir.eu/iso/SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS
-cat oninix-*.iso.part1 oninix-*.iso.part2 > oninix.iso
-sha256sum oninix.iso
 ```
 
-On Windows, paste this into PowerShell in that folder:
+On Windows, in PowerShell in the download folder:
 
 ```powershell
-$iso = Join-Path $PWD 'oninix.iso'
-$out = [IO.File]::Create($iso)
-Get-ChildItem oninix-*.iso.part? | Sort-Object Name | ForEach-Object { $in = [IO.File]::OpenRead($_.FullName); $in.CopyTo($out); $in.Close() }
-$out.Close()
-(Get-FileHash $iso).Hash
+(Get-FileHash oninix-latest-x86_64.iso).Hash
 ```
 
-The last hash should match the `.iso` line in `SHA256SUMS` (PowerShell prints it in capitals, that's fine).
+Compare the result with the line for `oninix-latest-x86_64.iso` in [SHA256SUMS](https://oninix.k3lmiir.eu/iso/SHA256SUMS) (PowerShell prints it in capitals, that's fine).
+
+If that server is down, the same ISO is on [Releases](https://github.com/ilyakubryakov/omnissiah-desktop/releases) in two parts, because GitHub caps files at 2 GiB. The release notes say how to join them.
 
 ### Or build it
 
