@@ -22,7 +22,6 @@ FORBIDDEN = ('/home/',)
 PUBLIC_URL = 'github.com/ilyakubryakov/fleetwright'
 MAX_ALWAYS_LOADED = 4000
 APPLY_TOKEN = 'ONINIX_APPLY_STEP'
-APPLY_FILES = {'system.md', 'reference/safe-change.md', 'skills/oninix-system-change/SKILL.md'}
 
 
 def load_tool():
@@ -313,12 +312,6 @@ class ShippedInstructions(unittest.TestCase):
                 self.assertIsNone(re.search(r'(?<![a-z])' + re.escape(word) + r'(?![a-z])' if word.isalpha() else re.escape(word), lowered),
                                   f'{file} mentions {word}')
 
-    def test_apply_step_placeholder_is_only_where_the_apply_command_goes(self):
-        found = {str(file.relative_to(ROOT / 'nix/agents')) for file in (ROOT / 'nix/agents').rglob('*.md')
-                 if APPLY_TOKEN in file.read_text()}
-        self.assertTrue(found <= APPLY_FILES, found)
-
-    @unittest.expectedFailure
     def test_apply_step_placeholder_is_replaced(self):
         for file in (ROOT / 'nix/agents').rglob('*.md'):
             self.assertNotIn(APPLY_TOKEN, file.read_text(), file)

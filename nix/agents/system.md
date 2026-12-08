@@ -11,10 +11,10 @@ This computer runs OniNix: NixOS with a Hyprland desktop. NixOS manages this fil
 
 ## Changing the system
 
-1. Copy `/etc/nixos` to a scratch directory and save `settings.nix` from that copy as `settings.nix.before`. Everything below uses this snapshot.
-2. Edit `settings.nix` in the scratch copy only.
-3. Build with an explicit out-link: `nix build --no-update-lock-file --out-link SCRATCH/result path:SCRATCH/nixos#nixosConfigurations.oninix.config.system.build.toplevel`. Show the owner `diff -u settings.nix.before` against the edited file, and `nvd diff /run/current-system SCRATCH/result`.
-4. Applying exactly the reviewed result, checking that nothing changed meanwhile, and going back: ONINIX_APPLY_STEP
+1. Copy `/etc/nixos/settings.nix` to a scratch directory and edit the copy only.
+2. Check it: `oninix-spirit apply-settings --preview SCRATCH/settings.nix` builds it and prints the settings diff and the package diff without changing anything.
+3. Apply it: `oninix-spirit apply-settings SCRATCH/settings.nix`. It shows the same diffs, the owner confirms in the terminal and enters the password, and the system refuses if anything changed since the preview. Never use `nixos-rebuild switch` yourself.
+4. Going back: `oninix-spirit undo` for the last change, `sudo oninix-maintenance recover` if a change was interrupted, an older generation in the boot menu as the last resort (it does not restore `settings.nix`).
 
 Details and the checklist are in `/etc/oninix/agents/safe-change.md`. If your agent supports skills, use `oninix-system-change`; otherwise read that file.
 

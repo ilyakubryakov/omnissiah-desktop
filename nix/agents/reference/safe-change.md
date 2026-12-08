@@ -12,14 +12,19 @@ The machine is declarative: the files in `/etc/nixos` describe it and the system
 
 ## Procedure
 
-1. `scratch=$(mktemp -d)`, then `cp -r /etc/nixos "$scratch/nixos"` and `cp "$scratch/nixos/settings.nix" "$scratch/settings.nix.before"`. Both come from the copy, so the baseline is exactly what you will edit.
-2. Read `settings.nix` and keep every setting the request does not touch. Edit `"$scratch/nixos/settings.nix"` only.
-3. Build with an explicit result path: `nix build --no-update-lock-file --out-link "$scratch/result" "path:$scratch/nixos#nixosConfigurations.oninix.config.system.build.toplevel"`. A failed build changes nothing.
-4. Show the owner two diffs: `diff -u "$scratch/settings.nix.before" "$scratch/nixos/settings.nix"` and `nvd diff /run/current-system "$scratch/result"`. Review this exact result.
-5. After the owner agrees, apply the reviewed result, check that nothing changed since the snapshot, and know the way back. ONINIX_APPLY_STEP
-6. Confirm afterwards: `oninix-doctor`, and `systemctl --failed`.
+1. `scratch=$(mktemp -d)`, then `cp /etc/nixos/settings.nix "$scratch/settings.nix"`.
+2. Read `settings.nix` and keep every setting the request does not touch. Edit `"$scratch/settings.nix"` only.
+3. Preview: `oninix-spirit apply-settings --preview "$scratch/settings.nix"`. It reads `/etc/nixos` once, builds the system with your file in place of `settings.nix`, and prints the settings diff and the package diff. A failed build changes nothing: read the first error, fix the file, preview again.
+4. Apply: `oninix-spirit apply-settings "$scratch/settings.nix"`. It prints the same diffs and asks the owner to confirm in the terminal; there is no way to skip the question. After the password prompt one system service builds the change again from its own snapshot, checks that the result is the one that was shown and that `/etc/nixos` and the running system are still what was previewed, writes `settings.nix` and switches. If anything changed in between it refuses and nothing is written: start again from step 1.
+5. Confirm afterwards: `oninix-doctor`, and `systemctl --failed`.
 
-Never rebuild from a tree other than the one that was reviewed.
+Do not run `nixos-rebuild switch`, `nixos-rebuild boot` or write into `/etc/nixos` yourself: that bypasses the checks and the record that makes going back possible.
+
+## Going back
+
+- `oninix-spirit undo` reverts the last change made with `apply-settings` or by the machine spirit: the previous `settings.nix` and the previous generation.
+- If a change or an update was interrupted (power loss, a failed switch), `sudo oninix-maintenance recover` shows the record and offers the choices: try again, rebuild, go back, restore the saved file, keep the current system, or set the record aside. Read what each one says before choosing; ask the owner.
+- An older generation in the boot menu, or switching generations by hand, brings back the old system but not `/etc/nixos`. Afterwards the files and the running system disagree until an update or `recover` reconciles them.
 
 ## Updates
 
