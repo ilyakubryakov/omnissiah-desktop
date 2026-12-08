@@ -77,10 +77,7 @@ def revision(node):
     return node.get('rev') or node.get('narHash', '').removeprefix('sha256-')
 
 def changed(locked, latest):
-    if 'rev' not in locked or 'rev' not in latest:
-        if locked.get('narHash') and locked['narHash'] == latest.get('narHash'):
-            return False
-    return bool(revision(latest)) and revision(locked) != revision(latest)
+    return system.identity_equal(locked, latest) is False
 
 def flake_ref(locked):
     kind = locked['type']
@@ -135,6 +132,10 @@ def assess(item, now):
                 'blocker': '', 'unreachable': [item['name']], 'nixpkgsAgeDays': None}
     locked_at = item.get('lockedAt')
     age = max(0, int((now - locked_at) / DAY)) if locked_at and locked_at > 0 else None
+    if item['status'] == 'unverified':
+        return {'level': 'unverified', 'count': 0, 'reasons': [],
+                'summary': 'Cannot tell whether this system matches its sources. Rebuild to be sure.',
+                'blocker': '', 'unreachable': [], 'nixpkgsAgeDays': None}
     if item['status'] != 'available':
         return {'level': 'current', 'count': 0, 'reasons': [], 'summary': 'Everything is up to date',
                 'blocker': '', 'unreachable': [], 'nixpkgsAgeDays': age}
@@ -157,15 +158,17 @@ def check():
             candidate = revision(latest)
             newer = changed(locked, latest)
             source = 'applied' if LAYER_PROFILE else system.source_state(locked)
-            differs = not LAYER_PROFILE and source == 'applied' and system.configuration_state(FLAKE) == 'differs'
-            unapplied = not newer and (source == 'pending' or differs)
+            config = 'same' if LAYER_PROFILE or source != 'applied' else system.configuration_state(FLAKE)
+            unapplied = not newer and (source == 'pending' or config == 'differs')
+            unverified = not newer and not unapplied and (source == 'unknown' or config == 'unknown')
             info = describe_release(locked, latest, newer)
-            item = {'name': 'OniNix', 'kind': 'release', 'status': 'available' if newer or unapplied else 'current',
+            status = 'available' if newer or unapplied else 'unverified' if unverified else 'current'
+            item = {'name': 'OniNix', 'kind': 'release', 'status': status,
                     'current': current[:12], 'latest': candidate[:12], 'latestRev': candidate,
                     'lockedAt': locked.get('lastModified') or None, 'release': info,
-                    'detail': info['headline'] + (' · No newer release' if not newer and not unapplied else
-                                                  ' · The running system was not built from this release or this configuration' if unapplied else
-                                                  ' · Cannot tell whether the running system matches; rebuild to be sure' if source == 'unknown' and not newer else '')}
+                    'detail': info['headline'] + (' · The running system was not built from this release or this configuration' if unapplied else
+                                                  ' · Cannot tell whether the running system matches /etc/nixos; rebuild to be sure' if unverified else
+                                                  ' · No newer release' if not newer else '')}
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
             item = {'name': 'OniNix', 'kind': 'error', 'status': 'unknown',
                     'detail': 'Could not check the OniNix input. Check the machine flake, network and repository access.'}
@@ -191,7 +194,7 @@ def status():
 
 def expected_revision():
     for item in read_json(CHECK, {}).get('items', []):
-        if item.get('kind') == 'release' and item.get('status') == 'available':
+        if item.get('kind') == 'release' and item.get('status') in ('available', 'unverified'):
             return item.get('latestRev') or ''
     return ''
 
@@ -275,15 +278,16 @@ def apply_system(flake, expect=None, assume_yes=False):
     if not plan['newer']:
         source = system.source_state(locked)
         config = system.configuration_state(flake)
-        if source == 'applied' and config != 'differs':
+        if source == 'applied' and config == 'same':
             print('OniNix is already at the newest release.')
-            print('Configuration: /etc/nixos matches the running system.' if config == 'same' else
-                  'Configuration: this system was not built by the updater yet, so /etc/nixos cannot be compared with it.')
+            print('Configuration: /etc/nixos matches the running system.')
             return
         if source == 'unknown':
             print('I cannot tell whether the running system matches the locked release, because the input has no revision or hash. Rebuilding to be sure.')
-        elif source == 'applied':
+        elif source == 'applied' and config == 'differs':
             print('The release is installed, but /etc/nixos differs from what the running system was built from. I will apply what /etc/nixos says.')
+        elif source == 'applied':
+            print('The release is installed, but I cannot tell whether /etc/nixos matches the running system, because the updater has not rebuilt it yet or its note is stale. A confirmed rebuild settles that and records the result.')
         else:
             print('The running system was not built from the release that /etc/nixos locks. I will apply what /etc/nixos says.')
     if not confirm_plan(plan, expect, assume_yes):

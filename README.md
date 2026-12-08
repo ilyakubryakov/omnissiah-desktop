@@ -31,7 +31,7 @@ Press **Super+A**, or hold **Right Ctrl** and say it. "Install Blender." "Turn o
 1. Claude Code or Codex edits a scratch copy of `settings.nix` in a sandbox. Set up an account and choose the default in **Control Station → Agents** first. OniNix takes only that file as a configuration proposal. The agent CLI can refresh its own login. Your request and configuration can go to the provider, so keep secrets out of both.
 2. OniNix builds the proposal. If it doesn't build, nothing happens.
 3. You get the config diff and the package diff.
-4. **Apply** asks for sudo and switches to exactly the build you looked at. `oninix-spirit undo` brings back the previous settings and system generation.
+4. **Apply** asks for sudo and switches to exactly the build you looked at. `oninix-spirit undo` puts the previous settings back, byte for byte, and activates the previous system again as a new generation.
 
 If I already have a complete `settings.nix` from somewhere else, `oninix-spirit apply-settings FILE` does steps 2 to 4 for it without an agent: I see the same diffs and confirm at the terminal, and `--preview` stops after the diffs. `oninix-spirit undo` works for it too.
 

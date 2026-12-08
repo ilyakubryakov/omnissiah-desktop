@@ -18,11 +18,12 @@ ColumnLayout {
     readonly property int changeTotal: (updates.available || []).length + (updates.packages || []).length
     spacing: Shared.DesktopStyle.space3
 
-    readonly property color tone: level === "due" ? Colors.statusAvailable
+    readonly property color tone: level === "unverified" ? Colors.statusWarning : level === "due" ? Colors.statusAvailable
         : level === "current" ? Colors.green : level === "error" ? Colors.statusWarning : Colors.foreground
     readonly property string headline: level === "checking" ? "Checking for updates…"
         : level === "error" ? "The last check failed"
         : level === "stale" ? "Not checked yet"
+        : level === "unverified" ? "Cannot tell if this is up to date"
         : level === "due" ? "Time to update"
         : level === "available" ? (count === 1 ? "1 update waiting" : count > 1 ? count + " updates waiting" : "Updates waiting")
         : "Everything is up to date"
@@ -30,6 +31,7 @@ ColumnLayout {
         : level === "error" ? updates.summary
         : level === "checking" ? (layerMode ? "Checking the OniNix layer." : "Checking the upstream OniNix input.")
         : level === "stale" ? "The daily check runs in the background."
+        : level === "unverified" ? "The running system may not match /etc/nixos. A rebuild settles it."
         : level === "due" ? (updates.reasons || []).map(r => r.charAt(0).toUpperCase() + r.slice(1)).join(" · ")
         : level === "available" ? "No rush. You will be told when it is time to update."
         : "Checked daily. Nothing installs until you start an update."
@@ -102,10 +104,10 @@ ColumnLayout {
 
     UiButton {
         Layout.fillWidth: true
-        visible: root.level === "due" || root.level === "available"
+        visible: root.level === "due" || root.level === "available" || root.level === "unverified"
         selected: root.level === "due"
         glyph: "\u{F06B0}"
-        text: root.updates.sessionOpen ? "Update session open" : root.layerMode ? "Update OniNix layer" : "Update OniNix"
+        text: root.updates.sessionOpen ? "Update session open" : root.level === "unverified" ? "Rebuild to be sure" : root.layerMode ? "Update OniNix layer" : "Update OniNix"
         enabled: !root.busy
         onClicked: { root.updates.launch(); root.updateRequested() }
     }

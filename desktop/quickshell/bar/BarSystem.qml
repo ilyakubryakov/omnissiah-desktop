@@ -41,13 +41,13 @@ RowLayout {
         id: updatesSeg
         readonly property var updates: Shared.UpdatesData
         readonly property string level: updates.level
-        readonly property bool attention: level === 'due' || level === 'error' || (updates.unreachable || []).length > 0
+        readonly property bool attention: level === 'due' || level === 'unverified' || level === 'error' || (updates.unreachable || []).length > 0
         visible: !root.quiet || root.expanded || attention
         glyph: '\u{F06B0}'
-        value: level === 'stale' ? '?' : level === 'checking' ? '…' : ''
+        value: level === 'stale' || level === 'unverified' ? '?' : level === 'checking' ? '…' : ''
         valueColor: Colors.muted
         tint: level === 'due' ? Colors.statusUrgent : 'transparent'
-        badge: level === 'error' || (updates.unreachable || []).length ? Colors.statusWarning : 'transparent'
+        badge: level === 'error' || level === 'unverified' || (updates.unreachable || []).length ? Colors.statusWarning : 'transparent'
         Accessible.name: 'System updates ' + updates.summary
         onClicked: updatesPopup.togglePinned()
         BarPopup {
