@@ -34,6 +34,7 @@ runCommand "oninix-checks" { nativeBuildInputs = [ nodejs python3 lua5_4 nix bas
     esac
   done
   ruff check --isolated --select E9,F --no-cache "''${python_tools[@]}"
+  ruff check --isolated --select E9,F --no-cache nix/installer/oninix-installer.py nix/tests/test_installer.py
   shellcheck --severity=warning "''${shell_tools[@]}"
   find desktop/quickshell -name '*.qml' -print0 | xargs -0 -n1 qmlformat > /dev/null
   for file in desktop/hypr/*.lua; do
@@ -41,27 +42,9 @@ runCommand "oninix-checks" { nativeBuildInputs = [ nodejs python3 lua5_4 nix bas
   done
   HOME=$TMPDIR python3 -m unittest discover -s tests
   export HOME=$TMPDIR NIX_STATE_DIR=$TMPDIR/nix-state
-  ONINIX_TEMPLATE=nix/template python3 -I - <<'EOF'
-  import importlib.machinery, importlib.util, json, pathlib, subprocess, tempfile
-  from unittest.mock import patch
-  spec = importlib.util.spec_from_file_location('installer', 'nix/installer/oninix-installer.py')
-  m = importlib.util.module_from_spec(spec)
-  spec.loader.exec_module(m)
-  answers = {'device': '/dev/vda', 'encrypt': True, 'luks': 'x', 'fullname': 'Demo "Quoted" User', 'user': 'demo',
-             'password': 'p', 'hostname': 'oninix', 'timezone': 'Europe/Berlin', 'layout': 'us,ru', 'gpu': 'amd',
-             'laptop': True, 'virt': "", 'features': ['gaming', 'ai', 'unity']}
-  assert 'unity = true;' in m.settings(answers)
-  for text in (m.settings(answers), m.disko_config('/dev/vda', True), m.disko_config('/dev/nvme0n1', False)):
-      subprocess.run(['nix-instantiate', '--readonly-mode', '--parse', '-'], input=text, text=True, check=True, stdout=subprocess.DEVNULL)
-  summary_answers = dict(answers, disk_label='/dev/vda', wired_profiles=[])
-  with patch.object(m, 'collect', return_value=summary_answers), patch.object(m, 'confirm', return_value=False), patch.object(m, 'say') as say, patch.object(m, 'install') as install:
-      assert m.interactive_install() is None
-      say.assert_called_with('Nothing was changed.', m.BRASS)
-      install.assert_not_called()
-  disk = {'type': 'disk', 'path': '/dev/vda', 'model': str(), 'size': 64000000000, 'ro': False, 'mountpoints': [None]}
-  mounted = {**disk, 'path': '/dev/vdb', 'children': [{'mountpoints': [None], 'children': [{'mountpoints': ['/iso']}]}]}
-  with patch.object(subprocess, 'check_output', return_value=json.dumps({'blockdevices': [disk, mounted]})):
-      assert [device for device, _ in m.disks()] == ['/dev/vda']
+  ONINIX_TEMPLATE=nix/template python3 -IB nix/tests/test_installer.py
+  python3 -I - <<'EOF'
+  import importlib.machinery, importlib.util, pathlib, tempfile
 
   loader = importlib.machinery.SourceFileLoader('spirit', 'desktop/bin/oninix-spirit')
   spec = importlib.util.spec_from_loader('spirit', loader)
