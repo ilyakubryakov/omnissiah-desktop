@@ -31,6 +31,12 @@ class UpdatesCardTests(unittest.TestCase):
         self.assertNotIn("older", button)
         self.assertIn("level === 'older'", (ROOT / "bar" / "BarSystem.qml").read_text())
 
+    def test_an_uninspectable_source_offers_nothing(self):
+        self.assertIn('level === "uninspectable"', CARD)
+        button = re.search(r'visible: root\.level === "due"[^\n]*', CARD)[0]
+        self.assertNotIn("uninspectable", button)
+        self.assertIn("level === 'uninspectable'", (ROOT / "bar" / "BarSystem.qml").read_text())
+
     def test_notes_sit_inside_a_scrolling_area(self):
         match = re.search(r"Flickable\s*\{[^{}]*releaseNotes[^{}]*\{?.*?id:\s*notes", CARD, re.S)
         self.assertIsNotNone(match)

@@ -44,7 +44,7 @@ RowLayout {
         readonly property bool attention: level === 'due' || level === 'unverified' || level === 'error' || (updates.unreachable || []).length > 0
         visible: !root.quiet || root.expanded || attention
         glyph: '\u{F06B0}'
-        value: level === 'stale' || level === 'unverified' ? '?' : level === 'older' ? '\u2193' : level === 'checking' ? '…' : ''
+        value: level === 'stale' || level === 'unverified' ? '?' : level === 'older' ? '\u2193' : level === 'uninspectable' ? '?' : level === 'checking' ? '…' : ''
         valueColor: Colors.muted
         tint: level === 'due' ? Colors.statusUrgent : 'transparent'
         badge: level === 'error' || level === 'unverified' || (updates.unreachable || []).length ? Colors.statusWarning : 'transparent'
