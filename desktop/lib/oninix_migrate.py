@@ -28,14 +28,18 @@ def load(directory):
     return {'schema': schema, 'done': done, 'failed': failed}
 
 def save(directory, data):
-    write_json(Path(directory) / FILE, data, indent=2, newline=True, mode=0o644, fsync=True)
+    write_json(Path(directory) / FILE, data, indent=2, newline=True, mode=0o644, fsync=True, fsync_parent=True)
 
 def run(steps, directory, log=lambda text: print(text, file=sys.stderr, flush=True)):
     validate(steps)
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / 'migrate.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log('Another migration run is active; skipping.')
+            return load(directory)
         data = load(directory)
         for number, name, step in steps:
             if number <= data['schema']:
