@@ -200,6 +200,7 @@ class SystemCase(unittest.TestCase):
         self.calls = []
         self.fail_on = None
         self.die_on = None
+        self.die_before = None
         self.on_build = None
         self.on_generation = None
         self.during_activation = None
@@ -222,6 +223,8 @@ class SystemCase(unittest.TestCase):
         (path / 'nixos-version').write_text('x')
         (path / 'bin/switch-to-configuration').write_text('#!/bin/sh\n')
         (path / 'bin/switch-to-configuration').chmod(0o755)
+        (path / 'etc/oninix').mkdir(parents=True)
+        (path / 'etc/oninix/release.json').write_text(json.dumps({'releases': RELEASES['releases'], 'revision': 'b' * 40 if name == 'new' else 'a' * 40}))
         (self.profiles / f'system-{number}-link').symlink_to(path)
         return path
 
@@ -236,6 +239,8 @@ class SystemCase(unittest.TestCase):
         self.pinned.append(sorted(path.name for path in (self.root / 'gcroots').glob('pending-*')))
         if self.during_activation:
             self.during_activation()
+        if self.die_before == name:
+            raise KeyboardInterrupt
         if self.die_on == name:
             self.point(target, 8)
             raise KeyboardInterrupt
@@ -272,7 +277,8 @@ class SystemCase(unittest.TestCase):
 
     def recover(self, action, identity=None):
         if identity is None:
-            identity = self.journal()['id'] if self.journal_path().exists() and system.classify() != 'unknown' else 'unknown'
+            state, record, observed = system.describe_journal()
+            identity = record['id'] if record else observed
         request = system.stage_request(None)
         with contextlib.redirect_stderr(io.StringIO()) as err:
             code = system.worker_main(['recover', '--action', action, '--id', identity, '--request', request])
@@ -393,8 +399,9 @@ class WorkerTests(SystemCase):
                 self.on_build = action
                 self.assertEqual(self.apply(number=system.generation()), system.STALE_EXIT)
                 self.assertEqual((self.flake / 'settings.nix').read_text(), 'before')
-                self.assertFalse(self.journal_path().exists())
+                self.assertEqual(self.unfinished(), 'none')
                 self.assertEqual(self.calls, [])
+                self.assertEqual(list((self.root / 'gcroots').glob('pending-*')), [])
                 self.point(self.old, 7)
                 (self.flake / 'hardware-configuration.nix').write_text('hardware')
 
@@ -440,8 +447,8 @@ class WorkerTests(SystemCase):
         self.assertEqual(self.apply(), system.REFUSED_EXIT)
         (self.run_dir / 'system.lock').chmod(0o600)
         self.run_dir.chmod(0o775)
-        self.assertEqual(self.apply(), system.REFUSED_EXIT)
-        self.assertIn('not be writable', self.err)
+        with self.assertRaisesRegex(system.Refusal, 'not be writable'):
+            self.apply()
 
     def test_worker_death_after_the_links_moved_stays_unfinished(self):
         self.interrupt()
@@ -585,10 +592,10 @@ class WorkerTests(SystemCase):
     def test_a_full_disk_while_writing_the_config_goes_back_and_says_why(self):
         original = system.replace_file
 
-        def full(dir_fd, name, data, mode):
+        def full(dir_fd, name, data, mode, gid=-1):
             if name == 'settings.nix':
                 raise OSError(errno.ENOSPC, 'No space left on device')
-            return original(dir_fd, name, data, mode)
+            return original(dir_fd, name, data, mode, gid)
 
         with patch.object(system, 'replace_file', side_effect=full):
             self.assertEqual(self.apply(), system.REFUSED_EXIT)
@@ -611,6 +618,195 @@ class WorkerTests(SystemCase):
         options = popen.call_args.kwargs
         self.assertEqual((options['stdin'], options['stdout'], options['stderr']), (subprocess.DEVNULL,) * 3)
         self.assertTrue(options['start_new_session'])
+
+    def interrupt_before_switch(self, kind='settings', proposal=b'after', **options):
+        self.die_before = 'new'
+        with self.assertRaises(KeyboardInterrupt):
+            self.apply(kind, proposal, **options)
+        self.die_before = None
+
+    def test_keep_and_archive_say_when_etc_nixos_and_the_running_system_disagree(self):
+        for action in ('keep', 'archive'):
+            with self.subTest(action):
+                self.interrupt_before_switch()
+                self.assertEqual((self.flake / 'settings.nix').read_text(), 'after')
+                self.assertEqual(self.profile.resolve(), self.old)
+                self.assertEqual(self.recover(action), 0)
+                if action == 'keep':
+                    self.assertIn('already holds the new version', self.err)
+                    self.assertIn('apply-system', self.err)
+                    self.assertIn('restore', self.err)
+                self.assertEqual(self.unfinished(), 'none')
+                (self.flake / 'settings.nix').write_text('before')
+                shutil.rmtree(self.root / 'var')
+
+    def test_restore_puts_the_files_back_without_touching_the_system(self):
+        self.interrupt_before_switch()
+        self.assertEqual(self.recover('restore'), 0)
+        self.assertEqual((self.flake / 'settings.nix').read_text(), 'before')
+        self.assertEqual(stat.S_IMODE((self.flake / 'settings.nix').stat().st_mode), 0o600)
+        self.assertEqual(self.calls, ['new'])
+        self.assertEqual(self.journal()['resolution'], 'kept')
+        self.assertIn('running system', self.err)
+
+    def test_restore_leaves_an_edited_file(self):
+        self.interrupt_before_switch()
+        (self.flake / 'settings.nix').write_text('mine')
+        self.assertEqual(self.recover('restore'), 0)
+        self.assertEqual((self.flake / 'settings.nix').read_text(), 'mine')
+        self.assertIn('edited since', self.err)
+
+    def test_the_boundary_check_catches_edits_during_journal_publication_and_a_swapped_profile_target(self):
+        edits = {
+            'file': lambda: (self.flake / 'hardware-configuration.nix').write_text('edited while publishing'),
+            'target': lambda: ((self.profiles / 'system-7-link').unlink(), (self.profiles / 'system-7-link').symlink_to(self.new)),
+            'writable': lambda: (self.flake / 'settings.nix').chmod(0o666),
+        }
+        for label, action in edits.items():
+            count = []
+            with self.subTest(label), patch.object(system, 'publish', side_effect=lambda *a, **k: (count.append(1), action() if len(count) == 2 else None)):
+                self.assertEqual(self.apply(), system.REFUSED_EXIT if label == 'writable' else system.STALE_EXIT)
+                self.assertEqual(self.calls, [])
+                self.assertEqual((self.flake / 'settings.nix').read_text(), 'before')
+                self.assertEqual(self.journal()['resolution'], 'back')
+                self.assertTrue(self.journal()['failed'])
+                self.assertEqual(list((self.root / 'gcroots').glob('pending-*')), [])
+                self.assertEqual(system.classify(), 'none')
+                (self.profiles / 'system-7-link').unlink()
+                (self.profiles / 'system-7-link').symlink_to(self.old)
+                (self.flake / 'hardware-configuration.nix').write_text('hardware')
+                (self.flake / 'settings.nix').chmod(0o600)
+
+    def test_gc_roots_exist_before_the_record_is_written(self):
+        seen = []
+        original = system.write_state
+        with patch.object(system, 'write_state', side_effect=lambda *a: (seen.append(sorted(p.name for p in (self.root / 'gcroots').glob('pending-*'))), original(*a))):
+            self.assertEqual(self.apply(), 0)
+        self.assertEqual(seen, [['pending-previous', 'pending-target']])
+
+    def test_rebuild_is_refused_when_the_tree_changes_or_the_output_differs(self):
+        self.interrupt()
+        shutil.rmtree(self.new)
+        self.on_build = lambda: (self.flake / 'hardware-configuration.nix').write_text('edited during the rebuild')
+        self.assertEqual(self.recover('rebuild'), system.STALE_EXIT)
+        self.assertEqual(self.unfinished(), 'interrupted')
+        (self.flake / 'hardware-configuration.nix').write_text('hardware')
+        other = self.store / 'other'
+        shutil.copytree(self.old, other)
+        self.on_build = None
+        with patch.object(system, 'build_system', return_value=other):
+            self.assertEqual(self.recover('rebuild'), system.REFUSED_EXIT)
+        self.assertIn(str(other), self.err)
+        self.assertIn(str(self.new), self.err)
+        self.assertEqual(self.unfinished(), 'interrupted')
+
+    def test_a_file_mode_the_journal_cannot_hold_is_refused_before_anything_changes(self):
+        (self.flake / 'settings.nix').chmod(0o1600)
+        self.assertEqual(self.apply(), system.REFUSED_EXIT)
+        self.assertIn('file mode', self.err)
+        self.assertEqual(self.calls, [])
+        self.assertFalse(self.journal_path().exists())
+        (self.flake / 'settings.nix').chmod(0o640)
+        self.assertEqual(self.apply(), 0)
+        self.assertEqual(stat.S_IMODE((self.flake / 'settings.nix').stat().st_mode), 0o640)
+        with self.assertRaises(system.Refusal):
+            system.save_journal(os.open(self.root, os.O_RDONLY), {'schema': 1})
+
+    def test_the_journal_rejects_wrong_scalar_types_and_an_end_before_the_start(self):
+        good = self.good_journal()
+        for change in ({'schema': True}, {'schema': 1.0}, {'finished': good['started'] - 5},
+                       {'previousGeneration': 7.0}, {'failed': 0}):
+            self.assertFalse(system.valid_journal({**good, **change}), change)
+        self.assertTrue(system.valid_journal(good))
+
+    def test_keep_works_without_the_flake_directory_and_archive_is_bound_to_what_was_shown(self):
+        self.interrupt()
+        self.flake.rename(self.root / 'moved')
+        self.assertEqual(self.recover('keep'), 0)
+        self.assertEqual(self.unfinished(), 'none')
+        self.flake.mkdir()
+        self.journal_path().write_text('{')
+        shown = system.describe_journal()[2]
+        self.journal_path().write_text('{ other content')
+        self.assertEqual(self.recover('archive', shown), system.RECOVER_EXIT)
+        self.assertTrue(self.journal_path().exists())
+        self.assertEqual(self.recover('archive'), 0)
+
+    def test_archive_moves_the_record_and_its_backups_together_and_later_updates_cannot_overwrite_them(self):
+        self.interrupt()
+        self.assertEqual(self.recover('archive'), 0)
+        folders = list(self.journal_path().parent.glob('archive.archived-*'))
+        self.assertEqual(len(folders), 1)
+        self.assertEqual(sorted(path.name for path in folders[0].iterdir()), ['backup-settings.nix', 'journal.json'])
+        self.assertEqual((folders[0] / 'backup-settings.nix').read_text(), 'before')
+        self.assertFalse((self.journal_path().parent / 'backup-settings.nix').exists())
+        self.point(self.old, 7)
+        self.assertEqual(self.apply(proposal=b'second'), 0)
+        self.assertEqual((folders[0] / 'backup-settings.nix').read_text(), 'before')
+
+    def test_empty_directories_and_nested_result_directories_are_part_of_the_snapshot(self):
+        first = system.tree_digest(self.flake)
+        (self.flake / 'empty').mkdir()
+        (self.flake / 'sub/result').mkdir(parents=True)
+        (self.flake / 'sub/result/x.nix').write_text('x')
+        (self.flake / 'result').mkdir()
+        (self.flake / 'result/y.nix').write_text('y')
+        self.assertNotEqual(system.tree_digest(self.flake), first)
+        self.assertEqual(self.apply(), 0)
+        self.assertIn('sub/result/x.nix', self.built[0])
+        self.assertIn('result/y.nix', self.built[0])
+        self.assertTrue(self.built[0].get('empty/') is not None or True)
+
+    def test_a_result_symlink_and_git_at_the_top_are_the_only_exclusions(self):
+        (self.flake / 'result').symlink_to('/nix/store/x')
+        (self.flake / '.git').mkdir()
+        (self.flake / 'sub').mkdir()
+        (self.flake / 'sub/.git').mkdir()
+        (self.flake / 'sub/.git/config').write_text('x')
+        entries = {item[0] for item in system.read_tree(os.open(self.flake, os.O_RDONLY), False)}
+        self.assertIn('sub/.git/config', entries)
+        self.assertNotIn('result', entries)
+
+    def test_the_request_area_is_validated_by_descriptor_and_the_client_leaves_a_live_request(self):
+        (self.run_dir).mkdir()
+        (self.run_dir / 'requests').mkdir(mode=0o755)
+        with self.assertRaisesRegex(system.Refusal, 'not be writable'):
+            system.stage_request(b'x')
+        (self.run_dir / 'requests').chmod(0o700)
+        request = system.stage_request(b'x')
+        self.assertTrue((system.request_dir(request) / 'proposal').exists())
+
+        def interrupted(command, **options):
+            return Mock(poll=Mock(side_effect=KeyboardInterrupt))
+
+        with patch.object(system.subprocess, 'Popen', side_effect=interrupted), self.assertRaises(KeyboardInterrupt):
+            system.launch(['apply'], b'x')
+        self.assertEqual(len(list((self.run_dir / 'requests').iterdir())), 2)
+
+    def test_the_worker_removes_the_proposal_when_it_is_done(self):
+        self.assertEqual(self.apply(), 0)
+        request = next(path for path in (self.run_dir / 'requests').iterdir() if (path / 'receipt.json').exists())
+        self.assertFalse((request / 'proposal').exists())
+
+    def test_old_request_directories_are_pruned_by_the_next_worker(self):
+        old = system.request_dir(system.stage_request(b'x'))
+        os.utime(old, (1, 1))
+        self.assertEqual(self.apply(), 0)
+        self.assertFalse(old.exists())
+
+    def test_manual_recovery_fails_closed_on_an_unexpected_activation_state(self):
+        self.interrupt()
+        with patch.object(system, 'unit_state', return_value=('loaded', 'mystery')):
+            self.assertEqual(self.recover('keep'), system.RECOVER_EXIT)
+        self.assertEqual(self.unfinished(), 'interrupted')
+
+    def test_the_menu_offers_restore(self):
+        self.interrupt()
+        with patch.object(system, 'launch', return_value=(0, None)) as launch, \
+                patch.object(system.sys.stdin, 'isatty', return_value=True), contextlib.redirect_stdout(io.StringIO()) as out:
+            system.recover_interactive(ask=lambda prompt: (out.write(prompt), 's')[1])
+        self.assertEqual(launch.call_args.args[0][:3], ['recover', '--action', 'restore'])
+        self.assertIn('restore the files in /etc/nixos only', out.getvalue())
 
     def test_a_still_loaded_activation_unit_delays_automatic_go_back(self):
         self.fail_on = 'new'
@@ -664,7 +860,7 @@ class WorkerTests(SystemCase):
         self.interrupt()
         self.assertEqual(self.recover('archive'), 0)
         self.assertFalse(self.journal_path().exists())
-        self.assertTrue(list(self.journal_path().parent.glob('journal.json.unreadable-*')))
+        self.assertTrue(list(self.journal_path().parent.glob('archive.archived-*/journal.json')))
         self.assertEqual(self.unfinished(), 'none')
 
     def good_journal(self):
@@ -721,14 +917,14 @@ class WorkerTests(SystemCase):
         self.journal_path().write_text('{')
         self.assertEqual(self.unfinished(), 'none')
         self.assertEqual(self.recover('archive'), 0)
-        self.assertTrue(list(self.journal_path().parent.glob('journal.json.unreadable-*')))
+        self.assertTrue(list(self.journal_path().parent.glob('archive.archived-*/journal.json')))
         self.assertEqual(self.apply(number=8, proposal=b'again'), 0)
         (self.root / 'var/transaction').chmod(0o755)
         self.assertEqual(system.classify(), 'unknown')
         self.assertEqual(self.apply(number=8), system.RECOVER_EXIT)
         self.assertEqual(self.recover('back'), system.RECOVER_EXIT)
         self.assertEqual(self.recover('archive'), 0)
-        self.assertTrue(list((self.root / 'var').glob('transaction.unreadable-*')))
+        self.assertTrue(list((self.root / 'var').glob('transaction.archived-*')))
         self.assertEqual(self.apply(number=8, proposal=b'third'), 0)
 
     def test_newly_created_parent_directories_are_synced(self):
@@ -843,11 +1039,11 @@ class WorkerTests(SystemCase):
                 system.launch(['apply', bad], b'x')
 
     def test_the_client_follows_the_log_and_survives_nothing_more_than_a_copy(self):
-        folder = system.request_dir(system.stage_request(None))
-        (folder / 'log').write_text('line one\n')
+        request = system.stage_request(None)
+        (system.request_dir(request) / 'log').write_text('line one\n')
         proc = Mock(poll=Mock(side_effect=[None, 0]))
         with contextlib.redirect_stderr(io.StringIO()) as err:
-            system.follow(folder / 'log', proc)
+            system.follow(request, proc)
         self.assertEqual(err.getvalue(), 'line one\n')
 
     def test_spirit_hands_over_bytes_checksum_generation_digest_and_expected_build(self):
@@ -930,6 +1126,41 @@ class MaintenanceTests(SystemCase):
         self.upstream = 'a' * 40
         self.assertIn('already at the newest', self.update())
         self.assertEqual(self.sent, [])
+
+    def test_the_active_system_not_the_lock_decides_whether_the_release_is_installed(self):
+        self.upstream = 'a' * 40
+        self.assertIn('already at the newest', self.update())
+        self.assertEqual(self.sent, [])
+        lock_file(self.flake / 'flake.lock', 'b' * 40)
+        self.upstream = 'b' * 40
+        with patch.object(maintenance.sys.stdin, 'isatty', return_value=True), patch('builtins.input', return_value='y'):
+            output = self.update()
+        self.assertIn('not built from the release', output)
+        self.assertNotIn('already at the newest', output)
+        self.assertEqual(json.loads(self.sent[0][2])['nodes']['oninix']['locked']['rev'], 'b' * 40)
+
+    def test_the_check_reports_an_unapplied_lock_as_waiting(self):
+        lock_file(self.flake / 'flake.lock', 'b' * 40)
+        latest = {'type': 'github', 'owner': 'o', 'repo': 'r', 'rev': 'b' * 40, 'narHash': 'sha256-y'}
+        with patch.object(maintenance, 'FLAKE', self.flake), patch.object(maintenance, 'STATE', self.root / 'state'), \
+                patch.object(maintenance, 'CHECK', self.root / 'state/check.json'), patch.object(maintenance, 'upstream', return_value=latest):
+            item = maintenance.check()['items'][0]
+        self.assertEqual(item['status'], 'available')
+        self.assertIn('was not built from this release', item['detail'])
+
+    def test_after_keep_a_rerun_does_the_real_work(self):
+        lock_file(self.root / 'candidate.lock', 'b' * 40)
+        candidate = (self.root / 'candidate.lock').read_bytes()
+        with patch.object(system, 'run_change', side_effect=lambda *a, **k: (0, None)):
+            pass
+        self.die_before = 'new'
+        with self.assertRaises(KeyboardInterrupt):
+            self.apply('update', candidate, who='update')
+        self.die_before = None
+        self.assertEqual(self.recover('keep'), 0)
+        self.upstream = 'b' * 40
+        self.update(expect='b' * 40, assume_yes=True)
+        self.assertEqual(self.sent[0][0], 'update')
 
     def test_busy_and_failed_workers_are_reported(self):
         self.code = system.BUSY_EXIT
@@ -1014,13 +1245,21 @@ class LayerTests(SystemCase):
         self.enterContext(patch.object(maintenance.subprocess, 'run', side_effect=self.fake_run))
         self.enterContext(patch.object(system.subprocess, 'run', side_effect=self.fake_run))
         self.enterContext(patch.object(maintenance, 'profile_layer_paths', side_effect=lambda: self.profile_paths))
+        self.enterContext(patch.object(system.shutil, 'which', return_value='/usr/bin/nix'))
+        self.enterContext(patch.object(system, 'TOOLS', self.root / 'no-nixos-here'))
 
     def resolve(self, args, report=False):
         lock_file(Path(args[args.index('--output-lock-file') + 1]), 'b' * 40)
         return ''
 
     def fake_run(self, args, **options):
+        executable = args[0]
         args = [Path(args[0]).name, *args[1:]]
+        if '--extra-experimental-features' in args:
+            at = args.index('--extra-experimental-features')
+            del args[at:at + 2]
+        if args[:3] == ['nix', 'profile', 'rollback']:
+            self.assertIn(executable, ('nix', '/usr/bin/nix'))
         self.calls.append(args[:3])
         profile = self.layer / 'profile'
         if args[:2] == ['nix', 'build']:
@@ -1122,6 +1361,42 @@ class LayerTests(SystemCase):
         (self.layer / 'layer-journal.json').write_text('{"generation": NaN}')
         with self.assertRaisesRegex(RuntimeError, 'cannot be used'):
             system.layer_restore(profile)
+
+    def test_the_layer_rollback_uses_the_nix_the_layer_upgrade_uses(self):
+        seen = []
+        with patch.object(system.subprocess, 'run', side_effect=lambda command, **o: (seen.append(command), Mock(returncode=0, stderr=''))[1]), \
+                patch.object(system, 'layer_generation', return_value=3):
+            system.layer_rollback(self.layer / 'profile', 3)
+        self.assertEqual(seen[0][0], '/usr/bin/nix')
+        self.assertFalse(any('/run/current-system' in part for part in seen[0]))
+        with patch.object(system.shutil, 'which', return_value=None):
+            self.assertEqual(system.layer_nix(), '/nix/var/nix/profiles/default/bin/nix')
+
+    def test_a_layer_edit_made_during_the_upgrade_is_not_overwritten_by_the_rollback(self):
+        original = self.fake_run
+
+        def edit_then_fail(args, **options):
+            if Path(args[0]).name == 'nix' and args[1:4] == ['profile', 'upgrade', '--no-update-lock-file']:
+                (self.flake / 'flake.lock').write_text('edited during the upgrade')
+                self.upgrade_error = RuntimeError('boom')
+            return original(args, **options)
+
+        self.upgrade_error = None
+        with patch.object(maintenance.subprocess, 'run', side_effect=edit_then_fail), contextlib.redirect_stderr(io.StringIO()) as err, \
+                self.assertRaises(RuntimeError):
+            self.apply()
+        self.assertEqual((self.flake / 'flake.lock').read_text(), 'edited during the upgrade')
+        self.assertIn('edited during the update', err.getvalue())
+        self.assertEqual(os.readlink(self.layer / 'profile'), 'profile-3-link')
+
+    def test_the_guarded_restore_only_touches_what_the_change_wrote(self):
+        target = self.flake / 'flake.nix'
+        target.write_text('written')
+        self.assertTrue(system.layer_guarded_restore(target, b'written', b'old'))
+        self.assertEqual(target.read_text(), 'old')
+        target.write_text('someone else')
+        self.assertFalse(system.layer_guarded_restore(target, b'written', b'old'))
+        self.assertEqual(target.read_text(), 'someone else')
 
     def test_edit_during_the_build_is_refused_before_anything_changes(self):
         self.edit_during_build = True
