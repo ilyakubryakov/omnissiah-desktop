@@ -33,7 +33,7 @@ Press **Super+A**, or hold **Right Ctrl** and say it. "Install Blender." "Turn o
 3. You get the config diff and the package diff.
 4. **Apply** asks for sudo and switches to exactly the build you looked at. `oninix-spirit undo` puts the previous settings back, byte for byte, and activates the previous system again as a new generation.
 
-If I already have a complete `settings.nix` from somewhere else, `oninix-spirit apply-settings FILE` does steps 2 to 4 for it without an agent: I see the same diffs and confirm at the terminal, and `--preview` stops after the diffs. `oninix-spirit undo` works for it too.
+If I already have a complete `settings.nix` from somewhere else, `oninix-spirit apply-settings FILE` does steps 2 to 4 for it without an agent: I see the same diffs and confirm at the terminal, and `--preview` stops after the diffs. `oninix-spirit undo` works for it too. A separate `--preview` reserves nothing: the apply builds from the system as it is then and shows its own diff, and that is the one I confirm. Undo belongs to the user who made the change and refuses if something else changed the system afterwards.
 
 I read the diff before I apply. You should too: a NixOS config can change anything an admin can. Rollback covers system software and config. Your home files keep their current contents.
 
@@ -51,7 +51,7 @@ The harness is [Fleetwright](https://github.com/ilyakubryakov/fleetwright), pack
 
 At first login OniNix creates `~/Vault` with Fleetwright's starter notes and `~/.config/fleetwright/config.toml`, only if they don't exist. It never overwrites them. `oninix.agents.vaultPath` only picks where that first seed goes; afterwards the notes folder is the `vault_path` in the Fleetwright config, and Control Station → Agents shows it next to whether the harness, the reference pages and the instruction files are in place, and tells you the settings line to add when the instructions are off. `oninix.agents.enable` turns the harness on or off on its own.
 
-Machines installed before this release don't have `AGENTS.md` and `CLAUDE.md` in `/etc/nixos`, and OniNix doesn't write there by itself. Run `sudo oninix-agents config-docs` to add them. It only creates missing files, in a root-owned `/etc/nixos`.
+Machines installed before this release don't have `AGENTS.md` and `CLAUDE.md` in `/etc/nixos`, and OniNix doesn't write there by itself. With the harness installed (`oninix.agents.enable`), run `sudo oninix-agents config-docs` to add them. It only creates missing files, in a root-owned `/etc/nixos`.
 
 ## Voice
 
@@ -115,12 +115,14 @@ The screenshots use a demo account. [Encrypted boot](docs/screenshots/luks-unloc
 
 Download [oninix-latest-x86_64.iso](https://oninix.k3lmiir.eu/iso/oninix-latest-x86_64.iso). It is one file of about 4 GB, and the download can be resumed. Older releases and `SHA256SUMS` are in the [same folder](https://oninix.k3lmiir.eu/iso/).
 
-Check it before writing it to a stick. On Linux:
+Check the file you downloaded before writing it to a stick. On Linux, in the download folder:
 
 ```sh
 curl -fsSO https://oninix.k3lmiir.eu/iso/SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS
 ```
+
+It must print `oninix-latest-x86_64.iso: OK`. If I saved the file under another name, I run `sha256sum` on that file and compare the result with the line in `SHA256SUMS` by eye.
 
 On Windows, in PowerShell in the download folder:
 

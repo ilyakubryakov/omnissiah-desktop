@@ -14,17 +14,17 @@ The machine is declarative: the files in `/etc/nixos` describe it and the system
 
 1. `scratch=$(mktemp -d)`, then `cp /etc/nixos/settings.nix "$scratch/settings.nix"`.
 2. Read `settings.nix` and keep every setting the request does not touch. Edit `"$scratch/settings.nix"` only.
-3. Preview: `oninix-spirit apply-settings --preview "$scratch/settings.nix"`. It reads `/etc/nixos` once, builds the system with your file in place of `settings.nix`, and prints the settings diff and the package diff. A failed build changes nothing: read the first error, fix the file, preview again.
-4. Apply: `oninix-spirit apply-settings "$scratch/settings.nix"`. It prints the same diffs and asks the owner to confirm in the terminal; there is no way to skip the question. After the password prompt one system service builds the change again from its own snapshot, checks that the result is the one that was shown and that `/etc/nixos` and the running system are still what was previewed, writes `settings.nix` and switches. If anything changed in between it refuses and nothing is written: start again from step 1.
+3. Preview: `oninix-spirit apply-settings --preview "$scratch/settings.nix"`. It reads `/etc/nixos` once, builds the system with your file in place of `settings.nix`, and prints the settings diff and the package diff. A failed build changes nothing: read the first error, fix the file, preview again. The preview does not reserve anything for the next step.
+4. Apply: `oninix-spirit apply-settings "$scratch/settings.nix"`. It reads `/etc/nixos` again, builds again and prints the diffs again: this second diff is the one that counts. The owner reads it, answers the question in the terminal and enters the password; there is no way to skip the question, and you must not answer it for them. Then one system service builds the change from its own snapshot, checks that the result is the one that was shown and that `/etc/nixos` and the running system are still what was shown, writes `settings.nix` and switches. If anything changed in between it refuses and nothing is written: start again from step 1.
 5. Confirm afterwards: `oninix-doctor`, and `systemctl --failed`.
 
 Do not run `nixos-rebuild switch`, `nixos-rebuild boot` or write into `/etc/nixos` yourself: that bypasses the checks and the record that makes going back possible.
 
 ## Going back
 
-- `oninix-spirit undo` reverts the last change made with `apply-settings` or by the machine spirit: the previous `settings.nix` and the previous generation.
-- If a change or an update was interrupted (power loss, a failed switch), `sudo oninix-maintenance recover` shows the record and offers the choices: try again, rebuild, go back, restore the saved file, keep the current system, or set the record aside. Read what each one says before choosing; ask the owner.
-- An older generation in the boot menu, or switching generations by hand, brings back the old system but not `/etc/nixos`. Afterwards the files and the running system disagree until an update or `recover` reconciles them.
+- `oninix-spirit undo` reverts the last change that this user made with `apply-settings` or through the machine spirit: the previous `settings.nix` byte for byte, and the previous system activated again as a new generation. The undo record belongs to the user who made the change. If something else changed the system afterwards (an update, another change), undo refuses and says why.
+- `sudo oninix-maintenance recover` is for an unfinished record only: a change or an update that was interrupted by power loss or a failed switch. It shows the record and offers the choices: try again, rebuild, go back, restore the saved file, keep the current system, or set the record aside. Read what each one says before choosing; ask the owner. With nothing unfinished it has nothing to do.
+- An older generation in the boot menu, or switching generations by hand, brings back the old system but not `/etc/nixos`. Afterwards the files and the running system disagree until an update, a change or `recover` reconciles them.
 
 ## Updates
 
