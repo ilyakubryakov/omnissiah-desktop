@@ -31,7 +31,7 @@ let
         sys.exit(1)
   '';
   systemGame = "${gameActive} ${lib.escapeShellArg cfg.user.name}";
-  queue = scope: state: check: units:
+  queue = scope: state: check: units: retired:
     let
       ctl = "${systemctl}${lib.optionalString (scope == "user") " --user"}";
       defer = pkgs.writeShellScript "oninix-defer-${scope}" ''
@@ -77,6 +77,12 @@ let
         }
         queue="$1"
         trap disarm EXIT
+        (
+          ${pkgs.util-linux}/bin/flock 9 || exit
+          for name in ${lib.escapeShellArgs retired}; do
+            ${pkgs.coreutils}/bin/rm -f -- "$queue/$name"
+          done
+        ) 9>"$queue.lock"
         for unit in ${lib.escapeShellArgs units}; do
           [[ -f "$queue/$unit" ]] || continue
           if ${check}; then exit 0; fi
@@ -126,8 +132,12 @@ let
     ++ lib.optional config.services.fwupd.enable "fwupd-refresh";
   scrub = config.services.btrfs.autoScrub;
   scrubUnits = lib.optionals scrub.enable (map (fs: "btrfs-scrub@${utils.escapeSystemdPath fs}") scrub.fileSystems);
-  systemQueue = queue "system" systemState systemGame (scheduled ++ scrubUnits);
-  userQueue = queue "user" userState "${gameActive}" [ "oninix-update-check" ];
+  knownSystemJobs = [ "oninix-backup" "oninix-backup-check" "nix-gc" "nix-optimise" "fstrim" "fwupd-refresh" ];
+  systemQueue = queue "system" systemState systemGame (scheduled ++ scrubUnits) (lib.subtractLists scheduled knownSystemJobs);
+  agentJobs = lib.optionals cfg.agents.enable [ "fleetwright-ledger" "fleetwright-search" ];
+  userJobs = [ "oninix-update-check" ] ++ agentJobs;
+  retiredJobs = lib.optionals (!cfg.agents.enable) [ "fleetwright-ledger" "fleetwright-search" ];
+  userQueue = queue "user" userState "${gameActive}" userJobs retiredJobs;
 in
 lib.mkIf cfg.enable {
   systemd.services = lib.genAttrs scheduled (name: {
@@ -148,11 +158,14 @@ lib.mkIf cfg.enable {
   systemd.paths.oninix-game-catch-up = systemQueue.path;
   systemd.timers.oninix-game-catch-up = systemQueue.timer;
 
-  systemd.user.services.oninix-update-check.serviceConfig = {
-    ExecCondition = userQueue.condition "oninix-update-check";
-    ExecStopPost = userQueue.result "oninix-update-check";
+  systemd.user.services = lib.genAttrs userJobs (name: {
+    serviceConfig = {
+      ExecCondition = userQueue.condition name;
+      ExecStopPost = userQueue.result name;
+    };
+  }) // {
+    oninix-game-catch-up = userQueue.service;
   };
-  systemd.user.services.oninix-game-catch-up = userQueue.service;
   systemd.user.paths.oninix-game-catch-up = userQueue.path // { wantedBy = [ "default.target" ]; };
   systemd.user.timers.oninix-game-catch-up = userQueue.timer;
 }

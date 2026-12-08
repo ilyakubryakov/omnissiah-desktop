@@ -37,6 +37,20 @@ I read the diff before I apply. You should too: a NixOS config can change anythi
 
 I wanted a way to ask for a change, read what it would do and keep a way back.
 
+## Agents and the harness
+
+With the AI set, an installed OniNix is ready for coding agents without setup. Claude Code and Codex come with instructions that explain this system: it is a NixOS flake in `/etc/nixos`, `settings.nix` is the file to change, build and read the diff before you switch, and `nixos-rebuild switch --rollback` takes you back. They also know the `oninix.*` options and the `oninix-*` tools.
+
+The instructions live in the system, so an OniNix update updates them. Claude Code reads `/etc/claude-code/CLAUDE.md` and two skills from `/etc/claude-code/.claude/skills`. Codex reads the same two skills from `/etc/codex/skills` and a short pointer from `/etc/codex/config.toml`. If you set your own `developer_instructions` in `~/.codex/config.toml`, it replaces that pointer. The longer pages (options, safe changes, tools, workflow) are in `/etc/oninix/agents`, which exists on every OniNix machine, and agents open them only when they need them. Your own `~/.claude` and `~/.codex` files stay yours.
+
+The instruction files are opt-in. `oninix.agents.instructions.enable` is off by default, and the installer writes `oninix.agents.instructions.enable = true;` into `settings.nix` when you choose the AI set. If you are upgrading from 0.3, nothing in `/etc/claude-code` or `/etc/codex` changes until you add that line yourself, so an update never takes over agent policy you manage by hand. With it on, OniNix owns `/etc/claude-code/CLAUDE.md`, the two skills and `/etc/codex/config.toml`. A file you made by hand at one of those paths is replaced at activation, and turning the option off does not bring it back. To keep your own while the option is on, define the same `environment.etc` entry in `settings.nix`: your definition wins, and if you give only `text` it is installed as a read-only copy unless you set `mode`. The harness itself (`oninix.agents.enable`, which follows the AI set) works without the instruction files.
+
+The harness is [Fleetwright](https://github.com/ilyakubryakov/fleetwright), packaged by OniNix. Open a terminal in a project and run `agent` to start Claude Code or Codex in a tmux session you can leave and come back to. `fleet-search` finds earlier decisions in your notes, `agent-ledger` shows where tokens went, and `agent-review` asks the other agent to check a change. Two user timers refresh the search index and the ledger every hour, and they wait while Game mode is on. If an earlier Fleetwright `install.sh` left its own units in `~/.config/systemd/user`, they shadow these ones: run `./install.sh --uninstall` from that checkout first.
+
+At first login OniNix creates `~/Vault` with Fleetwright's starter notes and `~/.config/fleetwright/config.toml`, only if they don't exist. It never overwrites them. `oninix.agents.vaultPath` only picks where that first seed goes; afterwards the notes folder is the `vault_path` in the Fleetwright config, and Control Station → Agents shows it next to whether the harness, the reference pages and the instruction files are in place, and tells you the settings line to add when the instructions are off. `oninix.agents.enable` turns the harness on or off on its own.
+
+Machines installed before this release don't have `AGENTS.md` and `CLAUDE.md` in `/etc/nixos`, and OniNix doesn't write there by itself. Run `sudo oninix-agents config-docs` to add them. It only creates missing files, in a root-owned `/etc/nixos`.
+
 ## Voice
 
 Hold **Right Alt** in a text field, speak, let go. The text lands where your cursor is. Whisper runs on your machine, the audio doesn't go anywhere.
@@ -266,6 +280,7 @@ The video below was added locally as a video project. Installed video projects p
 | `nix/installer/` | The disk installer |
 | `nix/layer/`, `oninix-install` | The desktop layer and its distro installer |
 | `nix/template/` | The machine flake the installer writes |
+| `nix/agents/` | Instructions for coding agents and the per-user seed tool |
 | `desktop/hypr/` | Hyprland, in Lua |
 | `desktop/quickshell/` | Panels, Control Station, Notebook |
 | `desktop/bin/`, `desktop/lib/` | The `oninix-*` commands |

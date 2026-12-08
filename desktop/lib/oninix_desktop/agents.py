@@ -1,8 +1,10 @@
 import time
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 from . import common
@@ -79,6 +81,28 @@ def accounts():
         rows = list(pool.map(lambda probe: probe(), (claude_account, codex_account)))
     return {'accounts': rows, 'default': default_agent() or '',
             'choices': [{'id': row['id'], 'name': row['name'], 'installed': row['installed']} for row in rows]}
+
+INSTRUCTIONS = Path('/etc/oninix/agents/system.md')
+CLAUDE_FILES = (Path('/etc/claude-code/CLAUDE.md'), Path('/etc/claude-code/.claude/skills/oninix-system-change/SKILL.md'))
+CODEX_FILES = (Path('/etc/codex/config.toml'), Path('/etc/codex/skills/oninix-system-change/SKILL.md'))
+
+def harness():
+    explicit = os.environ.get('FLEETWRIGHT_CONFIG')
+    config = Path(explicit).expanduser() if explicit else Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'fleetwright/config.toml'
+    configured, invalid = None, False
+    try:
+        data = tomllib.loads(config.read_text())
+        configured = data.get('vault_path')
+        invalid = 'vault_path' in data and not (isinstance(configured, str) and configured)
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError):
+        invalid = True
+    notes = configured if isinstance(configured, str) and configured and not invalid else '~/Vault'
+    return {'installed': bool(shutil.which('fleet-search') and shutil.which('agent')),
+            'references': INSTRUCTIONS.is_file(),
+            'claude': all(path.is_file() for path in CLAUDE_FILES), 'codex': all(path.is_file() for path in CODEX_FILES),
+            'notes': notes, 'notesExist': Path(notes).expanduser().is_dir(), 'configInvalid': invalid}
 
 def meter(key, fetch, refresh):
     if not shutil.which(key):

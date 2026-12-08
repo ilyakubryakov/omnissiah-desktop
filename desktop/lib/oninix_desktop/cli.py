@@ -178,7 +178,7 @@ def main():
             result = agents.spending(refresh=len(args) == 2)
         elif command == 'data' and len(args) == 1:
             result = {'controls': network.controls, 'notifications': notifications.notifications, 'notification-popups': lambda: notifications.notifications(popup_only=True), 'clipboard': clipboard.clipboard, 'shelf': clipboard.shelf,
-                      'appearance': appearance.appearance, 'wallpapers': appearance.wallpaper_gallery, 'wifi': network.wifi, 'settings': settings.settings, 'agents': agents.accounts}[args[0]]()
+                      'appearance': appearance.appearance, 'wallpapers': appearance.wallpaper_gallery, 'wifi': network.wifi, 'settings': settings.settings, 'agents': agents.accounts, 'agents-harness': agents.harness}[args[0]]()
         else:
             result = action(command, args)
         print(json.dumps(result))

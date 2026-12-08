@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+import argparse
+import fcntl
+import json
+import os
+import stat
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+HOME = Path.home()
+STATE_HOME = Path(os.environ.get('XDG_STATE_HOME') or HOME / '.local/state')
+STATE_FILE = STATE_HOME / 'oninix/agents-seed.json'
+CONFIG_DOCS = Path('@configDocs@')
+FLEETWRIGHT_LIB = '@fleetwrightLib@'
+TEMP_PREFIX = '.oninix-agents-tmp-'
+SEEDING_MARK = '.oninix-agents-seeding'
+DOCS_TARGET = '/etc/nixos'
+DOC_NAMES = ('AGENTS.md', 'CLAUDE.md')
+EXCLUSIVE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def source(name):
+    value = os.environ.get(name)
+    if not value:
+        raise SystemExit(f'oninix-agents: {name} is not set')
+    return Path(value)
+
+
+def config_file():
+    explicit = os.environ.get('FLEETWRIGHT_CONFIG')
+    if explicit:
+        return Path(explicit).expanduser()
+    return Path(os.environ.get('XDG_CONFIG_HOME') or HOME / '.config') / 'fleetwright/config.toml'
+
+
+def toml_string(value):
+    out = ['"']
+    for char in value:
+        code = ord(char)
+        if char in '"\\':
+            out.append('\\' + char)
+        elif code < 0x20 or code == 0x7f:
+            out.append(f'\\u{code:04x}')
+        else:
+            out.append(char)
+    out.append('"')
+    return ''.join(out)
+
+
+class SeedError(Exception):
+    pass
+
+
+def publish(dir_fd, name, data, mode):
+    temp = f'{TEMP_PREFIX}{name}.{os.getpid()}'
+    fd = os.open(temp, EXCLUSIVE, mode, dir_fd=dir_fd)
+    try:
+        try:
+            os.fchmod(fd, mode)
+            with os.fdopen(fd, 'wb', closefd=False) as handle:
+                handle.write(data)
+                handle.flush()
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        try:
+            os.link(temp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd, follow_symlinks=False)
+        except FileExistsError:
+            return False
+        os.fsync(dir_fd)
+        return True
+    finally:
+        os.unlink(temp, dir_fd=dir_fd)
+
+
+def write_exclusive(path, data, mode, dir_fd=None):
+    if dir_fd is not None:
+        return publish(dir_fd, path, data, mode)
+    path = Path(path)
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        return publish(fd, path.name, data, mode)
+    finally:
+        os.close(fd)
+
+
+def create(path, text, mode=0o644):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return write_exclusive(path, text.encode(), mode)
+
+
+def copy_missing(origin, destination):
+    created = 0
+    for item in sorted(origin.rglob('*')):
+        target = destination / item.relative_to(origin)
+        if item.is_symlink():
+            continue
+        if item.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+        elif item.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if write_exclusive(target, item.read_bytes(), 0o644):
+                created += 1
+    return created
+
+
+def check_config():
+    try:
+        data = tomllib.loads(config_file().read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as error:
+        raise SeedError(f'invalid Fleetwright config {config_file()}: {error}')
+    if 'vault_path' in data and not (isinstance(data['vault_path'], str) and data['vault_path']):
+        raise SeedError(f'invalid Fleetwright config {config_file()}: vault_path must be a non-empty string')
+    return data
+
+
+def effective_vault(lib=FLEETWRIGHT_LIB):
+    sys.path.insert(0, lib)
+    from fleetwright import config
+    return config.vault_path()
+
+
+def seed_config(vault):
+    path = config_file()
+    if check_config() is not None:
+        return 'kept'
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return 'created' if create(path, f'vault_path = {toml_string(vault)}\n', 0o600) else 'kept'
+
+
+def clean_temporary(root):
+    for item in root.rglob(TEMP_PREFIX + '*'):
+        if item.is_file() and not item.is_symlink():
+            item.unlink()
+
+
+def has_content(root):
+    return any(not item.name.startswith(TEMP_PREFIX) and item.name != SEEDING_MARK for item in root.iterdir())
+
+
+def seed_vault(_vault):
+    check_config()
+    root = effective_vault()
+    mark = root / SEEDING_MARK
+    resuming = mark.is_file() and not mark.is_symlink()
+    if root.is_dir():
+        clean_temporary(root)
+    if not resuming and root.exists() and has_content(root):
+        return 'kept'
+    root.mkdir(parents=True, exist_ok=True)
+    create(mark, '')
+    copy_missing(source('ONINIX_AGENTS_VAULT_TEMPLATE'), root)
+    mark.unlink()
+    return 'created'
+
+
+def seed_claude_agents(_vault):
+    claude = Path(os.environ.get('CLAUDE_CONFIG_DIR') or HOME / '.claude')
+    folder = source('ONINIX_AGENTS_SUBAGENTS')
+    result = 'kept'
+    for item in sorted(folder.glob('*.md')):
+        if create(claude / 'agents' / item.name, item.read_text()):
+            result = 'created'
+    return result
+
+
+ITEMS = (
+    ('fleetwright-config', seed_config),
+    ('vault', seed_vault),
+    ('claude-subagents', seed_claude_agents),
+)
+
+
+def read_state():
+    try:
+        data = json.loads(STATE_FILE.read_text())
+    except (OSError, ValueError):
+        return {}
+    items = data.get('items') if isinstance(data, dict) else None
+    return items if isinstance(items, dict) else {}
+
+
+def write_state(items):
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    handle, temp = tempfile.mkstemp(dir=STATE_FILE.parent, prefix='.agents-seed-')
+    with os.fdopen(handle, 'w') as out:
+        json.dump({'items': items}, out, indent=2, sort_keys=True)
+        out.write('\n')
+    os.replace(temp, STATE_FILE)
+
+
+def seed(args):
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    failed = False
+    with (STATE_FILE.parent / 'agents-seed.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        items = read_state()
+        for name, action in ITEMS:
+            if name in items:
+                continue
+            try:
+                items[name] = action(args.vault)
+            except (OSError, SeedError) as error:
+                print(f'oninix-agents: {name}: {error}', file=sys.stderr)
+                failed = True
+                continue
+            print(f'{name}: {items[name]}')
+            write_state(items)
+    return 1 if failed else 0
+
+
+def write_docs(target, templates, owner):
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        fd = os.open(target, flags)
+    except OSError as error:
+        print(f'oninix-agents: cannot open {target}: {error.strerror}', file=sys.stderr)
+        return 1
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != owner or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            print(f'oninix-agents: {target} must be owned by the administrator and not writable by others', file=sys.stderr)
+            return 1
+        for name in DOC_NAMES:
+            data = (Path(templates) / name).read_bytes()
+            print(f'{name}: {"created" if write_exclusive(name, data, 0o644, dir_fd=fd) else "kept"}')
+    finally:
+        os.close(fd)
+    return 0
+
+
+def config_docs(_args):
+    return write_docs(DOCS_TARGET, CONFIG_DOCS, 0)
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog='oninix-agents', description='Set up the OniNix agent harness for this user')
+    commands = parser.add_subparsers(dest='command', required=True)
+    first = commands.add_parser('seed', help='create missing per-user files once; never overwrites')
+    first.add_argument('--vault', default=os.environ.get('ONINIX_AGENTS_VAULT', '~/Vault'))
+    first.set_defaults(run=seed)
+    docs = commands.add_parser('config-docs', help='add AGENTS.md and CLAUDE.md to /etc/nixos when missing; run with sudo')
+    docs.set_defaults(run=config_docs)
+    args = parser.parse_args(argv)
+    return args.run(args)
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

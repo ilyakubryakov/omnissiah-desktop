@@ -16,6 +16,30 @@ function readStatus(text) {
     } catch (_) { return null }
 }
 
+function readHarness(text) {
+    try {
+        const data = JSON.parse(text)
+        const flags = ["installed", "references", "claude", "codex", "notesExist", "configInvalid"]
+        if (!flags.every(key => typeof data[key] === "boolean") || typeof data.notes !== "string") return null
+        return {installed: data.installed, references: data.references, claude: data.claude, codex: data.codex,
+                notes: data.notes, notesExist: data.notesExist, configInvalid: data.configInvalid}
+    } catch (_) { return null }
+}
+
+function harnessNotes(harness) {
+    if (harness.configInvalid) return "The Fleetwright config is not valid. Fix it, then check again."
+    return harness.notesExist ? harness.notes : harness.notes + " (not created yet)"
+}
+
+function harnessInstructions(harness, cli) {
+    if (harness[cli]) return "Installed"
+    return harness.installed ? "Off. Set oninix.agents.instructions.enable to true in settings.nix" : "Off"
+}
+
+function harnessReferences(harness) {
+    return harness.references ? "Available in /etc/oninix/agents" : "Not installed"
+}
+
 function localModels(text) {
     try {
         const data = JSON.parse(text)
