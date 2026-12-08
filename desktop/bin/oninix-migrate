@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+import oninix_migrate as migrate
+import oninix_migrations as migrations
+
+def main(args):
+    if args == ['system']:
+        if os.geteuid() != 0:
+            raise SystemExit('System migrations run as root.')
+        migrate.run(migrations.SYSTEM, migrate.SYSTEM_DIR)
+    elif args == ['user']:
+        migrate.run(migrations.USER, migrate.user_dir())
+    elif args == ['status']:
+        for scope, directory in (('system', migrate.SYSTEM_DIR), ('user', migrate.user_dir())):
+            data = migrate.load(directory)
+            print(f'{scope}: schema {data["schema"]}' + (f', failed {data["failed"]["id"]}' if data['failed'] else ''))
+    else:
+        raise SystemExit('Usage: oninix-migrate system|user|status')
+    return 0
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except OSError as error:
+        print(f'oninix-migrate: {error}', file=sys.stderr)
+        sys.exit(0)
