@@ -24,6 +24,13 @@ class UpdatesCardTests(unittest.TestCase):
         chip = (ROOT / "bar" / "BarSystem.qml").read_text()
         self.assertIn("level === 'unverified'", chip)
 
+    def test_an_older_source_is_shown_and_not_offered(self):
+        self.assertIn('level === "older"', CARD)
+        self.assertIn("The configured source is older", CARD)
+        button = re.search(r'visible: root\.level === "due"[^\n]*', CARD)[0]
+        self.assertNotIn("older", button)
+        self.assertIn("level === 'older'", (ROOT / "bar" / "BarSystem.qml").read_text())
+
     def test_notes_sit_inside_a_scrolling_area(self):
         match = re.search(r"Flickable\s*\{[^{}]*releaseNotes[^{}]*\{?.*?id:\s*notes", CARD, re.S)
         self.assertIsNotNone(match)

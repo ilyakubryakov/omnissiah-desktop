@@ -962,28 +962,30 @@ class WorkerTests(SystemCase):
         path.write_text(text)
         return path
 
-    def run_apply_settings(self, args, confirm=0, tty=True):
-        calls = {'gum': [], 'apply': []}
+    def run_apply_settings(self, args, answer='y', tty=True):
+        calls = {'prompts': [], 'apply': []}
         receipt = {'before': {'generation': 7, 'target': str(self.old), 'tree': 'a' * 64},
                    'after': {'generation': 8, 'target': str(self.new), 'tree': 'b' * 64}}
 
         def run(command, **options):
-            if command[0] == 'gum':
-                calls['gum'].append(command)
-                return Mock(returncode=confirm)
             return Mock(returncode=0)
 
         def send(*arguments):
             calls['apply'].append(arguments)
             return receipt
 
+        def ask(prompt):
+            calls['prompts'].append(prompt)
+            if answer is None:
+                raise EOFError
+            return answer
+
         with patch.object(spirit, 'FLAKE', self.flake), patch.object(spirit, 'STATE', self.root / 'spirit'), \
                 patch.object(spirit, 'WORK', self.root / 'spirit/work'), patch.object(spirit, 'SYSTEM_UNDO', self.root / 'spirit/undo.json'), \
                 patch.object(spirit, 'HISTORY', self.root / 'spirit/history.jsonl'), patch.object(spirit, 'build', return_value=self.new), \
                 patch.object(spirit.subprocess, 'run', side_effect=run), patch.object(spirit, 'apply_as_root', side_effect=send), \
-                patch.object(spirit.sys.stdin, 'isatty', return_value=tty), \
+                patch.object(spirit.sys.stdin, 'isatty', return_value=tty), patch('builtins.input', side_effect=ask), \
                 patch.object(spirit, 'say') as say, contextlib.redirect_stdout(io.StringIO()) as out:
-            out.isatty = lambda: tty
             (self.root / 'spirit').mkdir(exist_ok=True)
             code = spirit.apply_settings(args)
         calls.update(code=code, out=out.getvalue(), say=[call.args[0] for call in say.call_args_list])
@@ -994,7 +996,7 @@ class WorkerTests(SystemCase):
         self.assertEqual(calls['code'], 0)
         self.assertIn('-before', calls['out'])
         self.assertIn('+after', calls['out'])
-        self.assertEqual(calls['gum'][0][:2], ['gum', 'confirm'])
+        self.assertIn('Apply this change?', calls['prompts'][0])
         number, digest = 7, system.tree_digest(self.flake)
         self.assertEqual(calls['apply'], [('settings', 'after', number, digest, self.new)])
         undo = json.loads((self.root / 'spirit/undo.json').read_text())
@@ -1003,15 +1005,23 @@ class WorkerTests(SystemCase):
 
     def test_apply_settings_preview_changes_nothing_and_never_asks(self):
         calls = self.run_apply_settings(['--preview', str(self.spirit_file())], tty=False)
-        self.assertEqual((calls['code'], calls['gum'], calls['apply']), (0, [], []))
+        self.assertEqual((calls['code'], calls['prompts'], calls['apply']), (0, [], []))
         self.assertIn('+after', calls['out'])
         self.assertFalse((self.root / 'spirit/undo.json').exists())
 
-    def test_apply_settings_needs_a_human_and_respects_a_no(self):
-        calls = self.run_apply_settings([str(self.spirit_file())], confirm=1)
+    def test_apply_settings_respects_a_no(self):
+        calls = self.run_apply_settings([str(self.spirit_file())], answer='n')
         self.assertEqual((calls['code'], calls['apply']), (0, []))
-        with self.assertRaisesRegex(RuntimeError, 'terminal'):
-            self.run_apply_settings([str(self.spirit_file())], tty=False)
+        self.assertIn('Kept as it was.', calls['say'])
+
+    def test_a_prompt_that_cannot_be_asked_is_neither_a_no_nor_a_yes(self):
+        for kwargs in ({'tty': False}, {'answer': None}):
+            with self.subTest(kwargs):
+                calls = self.run_apply_settings([str(self.spirit_file())], **kwargs)
+                self.assertEqual((calls['code'], calls['apply']), (1, []))
+                self.assertTrue(any('could not ask for confirmation' in line and 'terminal window' in line for line in calls['say']))
+                self.assertNotIn('Kept as it was.', calls['say'])
+                self.assertFalse((self.root / 'spirit/undo.json').exists())
 
     def test_apply_settings_refuses_bad_files_and_has_no_yes_flag(self):
         refused = {'directory': self.root, 'missing': self.root / 'none.nix'}
@@ -1027,7 +1037,7 @@ class WorkerTests(SystemCase):
         for label, path in refused.items():
             with self.subTest(label):
                 calls = self.run_apply_settings([str(path)])
-                self.assertEqual((calls['code'], calls['apply'], calls['gum']), (1, [], []))
+                self.assertEqual((calls['code'], calls['apply'], calls['prompts']), (1, [], []))
         same = self.run_apply_settings([str(self.spirit_file('before'))])
         self.assertEqual((same['code'], same['apply']), (0, []))
         self.assertIn('Nothing to change.', same['say'])
@@ -1706,6 +1716,55 @@ class MaintenanceTests(SystemCase):
         self.assertEqual(stat.S_IMODE(var.stat().st_mode), 0o755)
         self.assertEqual(stat.S_IMODE((var / 'applied.json').stat().st_mode) & 0o044, 0o044)
         self.assertEqual(check(), 'current')
+
+    def check_status(self, candidate):
+        latest = {'type': 'github', 'owner': 'o', 'repo': 'r', 'rev': 'b' * 40, 'narHash': 'sha256-bbbbbbbb'}
+        with patch.object(maintenance, 'FLAKE', self.flake), patch.object(maintenance, 'STATE', self.root / 'state'), \
+                patch.object(maintenance, 'CHECK', self.root / 'state/check.json'), patch.object(maintenance, 'upstream', return_value=latest), \
+                patch.object(maintenance, 'source_releases', return_value=candidate):
+            return maintenance.check()
+
+    def test_a_source_older_than_the_installed_system_is_not_offered_as_an_update(self):
+        installed = release.parse(json.dumps(RELEASES))[1:]
+        old_only = release.parse(json.dumps({'releases': [RELEASES['releases'][2]]}))
+        for label, candidate in (('lower version', old_only), ('no release file', None)):
+            with self.subTest(label), patch.object(maintenance, 'installed_releases', return_value=installed):
+                value = self.check_status(candidate)
+                self.assertEqual(value['items'][0]['status'], 'older')
+                self.assertEqual(value['assessment']['level'], 'older')
+                self.assertIn('older than this system', value['assessment']['summary'])
+                self.assertEqual(value['assessment']['count'], 0)
+                self.assertEqual(maintenance.expected_revision(), '')
+
+    def test_equal_or_newer_versions_and_unknown_installs_stay_ordinary_updates(self):
+        installed = release.parse(json.dumps(RELEASES))[1:]
+        same = release.parse(json.dumps({'releases': [RELEASES['releases'][1]]}))
+        newer = release.parse(json.dumps(RELEASES))
+        for label, candidate, current in (('equal', same, installed), ('newer', newer, installed), ('legacy install', None, None)):
+            with self.subTest(label), patch.object(maintenance, 'installed_releases', return_value=current):
+                self.assertEqual(self.check_status(candidate)['items'][0]['status'], 'available')
+
+    def test_going_back_to_an_older_release_needs_the_explicit_flag_and_an_answer_at_the_terminal(self):
+        installed = release.parse(json.dumps(RELEASES))[1:]
+        with patch.object(maintenance, 'installed_releases', return_value=installed), patch.object(maintenance, 'source_releases', return_value=None):
+            with self.assertRaisesRegex(RuntimeError, '--allow-older'):
+                self.update(expect=B_TOKEN, assume_yes=True)
+            with self.assertRaisesRegex(RuntimeError, 'needs your answer'):
+                self.update(expect=B_TOKEN, assume_yes=True, allow_older=True)
+            self.assertEqual(self.sent, [])
+            prompts = []
+            with patch.object(maintenance.sys.stdin, 'isatty', return_value=True), \
+                    patch('builtins.input', side_effect=lambda prompt: (prompts.append(prompt), 'y')[1]):
+                output = self.update(allow_older=True)
+        self.assertIn('goes back to an older release', output)
+        self.assertIn('older release', prompts[0])
+        self.assertEqual(len(self.sent), 1)
+
+    def test_the_update_confirmation_that_cannot_be_asked_is_not_a_no(self):
+        with patch.object(maintenance.sys.stdin, 'isatty', return_value=True), patch('builtins.input', side_effect=EOFError), \
+                self.assertRaisesRegex(RuntimeError, 'could not ask for confirmation'):
+            self.update(expect=B_TOKEN)
+        self.assertEqual(self.sent, [])
 
     def test_busy_and_failed_workers_are_reported(self):
         self.code = system.BUSY_EXIT
