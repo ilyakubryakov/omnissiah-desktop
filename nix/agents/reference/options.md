@@ -1,0 +1,40 @@
+# OniNix options
+
+Set these in `/etc/nixos/settings.nix` under `oninix`. Everything not listed here is an ordinary NixOS option. A drift check in the repository keeps this list equal to the real options.
+
+| Option | Type and default | What it does |
+|---|---|---|
+| `oninix.enable` | bool, set by the installer | Turns the distribution on. |
+| `oninix.user.name` | string | Login of the main user. |
+| `oninix.user.description` | string, empty | Full name on the greeter. |
+| `oninix.hardware.gpu` | `nvidia`, `amd`, `intel` or `none` | Graphics driver profile. |
+| `oninix.hardware.laptop` | bool, false | Laptop lid, backlight and power handling. |
+| `oninix.hardware.autoMount` | bool, false | Mount removable media in the desktop session. |
+| `oninix.desktop.defaultStyle` | `classic` or `omarchy` | Initial panel layout. |
+| `oninix.desktop.defaultEffects` | `classic` or `omarchy` | Initial Hyprland effects. |
+| `oninix.desktop.musicVisualizer` | bool, true | Music visualizer and lock-screen spectrum. |
+| `oninix.desktop.monoIcons` | bool, true | Automatic monochrome app icons. |
+| `oninix.desktop.gpuRecording` | bool, false | Hardware-accelerated recording. |
+| `oninix.features.gaming` | bool, false | Steam, Proton, Game mode, launchers. |
+| `oninix.features.coding` | bool, false | Editors, toolchains, developer tools. |
+| `oninix.features.music` | bool, false | Low-latency audio and a DAW. |
+| `oninix.features.unity` | bool, false | Unity Hub and editor launcher. |
+| `oninix.features.ai` | bool, false | Claude Code, Codex, Ollama and the agent harness. |
+| `oninix.agents.enable` | bool, follows `features.ai` | The Fleetwright harness and these instructions. |
+| `oninix.agents.vaultPath` | string, `~/Vault` | Shared notes folder that `fleet-search` indexes. |
+| `oninix.voice.enable` | bool, true | Local dictation and voice for the machine spirit. |
+| `oninix.liveWallpapers.enable` | bool, follows `features.gaming` | Wallpaper Engine wallpapers. |
+| `oninix.titlebars.enable` | bool, true | Titlebars on floating workspaces. |
+| `oninix.titlebars.x11MoveResizePatch` | bool, titlebars and gaming | Hyprland patch for X11 move and resize. |
+| `oninix.laptopPower.enable` | bool, follows `hardware.laptop` | Battery power policy. |
+| `oninix.laptopPower.runtimePM` | bool, false | Runtime power management for more PCI and USB devices. |
+| `oninix.backup.enable` | bool, false | Encrypted local backup of the home directory and `/etc/nixos`. |
+| `oninix.backup.mountPoint` | path, `/mnt/oninix-backup` | Where the backup disk is mounted. |
+| `oninix.backup.passwordFile` | path, `/etc/oninix/backup-password` | Root-only password file, outside the Nix store. |
+
+Rules of thumb:
+
+- A feature set is a switch, not a package list. Prefer `oninix.features.*` over adding its packages by hand.
+- A single extra program goes into `environment.systemPackages = with pkgs; [ ... ];` (add `pkgs` to the function arguments).
+- The time zone is `time.timeZone`; keyboard layouts and locales are standard NixOS options.
+- Search the exact option or package name before using it: `nix search nixpkgs NAME`, and `man configuration.nix` for NixOS options.
