@@ -82,11 +82,20 @@ ColumnLayout {
         }
     }
 
-    ColumnLayout {
-        Layout.fillWidth: true; visible: root.releaseNotes.length > 0; spacing: Shared.DesktopStyle.space1
-        Repeater {
-            model: root.releaseNotes
-            Note { required property string modelData; text: "\u2022  " + modelData; color: Colors.muted }
+    Flickable {
+        visible: root.releaseNotes.length > 0
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.min(notes.implicitHeight, root.maxHeight / 3)
+        contentWidth: width; contentHeight: notes.implicitHeight
+        clip: true; boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar {}
+        ColumnLayout {
+            id: notes
+            width: parent.width; spacing: Shared.DesktopStyle.space1
+            Repeater {
+                model: root.releaseNotes
+                Note { required property string modelData; text: "\u2022  " + modelData; color: Colors.muted }
+            }
         }
     }
 
@@ -97,7 +106,7 @@ ColumnLayout {
         glyph: "\u{F06B0}"
         text: root.updates.sessionOpen ? "Update session open" : root.layerMode ? "Update OniNix layer" : "Update OniNix"
         enabled: !root.busy
-        onClicked: root.updateRequested()
+        onClicked: { root.updates.launch(); root.updateRequested() }
     }
 
     Flickable {
