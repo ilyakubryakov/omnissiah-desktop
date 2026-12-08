@@ -124,7 +124,7 @@ class PreparedPlan(unittest.TestCase):
         disk_ = windows_disk()
         disk_['partitions'][2].update(fstype='ntfs', label='Old')
         plan = m.build_plan(prepared(), inventory(disk_))
-        self.assertIn('ntfs filesystem "Old"', plan['warnings'][0])
+        self.assertIn('filesystem of type ntfs labelled "Old"', plan['warnings'][0])
         disk_['partitions'][2]['fstype'] = 'BitLocker'
         plan = m.build_plan(prepared(), inventory(disk_))
         self.assertIn('BitLocker', plan['warnings'][0])
@@ -240,6 +240,7 @@ class Inventory(unittest.TestCase):
                   'parttype': ESP.upper(), 'partlabel': 'EFI'},
                  {'path': '/dev/vda2', 'size': '100000000000', 'type': 'part', 'mountpoints': ['/mnt'],
                   'fstype': 'ext4', 'partuuid': 'cc', 'parttype': LINUX}]},
+            {'name': 'zram0', 'path': '/dev/zram0', 'size': '5000000000', 'type': 'disk', 'mountpoints': ['[SWAP]']},
             {'name': 'sr0', 'path': '/dev/sr0', 'size': '1', 'type': 'rom', 'mountpoints': [None]}]}
         inv = m.inventory_from_lsblk(data, lambda path: 3)
         self.assertEqual([d['path'] for d in inv], ['/dev/vda'])

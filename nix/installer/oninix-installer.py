@@ -168,7 +168,7 @@ def device_in_use(dev):
 def inventory_from_lsblk(data, sequence=lambda path: None):
     result = []
     for dev in data['blockdevices']:
-        if dev.get('type') != 'disk':
+        if dev.get('type') != 'disk' or dev['path'].startswith('/dev/zram'):
             continue
         partitions = []
         for child in dev.get('children', []):
@@ -218,10 +218,10 @@ def find_partition(inventory, path):
 def content_phrase(part):
     if not part['fstype']:
         return 'no recognised filesystem'
-    label = f' "{part["label"]}"' if part['label'] else ''
+    label = f' labelled "{part["label"]}"' if part['label'] else ''
     if part['fstype'].lower() == 'bitlocker':
         return f'a BitLocker encrypted volume{label}'
-    return f'a {part["fstype"]} filesystem{label}'
+    return f'a filesystem of type {part["fstype"]}{label}'
 
 def part_summary(part):
     label = f' "{part["label"]}"' if part['label'] else ''
@@ -627,7 +627,7 @@ def collect():
     while not re.fullmatch(r'[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?', hostname):
         say('Use up to 63 letters, digits or hyphens. Start and end with a letter or digit.', CRIMSON)
         hostname = ask('Computer name', value='oninix')
-    zones = subprocess.check_output(['timedatectl', 'list-timezones'], text=True)
+    zones = '\n'.join(sorted(known_timezones()))
     timezone = gum('filter', '--header', 'Time zone', '--placeholder', 'Type a city',
                    stdin=zones).stdout.strip() or 'UTC'
     layout = choose('Keyboard layouts (switch with Caps Lock)', LAYOUTS)
@@ -709,9 +709,27 @@ def install_to(plan, answers, work, target):
     progress('Building and installing the system')
     run(['nixos-install', '--root', str(target), '--flake', f'{etc}#oninix',
          '--no-root-passwd', '--no-channel-copy'])
+    if plan['boot']['os_prober']:
+        progress('Looking for other systems to list in the boot menu')
+        detect_other_systems(target)
     progress('Setting the user password')
     run(['nixos-enter', '--root', str(target), '--', 'chpasswd'],
         input=f'{answers["user"]}:{answers["password"]}\n', text=True)
+
+BOOTLOADER_PASS = '''set -e
+hash -r
+mkdir -p /run/udev
+mount -t tmpfs tmpfs /run/udev
+cp -a /proc/1/root/run/udev/. /run/udev/ || true
+mount --rbind --mkdir / "$mountPoint"
+mount --make-rslave "$mountPoint"
+/run/current-system/bin/switch-to-configuration boot
+umount -R "$mountPoint" && (rmdir "$mountPoint" 2>/dev/null || true)
+'''
+
+def detect_other_systems(target):
+    run(['nixos-enter', '--root', str(target), '-c', BOOTLOADER_PASS],
+        env={**os.environ, 'NIXOS_INSTALL_BOOTLOADER': '1', 'mountPoint': str(target)})
 
 def release_target(target, encrypt):
     if subprocess.run(['mountpoint', '-q', str(target)]).returncode == 0:
@@ -774,6 +792,9 @@ def load_secret(path):
             raise SystemExit(f'Secret file {path} must be a regular file with mode 0600 owned by the installer user.')
         return handle.read().removesuffix('\n')
 
+def known_timezones():
+    return set(subprocess.check_output(['timedatectl', 'list-timezones'], text=True).split())
+
 def validate_answers(answers, reserved_users=None):
     if reserved_users is None:
         reserved_users = {entry.pw_name for entry in pwd.getpwall() if entry.pw_name != 'nixos'}
@@ -790,7 +811,7 @@ def validate_answers(answers, reserved_users=None):
     if not re.fullmatch(r'[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?', text('hostname')):
         problems.append('hostname is not a valid computer name')
     zone = text('timezone')
-    if zone and not (Path('/usr/share/zoneinfo') / zone).is_file() and zone != 'UTC':
+    if zone and zone != 'UTC' and zone not in known_timezones():
         problems.append('timezone is unknown')
     text('layout')
     if answers.get('gpu') not in GPUS:
