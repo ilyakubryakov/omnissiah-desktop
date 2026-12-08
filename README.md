@@ -33,6 +33,8 @@ Press **Super+A**, or hold **Right Ctrl** and say it. "Install Blender." "Turn o
 3. You get the config diff and the package diff.
 4. **Apply** asks for sudo and switches to exactly the build you looked at. `oninix-spirit undo` brings back the previous settings and system generation.
 
+If I already have a complete `settings.nix` from somewhere else, `oninix-spirit apply-settings FILE` does steps 2 to 4 for it without an agent: I see the same diffs and confirm at the terminal, and `--preview` stops after the diffs. `oninix-spirit undo` works for it too.
+
 I read the diff before I apply. You should too: a NixOS config can change anything an admin can. Rollback covers system software and config. Your home files keep their current contents.
 
 I wanted a way to ask for a change, read what it would do and keep a way back.
