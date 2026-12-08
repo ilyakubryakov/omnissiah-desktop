@@ -1,8 +1,10 @@
 import time
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 from . import common
@@ -79,6 +81,18 @@ def accounts():
         rows = list(pool.map(lambda probe: probe(), (claude_account, codex_account)))
     return {'accounts': rows, 'default': default_agent() or '',
             'choices': [{'id': row['id'], 'name': row['name'], 'installed': row['installed']} for row in rows]}
+
+INSTRUCTIONS = Path('/etc/oninix/agents/system.md')
+
+def harness():
+    config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'fleetwright/config.toml'
+    try:
+        configured = tomllib.loads(config.read_text()).get('vault_path')
+    except (OSError, ValueError):
+        configured = None
+    notes = configured if isinstance(configured, str) and configured else '~/Vault'
+    return {'installed': bool(shutil.which('fleet-search') and shutil.which('agent')),
+            'instructions': INSTRUCTIONS.is_file(), 'notes': notes, 'notesExist': Path(notes).expanduser().is_dir()}
 
 def meter(key, fetch, refresh):
     if not shutil.which(key):

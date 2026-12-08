@@ -15,10 +15,12 @@ ColumnLayout {
     property string confirm: ""
     readonly property var accounts: status?.accounts || []
     property var models: null
+    property var harness: null
 
     function refresh() {
         if (!reader.running && !writer.running) reader.running = true
         if (!localRead.running) localRead.running = true
+        if (!harnessRead.running) harnessRead.running = true
     }
     function login(id) {
         if (id !== "claude" && id !== "codex") return
@@ -66,6 +68,13 @@ ColumnLayout {
         command: [DesktopData.helper, "data", "agent-budget"]
         stdout: StdioCollector { id: localReply }
         onExited: code => root.models = code === 0 ? Logic.localModels(localReply.text) : null
+    }
+
+    Process {
+        id: harnessRead
+        command: [DesktopData.helper, "data", "agents-harness"]
+        stdout: StdioCollector { id: harnessReply }
+        onExited: code => root.harness = code === 0 ? Logic.readHarness(harnessReply.text) : null
     }
 
     SettingsGroup {
@@ -145,6 +154,23 @@ ColumnLayout {
             title: "Ollama"
             subtitle: root.models === null ? "Local model status unavailable"
                 : root.models.length ? root.models.join(", ") : "No local models installed"
+        }
+    }
+    SettingsGroup {
+        title: "Agent harness"
+        visible: root.harness !== null && (root.harness.installed || root.harness.instructions)
+        footer: "Run agent in a terminal to start or reattach a session."
+        SettingsRow {
+            title: "Fleetwright"
+            subtitle: root.harness?.installed ? "Installed" : "Not installed"
+        }
+        SettingsRow {
+            title: "System instructions"
+            subtitle: root.harness?.instructions ? "Installed for Claude Code and Codex" : "Not installed"
+        }
+        SettingsRow {
+            title: "Notes"
+            subtitle: root.harness ? Logic.harnessNotes(root.harness) : ""
         }
     }
 }

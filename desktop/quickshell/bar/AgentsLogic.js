@@ -16,6 +16,19 @@ function readStatus(text) {
     } catch (_) { return null }
 }
 
+function readHarness(text) {
+    try {
+        const data = JSON.parse(text)
+        const valid = typeof data.installed === "boolean" && typeof data.instructions === "boolean"
+            && typeof data.notes === "string" && typeof data.notesExist === "boolean"
+        return valid ? {installed: data.installed, instructions: data.instructions, notes: data.notes, notesExist: data.notesExist} : null
+    } catch (_) { return null }
+}
+
+function harnessNotes(harness) {
+    return harness.notesExist ? harness.notes : harness.notes + " (created at next login)"
+}
+
 function localModels(text) {
     try {
         const data = JSON.parse(text)
