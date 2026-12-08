@@ -567,6 +567,22 @@ def recheck(dir_fd, identity, number, digest, previous=None):
     if tree_digest(dir_fd, True) != digest:
         raise stale()
 
+def final_check(dir_fd, identity, name, before, info, number, previous):
+    fd_info = os.fstat(dir_fd)
+    try:
+        live = os.stat(FLAKE_DIR, follow_symlinks=False)
+    except OSError:
+        raise stale() from None
+    if (fd_info.st_dev, fd_info.st_ino) != identity or (live.st_dev, live.st_ino) != identity or not trusted(fd_info):
+        raise stale()
+    if generation() != number or mismatch_text() or PROFILE.resolve() != previous or CURRENT.resolve() != previous:
+        raise stale()
+    data, now = read_trusted(dir_fd, name, optional=True)
+    if data != before or (now is None) != (info is None):
+        raise stale()
+    if now is not None and (stat.S_IMODE(now.st_mode), now.st_uid, now.st_gid) != (stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid):
+        raise stale('The file changed its mode or owner since the preview. Run the request again.')
+
 def guard(state_fd):
     state, _ = load_journal(state_fd)
     if state != 'none' or activation_running():
@@ -693,6 +709,7 @@ def run_apply(options, name, proposal, request_fd):
             publish(True, options.who, int(time.time()))
             try:
                 recheck(dir_fd, identity, options.generation, options.digest, previous)
+                final_check(dir_fd, identity, name, before, info, options.generation, previous)
             except Refusal:
                 record['failed'] = True
                 record['error'] = 'the system changed before anything was written'
@@ -834,22 +851,9 @@ def record_identity(base_fd, state_fd):
         return 'unknown-none'
     return f'unknown-{info.st_dev}-{info.st_ino}-{info.st_mtime_ns}-{info.st_size}'
 
-def archive(base_fd, state_fd):
-    suffix = f'.archived-{int(time.time())}-{secrets.token_hex(4)}'
-    if state_fd is None:
-        os.rename(TRANSACTION, TRANSACTION + suffix, src_dir_fd=base_fd, dst_dir_fd=base_fd)
-        os.fsync(base_fd)
-    else:
-        os.mkdir('archive' + suffix, 0o700, dir_fd=state_fd)
-        target = os.open('archive' + suffix, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=state_fd)
-        try:
-            for entry in sorted(os.scandir(state_fd), key=lambda item: item.name):
-                if entry.name == JOURNAL or entry.name.startswith('backup-'):
-                    os.rename(entry.name, entry.name, src_dir_fd=state_fd, dst_dir_fd=target)
-            os.fsync(target)
-        finally:
-            os.close(target)
-        os.fsync(state_fd)
+def archive(base_fd):
+    os.rename(TRANSACTION, f'{TRANSACTION}.archived-{int(time.time())}-{secrets.token_hex(4)}', src_dir_fd=base_fd, dst_dir_fd=base_fd)
+    os.fsync(base_fd)
     unpin()
 
 def recover_action(options):
@@ -873,8 +877,8 @@ def recover_action(options):
             if shown != options.id:
                 raise Refusal('The record changed since you looked at it.', RECOVER_EXIT)
             if options.action == 'archive':
-                archive(base_fd, state_fd)
-                say('The record and its saved files were set aside together in /var/lib/oninix. Nothing else was changed.')
+                archive(base_fd)
+                say('The record and its saved files were set aside together as one directory in /var/lib/oninix. Nothing else was changed.')
                 return
             if state == 'unknown':
                 raise Refusal('The update record cannot be used. Only setting it aside is possible.', RECOVER_EXIT)

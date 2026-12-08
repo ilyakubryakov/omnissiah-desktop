@@ -735,11 +735,11 @@ class WorkerTests(SystemCase):
     def test_archive_moves_the_record_and_its_backups_together_and_later_updates_cannot_overwrite_them(self):
         self.interrupt()
         self.assertEqual(self.recover('archive'), 0)
-        folders = list(self.journal_path().parent.glob('archive.archived-*'))
+        folders = list((self.root / 'var').glob('transaction.archived-*'))
         self.assertEqual(len(folders), 1)
         self.assertEqual(sorted(path.name for path in folders[0].iterdir()), ['backup-settings.nix', 'journal.json'])
         self.assertEqual((folders[0] / 'backup-settings.nix').read_text(), 'before')
-        self.assertFalse((self.journal_path().parent / 'backup-settings.nix').exists())
+        self.assertFalse((self.root / 'var/transaction/backup-settings.nix').exists())
         self.point(self.old, 7)
         self.assertEqual(self.apply(proposal=b'second'), 0)
         self.assertEqual((folders[0] / 'backup-settings.nix').read_text(), 'before')
@@ -808,6 +808,66 @@ class WorkerTests(SystemCase):
         self.assertEqual(launch.call_args.args[0][:3], ['recover', '--action', 'restore'])
         self.assertIn('restore the files in /etc/nixos only', out.getvalue())
 
+    def test_a_mode_tightened_during_journal_publication_is_refused_not_written_back(self):
+        count = []
+        with patch.object(system, 'publish', side_effect=lambda *a, **k: (count.append(1), (self.flake / 'settings.nix').chmod(0o640) if len(count) == 2 else None)):
+            self.assertEqual(self.apply(), system.STALE_EXIT)
+        self.assertEqual(stat.S_IMODE((self.flake / 'settings.nix').stat().st_mode), 0o640)
+        self.assertEqual((self.flake / 'settings.nix').read_text(), 'before')
+        self.assertEqual(self.calls, [])
+        self.assertEqual(system.classify(), 'none')
+
+    def test_replacing_the_directory_during_the_final_scan_is_refused(self):
+        real = system.tree_digest
+
+        def scan_then_swap(*args, **kwargs):
+            value = real(*args, **kwargs)
+            if not (self.root / 'old-etc').exists():
+                self.flake.rename(self.root / 'old-etc')
+                shutil.copytree(self.root / 'old-etc', self.flake, symlinks=True)
+            return value
+
+        digest = real(self.flake)
+        with patch.object(system, 'tree_digest', side_effect=scan_then_swap):
+            self.assertEqual(self.apply(digest=digest), system.STALE_EXIT)
+        self.assertEqual((self.flake / 'settings.nix').read_text(), 'before')
+        self.assertEqual((self.root / 'old-etc/settings.nix').read_text(), 'before')
+        self.assertEqual(self.calls, [])
+        self.assertEqual(system.classify(), 'none')
+
+    def test_owner_group_and_target_are_revalidated_right_before_the_replacement(self):
+        info = (self.flake / 'settings.nix').stat()
+        original = system.final_check
+        calls = []
+
+        def spy(*args):
+            calls.append(1)
+            return original(*args)
+
+        with patch.object(system, 'final_check', side_effect=spy):
+            self.assertEqual(self.apply(), 0)
+        self.assertEqual(calls, [1])
+        before = stat.S_IMODE(info.st_mode)
+        self.assertEqual(stat.S_IMODE((self.flake / 'settings.nix').stat().st_mode), before)
+
+    def test_a_failed_archive_rename_leaves_the_record_and_its_backup_usable(self):
+        self.interrupt_before_switch()
+        real = os.rename
+
+        def failing(source, target, **kwargs):
+            if source == 'transaction':
+                raise OSError(errno.EIO, 'injected')
+            return real(source, target, **kwargs)
+
+        with patch.object(system.os, 'rename', side_effect=failing):
+            self.assertEqual(self.recover('archive'), system.REFUSED_EXIT)
+        self.assertTrue(self.journal_path().exists())
+        self.assertTrue((self.root / 'var/transaction/backup-settings.nix').exists())
+        self.assertEqual(self.unfinished(), 'interrupted')
+        self.assertEqual(list((self.root / 'gcroots').glob('pending-*')).__len__(), 2)
+        self.assertEqual(self.recover('restore'), 0)
+        self.assertEqual((self.flake / 'settings.nix').read_text(), 'before')
+
     def test_a_still_loaded_activation_unit_delays_automatic_go_back(self):
         self.fail_on = 'new'
         with patch.object(system, 'unit_state', return_value=('loaded', 'failed')), \
@@ -860,7 +920,7 @@ class WorkerTests(SystemCase):
         self.interrupt()
         self.assertEqual(self.recover('archive'), 0)
         self.assertFalse(self.journal_path().exists())
-        self.assertTrue(list(self.journal_path().parent.glob('archive.archived-*/journal.json')))
+        self.assertTrue(list((self.root / 'var').glob('transaction.archived-*/journal.json')))
         self.assertEqual(self.unfinished(), 'none')
 
     def good_journal(self):
@@ -917,7 +977,7 @@ class WorkerTests(SystemCase):
         self.journal_path().write_text('{')
         self.assertEqual(self.unfinished(), 'none')
         self.assertEqual(self.recover('archive'), 0)
-        self.assertTrue(list(self.journal_path().parent.glob('archive.archived-*/journal.json')))
+        self.assertTrue(list((self.root / 'var').glob('transaction.archived-*/journal.json')))
         self.assertEqual(self.apply(number=8, proposal=b'again'), 0)
         (self.root / 'var/transaction').chmod(0o755)
         self.assertEqual(system.classify(), 'unknown')
