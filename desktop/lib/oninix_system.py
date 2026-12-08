@@ -330,7 +330,13 @@ def load_journal_token(state_fd):
     except FileNotFoundError:
         return 'none', None, None
     except OSError:
-        return 'unknown', None, 'unknown-unopenable'
+        try:
+            info = os.stat(JOURNAL, dir_fd=state_fd, follow_symlinks=False)
+            link = hashlib.sha256(os.readlink(JOURNAL, dir_fd=state_fd).encode(errors='replace')).hexdigest()[:12] \
+                if stat.S_ISLNK(info.st_mode) else 'none'
+            return 'unknown', None, f'{token_of(info)}-{stat.S_IFMT(info.st_mode):o}-{link}'
+        except OSError:
+            return 'unknown', None, 'unknown-unobservable'
     with os.fdopen(fd, 'rb') as handle:
         info = os.fstat(handle.fileno())
         token = token_of(info)
@@ -677,19 +683,21 @@ def running_identity(root):
 def running_revision(root):
     return running_identity(root)[0]
 
+def identity_equal(first, second):
+    one, two = first.get('narHash'), second.get('narHash')
+    if one and two:
+        return one == two
+    one, two = first.get('rev') or first.get('revision'), second.get('rev') or second.get('revision')
+    if one and two:
+        return one == two
+    return None
+
 def source_state(locked):
-    wanted_rev, wanted_hash = locked.get('rev'), locked.get('narHash')
-    if not wanted_rev and not wanted_hash:
+    if not locked.get('rev') and not locked.get('narHash'):
         return 'unknown'
     for root in (CURRENT, PROFILE):
         revision, content = running_identity(root)
-        if wanted_hash and content:
-            same = content == wanted_hash
-        elif wanted_rev and revision:
-            same = revision == wanted_rev
-        else:
-            same = False
-        if not same:
+        if identity_equal({'rev': revision, 'narHash': content}, locked) is not True:
             return 'pending'
     return 'applied'
 
@@ -710,20 +718,29 @@ def configuration_state(flake):
     if not applied:
         return 'unknown'
     try:
-        if Path(applied['target']) != CURRENT.resolve():
+        if Path(applied['target']) != CURRENT.resolve() or Path(applied['target']) != PROFILE.resolve():
             return 'unknown'
         return 'same' if tree_digest(flake) == applied['tree'] else 'differs'
     except (OSError, Refusal):
         return 'unknown'
 
 def write_applied(target, tree):
-    with contextlib.suppress(OSError):
+    try:
         atomic_write(STATE_DIR / 'applied.json', json.dumps({'target': str(target), 'tree': tree}), mode=0o644,
                      fsync=True, fsync_parent=True)
+        return True
+    except OSError as error:
+        say('The new system is active, but the note that lets the updater recognise it could not be saved '
+            f'({error}). The next update rebuilds once to settle that.')
+        return False
 
 def forget_applied():
-    with contextlib.suppress(OSError):
+    try:
         (STATE_DIR / 'applied.json').unlink()
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        say(f'The note about the last applied configuration could not be removed ({error}). The next update rebuilds once.')
 
 def apply(options):
     name = KIND_FILE[options.kind]
@@ -828,10 +845,19 @@ def current_file(dir_fd, name):
     data, info = read_trusted(dir_fd, name, optional=True)
     return (None if data is None else sha256(data)), info
 
-def restore_plan(dir_fd, state_fd, record):
+def skip_reason(now, item, info):
+    if now == item['before'] and now != item['after']:
+        return 'is already at the prior version'
+    if now != item['after']:
+        return 'has different contents than the update wrote'
+    if info is None or stat.S_IMODE(info.st_mode) != item['mode']:
+        return 'has a different file mode than the update wrote'
+    return 'changed'
+
+def restore_plan(dir_fd, state_fd, record, restore_only=False):
     plan, notes = [], []
     for name, item in record['files'].items():
-        now, _ = current_file(dir_fd, name)
+        now, info = current_file(dir_fd, name)
         if now == item['after'] and now != item['before']:
             if item['before'] is None:
                 plan.append((name, item, None))
@@ -840,16 +866,19 @@ def restore_plan(dir_fd, state_fd, record):
                 if sha256(data) != item['before']:
                     raise Refusal(f'The backup of {name} does not match the record.')
                 plan.append((name, item, data))
+        elif restore_only:
+            notes.append(f'{name} {skip_reason(now, item, info)}, so I left it as it is.')
         elif now != item['before']:
             notes.append(f'{name} was edited since the update, so I left it as it is.')
     return plan, notes
 
-def apply_restore(dir_fd, plan, notes):
+def apply_restore(dir_fd, plan, notes, restore_only=False):
     restored = []
     for name, item, data in plan:
         now, info = current_file(dir_fd, name)
         if now != item['after'] or info is None or stat.S_IMODE(info.st_mode) != item['mode']:
-            notes.append(f'{name} was edited while the old system started, so I left it as it is.')
+            reason = skip_reason(now, item, info) if restore_only else 'was edited while the old system started'
+            notes.append(f'{name} {reason}, so I left it as it is.')
         elif data is None:
             remove_file(dir_fd, name)
             restored.append(name)
@@ -873,8 +902,8 @@ def go_back(dir_fd, state_fd, record, switched=True):
     return notes
 
 def restore_files(dir_fd, state_fd, record):
-    plan, notes = restore_plan(dir_fd, state_fd, record)
-    restored = apply_restore(dir_fd, plan, notes)
+    plan, notes = restore_plan(dir_fd, state_fd, record, True)
+    restored = apply_restore(dir_fd, plan, notes, True)
     close_record(state_fd, record, 'kept')
     forget_applied()
     summary = ('Restored: ' + ', '.join(restored) + '.') if restored else 'Restored: nothing.'
@@ -884,13 +913,13 @@ def disagreement(record):
     try:
         dir_fd = open_dir(FLAKE_DIR)
     except (OSError, Refusal):
-        return []
+        return None
     try:
         names = [name for name, item in record['files'].items()
                  if current_file(dir_fd, name)[0] == item['after'] and CURRENT.resolve() != Path(record['target'])]
         return [f'/etc/nixos/{name} already holds the new version, but the running system is not the one built from it.' for name in names]
     except Exception:
-        return []
+        return None
     finally:
         os.close(dir_fd)
 
@@ -943,6 +972,14 @@ def archive(base_fd, state_fd, expected):
     state, record, token = load_journal_token(state_fd) if state_fd is not None else ('unknown', None, directory_token(base_fd))
     if (record['id'] if state == 'unfinished' else token) != expected:
         raise Refusal('The record changed since you looked at it.', RECOVER_EXIT)
+    if state_fd is not None:
+        held = os.fstat(state_fd)
+        try:
+            live = os.stat(TRANSACTION, dir_fd=base_fd, follow_symlinks=False)
+        except OSError:
+            raise Refusal('The record directory is gone.', RECOVER_EXIT) from None
+        if (held.st_dev, held.st_ino) != (live.st_dev, live.st_ino):
+            raise Refusal('The record directory was replaced since you looked at it.', RECOVER_EXIT)
     os.rename(TRANSACTION, f'{TRANSACTION}.archived-{int(time.time())}-{secrets.token_hex(4)}', src_dir_fd=base_fd, dst_dir_fd=base_fd)
     os.fsync(base_fd)
     unpin()
@@ -975,10 +1012,14 @@ def recover_action(options):
                 raise Refusal('The update record cannot be used. Only setting it aside is possible.', RECOVER_EXIT)
             if options.action in ('keep', 'keep-anyway'):
                 notes = disagreement(record)
+                if options.action == 'keep' and notes is None:
+                    raise Refusal('I could not check whether /etc/nixos matches the running system. Close the record anyway, or fix /etc/nixos first. Nothing was changed.', KEEP_EXIT)
                 if notes and options.action == 'keep':
                     raise Refusal(' '.join(notes) + ' Restore the old files first, or close the record anyway. Nothing was changed.', KEEP_EXIT)
                 close_record(state_fd, record, 'kept')
-                for note in notes:
+                if notes is None:
+                    say('I could not check whether /etc/nixos matches the running system. The record was closed and nothing else was changed.')
+                for note in notes or []:
                     say(note + ' The record was closed and /etc/nixos was left as it is. Running sudo oninix-maintenance apply-system applies what /etc/nixos says.')
                 return
             dir_fd = open_dir(FLAKE_DIR)

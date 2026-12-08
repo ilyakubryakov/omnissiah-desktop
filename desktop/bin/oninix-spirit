@@ -17,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 import oninix_system as system
 from oninix_agent_config import default_agent as agent, set_default
+from oninix_files import atomic_write
 
 BRASS, GLOW, BONE, CRIMSON, MUTED = '#c1893e', '#e0a95a', '#d9c4a3', '#b8473a', '#a68a6f'
 for key, value in {
@@ -72,6 +73,12 @@ Edit only flake.nix in the current directory, and only its extraPackages list. T
 already imports the rest of the OniNix desktop. Packages must come from the existing pkgs.
 Keep existing packages unless the request changes them. You cannot change the host system
 or its package manager. Do not apply the change. Finish with a short summary in the owner's language."""
+
+def exact_read(path):
+    return Path(path).read_bytes().decode('utf-8')
+
+def exact_write(path, text):
+    Path(path).write_bytes(text.encode('utf-8'))
 
 def say(text, color=GLOW):
     subprocess.run(['gum', 'style', '--foreground', color, '--bold', '--', text])
@@ -170,7 +177,7 @@ def run_agent(name, request, before):
         job = root / 'job'
         job.mkdir()
         agent_home.mkdir()
-        (job / EDITABLE).write_text(before)
+        exact_write(job / EDITABLE, before)
         auth = (Path(os.environ.get('CLAUDE_CONFIG_DIR', home / '.claude')) / '.credentials.json'
                 if name == 'claude' else Path(os.environ.get('CODEX_HOME', home / '.codex')) / 'auth.json')
         auth_copy = agent_home / f'.{name}' / auth.name
@@ -301,7 +308,7 @@ def ask(args):
     if not request:
         return 1
     original_hash = prepare()
-    before = (WORK / EDITABLE).read_text()
+    before = exact_read(WORK / EDITABLE)
     say(f'Asking {name.capitalize()}…', MUTED)
     try:
         after, summary = run_agent(name, request, before)
@@ -330,7 +337,7 @@ def show_preview(before, after, result):
 
 def review_and_apply(request, summary, name, before, after, original_hash, preview_only=False):
     (WORK / EDITABLE).unlink()
-    (WORK / EDITABLE).write_text(after)
+    exact_write(WORK / EDITABLE, after)
     if after == before:
         say('Nothing to change. ' + summary, BRASS)
         return 0
@@ -376,7 +383,7 @@ def apply_settings(args):
         say(f'{path} must be UTF-8 text without NUL bytes.', CRIMSON)
         return 1
     original_hash = prepare()
-    before = (WORK / EDITABLE).read_text()
+    before = exact_read(WORK / EDITABLE)
     if text == before:
         say('Nothing to change.', BRASS)
         return 0
@@ -399,13 +406,13 @@ def set_timezone(zone):
         raise ValueError('Unknown time zone.')
     original_hash = prepare()
     settings = WORK / EDITABLE
-    before = settings.read_text()
+    before = exact_read(settings)
     assignment = re.compile(r'(?m)^([ \t]*time\.timeZone[ \t]*=[ \t]*)"[A-Za-z0-9_+./-]+"([ \t]*;)')
     after, count = assignment.subn(lambda match: match[1] + json.dumps(zone) + match[2], before)
     if count != 1:
         raise RuntimeError('Set time.timeZone directly in settings.nix and rebuild this system.')
     settings.unlink()
-    settings.write_text(after)
+    exact_write(settings, after)
     say(f'Setting the time zone to {zone}.', BRASS)
     result = build()
     localtime = result / 'etc/localtime'
@@ -439,13 +446,21 @@ def apply_system(before, after, result, original_hash):
     subprocess.run(['sudo', '-v'], check=True)
     digest, number = original_hash
     receipt = apply_as_root('settings', after, number, digest, result)
-    SYSTEM_UNDO.write_text(json.dumps({'before': before, 'after': after, 'receipt': receipt}))
+    try:
+        atomic_write(SYSTEM_UNDO, json.dumps({'before': before, 'after': after, 'receipt': receipt}), mode=0o600,
+                     fsync=True, fsync_parent=True)
+    except OSError as error:
+        raise RuntimeError(
+            f'The change was applied, but the record that undo needs could not be saved ({error}). To go back, run '
+            f'sudo nix-env --profile /nix/var/nix/profiles/system --switch-generation {receipt["before"]["generation"]} and then '
+            'sudo /nix/var/nix/profiles/system/bin/switch-to-configuration switch, and put the old settings back into '
+            '/etc/nixos/settings.nix. A copy of the old file is in /var/lib/oninix/transaction/backup-settings.nix until the next change.') from None
 
 def write_flake(text):
     dest = FLAKE / EDITABLE
     temp = dest.with_suffix('.nix.tmp')
-    with temp.open('w') as handle:
-        handle.write(text)
+    with temp.open('wb') as handle:
+        handle.write(text.encode('utf-8'))
         handle.flush()
         os.fsync(handle.fileno())
     temp.replace(dest)
@@ -457,7 +472,7 @@ def layer_paths():
 
 def apply_layer(before, after, result):
     system.layer_check(LAYER_PROFILE)
-    if (FLAKE / EDITABLE).read_text() != before:
+    if exact_read(FLAKE / EDITABLE) != before:
         raise RuntimeError('The layer flake changed during the preview. Run the request again.')
     profile = Path(LAYER_PROFILE)
     previous = os.readlink(profile)
@@ -470,7 +485,7 @@ def apply_layer(before, after, result):
             if layer_paths() != [str(result)]:
                 raise RuntimeError('The profile does not match the reviewed build.')
     except BaseException:
-        if (FLAKE / EDITABLE).read_text() == after:
+        if exact_read(FLAKE / EDITABLE) == after:
             write_flake(before)
         try:
             if system.layer_generation(profile) != number:
@@ -494,7 +509,7 @@ def undo_layer():
     if entry:
         if entry['current'] != os.readlink(profile):
             raise RuntimeError('The OniNix profile changed after the last spirit request. Ask the spirit to reverse the package change in the current profile.')
-        if (FLAKE / EDITABLE).read_text() != entry['after']:
+        if exact_read(FLAKE / EDITABLE) != entry['after']:
             raise RuntimeError('The layer flake has edits since the last spirit change. Save them before undoing.')
         rollback += ['--to', entry['previous'].rsplit('-', 2)[-2]]
         system.layer_check(profile)
@@ -514,7 +529,7 @@ def undo():
         raise RuntimeError('No machine spirit change to undo.')
     change = json.loads(SYSTEM_UNDO.read_text())
     receipt = change['receipt']
-    if system.generation() != receipt['after']['generation'] or (FLAKE / EDITABLE).read_text() != change['after']:
+    if system.generation() != receipt['after']['generation'] or exact_read(FLAKE / EDITABLE) != change['after']:
         raise RuntimeError('The system or its settings changed after the last spirit request.')
     say('Returning to the previous system…', BRASS)
     subprocess.run(['sudo', '-v'], check=True)
