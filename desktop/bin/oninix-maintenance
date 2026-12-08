@@ -89,10 +89,13 @@ def flake_ref(locked):
     if kind == 'github':
         return f"github:{locked['owner']}/{locked['repo']}/{locked['rev']}{pin}"
     if kind == 'git':
-        return 'git+' + locked['url'] + '?rev=' + locked['rev'] + pin
+        ref = '&ref=' + locked['ref'] if locked.get('ref') else ''
+        return 'git+' + locked['url'] + '?rev=' + locked['rev'] + ref + pin
     if kind == 'path':
         return 'path:' + locked['path'] + pin
     raise ValueError('Unsupported update source')
+
+UNREADABLE = object()
 
 def source_releases(locked, offline=False):
     try:
@@ -101,14 +104,14 @@ def source_releases(locked, offline=False):
         result.check_returncode()
         data = json.loads(result.stdout)
         if locked.get('narHash') and data.get('locked', {}).get('narHash') != locked['narHash']:
-            return None
+            return UNREADABLE
         return release.load_source(data['path'])
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-        return None
+        return UNREADABLE
 
 def installed_releases(locked):
     return release.installed_releases(Path(os.environ.get('ONINIX_RELEASE_FILE', release.ETC_RELEASE))) \
-        or source_releases(locked, offline=True)
+        or (lambda found: None if found is UNREADABLE else found)(source_releases(locked, offline=True))
 
 def describe_release(locked, latest, newer):
     installed_all = installed_releases(locked)
@@ -116,14 +119,18 @@ def describe_release(locked, latest, newer):
     installed_version = installed['version'] if installed else None
     candidate = None
     candidate_all = None
+    unreadable = False
     if newer:
         candidate_all = source_releases(latest)
+        unreadable = candidate_all is UNREADABLE
+        candidate_all = None if unreadable else candidate_all
         candidate = release.newest(candidate_all)
     candidate_version = candidate['version'] if candidate else None
+    unreadable = newer and unreadable
     value = {'installed': installed_version, 'installedDate': installed['date'] if installed else None,
              'candidate': candidate_version, 'candidateDate': candidate['date'] if candidate else None,
              'lines': release.lines_since(candidate_all, installed_version) if newer else []}
-    older = bool(newer and installed_version and (
+    older = bool(newer and not unreadable and installed_version and (
         candidate_all is None or (candidate_version and release.version_key(candidate_version) < release.version_key(installed_version))))
     value['older'] = older
     if newer:

@@ -105,7 +105,7 @@ class ReleaseTests(unittest.TestCase):
                 output = json.dumps({'path': temp, 'locked': {'narHash': answer}})
                 with patch.object(maintenance.subprocess, 'run', return_value=Mock(stdout=output, check_returncode=lambda: None)):
                     found = maintenance.source_releases(locked)
-                self.assertEqual(found and found[0]['version'], expected)
+                self.assertEqual(None if found is maintenance.UNREADABLE else found[0]['version'], expected)
 
     def test_missing_or_broken_file_gives_none(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -1735,6 +1735,15 @@ class MaintenanceTests(SystemCase):
                 self.assertIn('older than this system', value['assessment']['summary'])
                 self.assertEqual(value['assessment']['count'], 0)
                 self.assertEqual(maintenance.expected_revision(), '')
+
+    def test_an_unreadable_candidate_source_is_never_called_older(self):
+        installed = release.parse(json.dumps(RELEASES))[1:]
+        with patch.object(maintenance, 'installed_releases', return_value=installed):
+            self.assertEqual(self.check_status(maintenance.UNREADABLE)['items'][0]['status'], 'available')
+
+    def test_a_git_source_is_looked_up_with_its_locked_ref(self):
+        locked = {'type': 'git', 'url': 'file:///repo', 'rev': 'a' * 40, 'ref': 'refs/heads/topic', 'narHash': 'sha256-x'}
+        self.assertIn('&ref=refs/heads/topic', maintenance.flake_ref(locked))
 
     def test_equal_or_newer_versions_and_unknown_installs_stay_ordinary_updates(self):
         installed = release.parse(json.dumps(RELEASES))[1:]
