@@ -29,6 +29,19 @@
         ];
       }).config;
       patchedHyprland = gamingTitlebars.programs.hyprland.package;
+      releases = (builtins.fromJSON (builtins.readFile ./nix/release.json)).releases;
+      evaluateSettings = file: (lib.nixosSystem {
+        inherit system;
+        modules = [
+          self.nixosModules.default
+          {
+            fileSystems."/" = { device = "/dev/disk/by-label/nixos"; fsType = "ext4"; };
+            boot.loader.grub.devices = [ "nodev" ];
+          }
+          file
+        ];
+      }).config.system.build.toplevel.drvPath;
+      demoConfig = self.nixosConfigurations.demo.config;
     in
     {
       nixosModules.default = import ./nix/modules;
@@ -71,6 +84,14 @@
           assert gamingTitlebars.oninix.titlebars.x11MoveResizePatch;
           assert builtins.elem ./nix/pkgs/hyprland-x11-moveresize.patch patchedHyprland.patches;
           pkgs.writeText "oninix-gaming-titlebars-evaluated" (builtins.unsafeDiscardStringContext patchedHyprland.drvPath);
+        legacy-settings =
+          pkgs.writeText "oninix-legacy-settings-evaluated" (builtins.unsafeDiscardStringContext
+            (lib.concatMapStringsSep "\n" evaluateSettings [ ./nix/tests/settings-v0.3.nix ./nix/template/settings.nix ]));
+        release =
+          assert demoConfig.oninix.release.version == (builtins.head releases).version;
+          assert lib.hasInfix ''ONINIX_VERSION="${demoConfig.oninix.release.version}"'' demoConfig.environment.etc."os-release".text;
+          assert (builtins.fromJSON demoConfig.environment.etc."oninix/release.json".text).releases == releases;
+          pkgs.writeText "oninix-release-evaluated" demoConfig.oninix.release.version;
       };
     };
 }

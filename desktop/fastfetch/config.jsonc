@@ -79,6 +79,11 @@
       "format": "{pretty-name}"
     },
     {
+      "type": "command",
+      "key": "OniNix",
+      "text": "sed -n 's/^ONINIX_VERSION=\"\\(.*\\)\"$/\\1/p' /etc/os-release 2>/dev/null"
+    },
+    {
       "type": "kernel",
       "key": "Kernel",
       "format": "{release}"
