@@ -10,6 +10,9 @@ from oninix_files import read_json, write_json
 SYSTEM_DIR = Path(os.environ.get('ONINIX_SYSTEM_STATE', '/var/lib/oninix'))
 FILE = 'schema.json'
 
+class Skipped(Exception):
+    pass
+
 def user_dir():
     return Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'oninix'
 
@@ -39,7 +42,7 @@ def run(steps, directory, log=lambda text: print(text, file=sys.stderr, flush=Tr
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             log('Another migration run is active; skipping.')
-            return load(directory)
+            raise Skipped()
         data = load(directory)
         for number, name, step in steps:
             if number <= data['schema']:

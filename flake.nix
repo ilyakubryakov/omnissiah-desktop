@@ -91,6 +91,11 @@
           assert demoConfig.oninix.release.version == (builtins.head releases).version;
           assert lib.hasInfix ''ONINIX_VERSION="${demoConfig.oninix.release.version}"'' demoConfig.environment.etc."os-release".text;
           assert (builtins.fromJSON demoConfig.environment.etc."oninix/release.json".text).releases == releases;
+          assert demoConfig.systemd.services.oninix-migrate.serviceConfig.Type == "exec";
+          assert demoConfig.systemd.services.oninix-migrate.serviceConfig.RuntimeMaxSec == "330s";
+          assert demoConfig.systemd.services.oninix-migrate.serviceConfig.Restart == "on-failure";
+          assert demoConfig.systemd.user.services.oninix-migrate.serviceConfig.Type == "exec";
+          assert demoConfig.systemd.user.services.oninix-migrate.serviceConfig.RuntimeMaxSec == "330s";
           pkgs.writeText "oninix-release-evaluated" demoConfig.oninix.release.version;
       };
     };

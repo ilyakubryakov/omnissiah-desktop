@@ -10,13 +10,23 @@ lib.mkIf config.oninix.enable {
     wantedBy = [ "multi-user.target" ];
     after = [ "local-fs.target" ];
     restartTriggers = [ share ];
+    unitConfig = {
+      StartLimitIntervalSec = 3600;
+      StartLimitBurst = 5;
+    };
     serviceConfig = {
       Type = "exec";
       RemainAfterExit = true;
-      ExecStart = "${pkgs.coreutils}/bin/timeout 300 ${share}/bin/oninix-migrate system";
+      ExecStartPre = "-${share}/bin/oninix-maintenance publish-status";
+      ExecStart = "${pkgs.coreutils}/bin/timeout -k 10 300 ${share}/bin/oninix-migrate system";
       TimeoutStartSec = "30s";
       TimeoutStopSec = "10s";
-      SuccessExitStatus = "0 1 124";
+      RuntimeMaxSec = "330s";
+      KillMode = "control-group";
+      SendSIGKILL = true;
+      Restart = "on-failure";
+      RestartSec = "60s";
+      SuccessExitStatus = "0 1 124 137";
       Nice = 15;
       IOSchedulingClass = "idle";
     };
@@ -24,13 +34,22 @@ lib.mkIf config.oninix.enable {
   systemd.user.services.oninix-migrate = {
     description = "Run OniNix per-user state migrations";
     wantedBy = [ "default.target" ];
+    unitConfig = {
+      StartLimitIntervalSec = 3600;
+      StartLimitBurst = 5;
+    };
     serviceConfig = {
       Type = "exec";
       RemainAfterExit = true;
-      ExecStart = "${pkgs.coreutils}/bin/timeout 300 ${share}/bin/oninix-migrate user";
+      ExecStart = "${pkgs.coreutils}/bin/timeout -k 10 300 ${share}/bin/oninix-migrate user";
       TimeoutStartSec = "30s";
       TimeoutStopSec = "10s";
-      SuccessExitStatus = "0 1 124";
+      RuntimeMaxSec = "330s";
+      KillMode = "control-group";
+      SendSIGKILL = true;
+      Restart = "on-failure";
+      RestartSec = "60s";
+      SuccessExitStatus = "0 1 124 137";
       Nice = 15;
     };
   };
