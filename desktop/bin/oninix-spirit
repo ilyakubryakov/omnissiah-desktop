@@ -351,9 +351,12 @@ def review_and_apply(request, summary, name, before, after, original_hash, previ
     if preview_only:
         say('Preview only. Nothing was changed.', MUTED)
         return 0
-    if not sys.stdin.isatty() or not sys.stdout.isatty():
-        raise RuntimeError('Open the machine spirit in a terminal to review and apply this change.')
-    if subprocess.run(['gum', 'confirm', 'Apply this change?', '--default=false']).returncode != 0:
+    try:
+        approved = system.confirm('Apply this change?')
+    except system.CannotAsk as error:
+        say(str(error), CRIMSON)
+        return 1
+    if not approved:
         say('Kept as it was.', MUTED)
         return 0
     if LAYER_PROFILE:

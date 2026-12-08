@@ -60,6 +60,9 @@ LOG = None
 class Busy(RuntimeError):
     pass
 
+class CannotAsk(RuntimeError):
+    pass
+
 class ToolError(RuntimeError):
     pass
 
@@ -67,6 +70,15 @@ class Refusal(RuntimeError):
     def __init__(self, message, code=REFUSED_EXIT):
         super().__init__(message)
         self.code = code
+
+def confirm(prompt, ask=None):
+    if not sys.stdin.isatty():
+        raise CannotAsk('I could not ask for confirmation on this terminal; run it in a terminal window. Nothing was changed.')
+    try:
+        answer = (ask or input)(prompt + ' [y/N] ')
+    except (EOFError, OSError):
+        raise CannotAsk('I could not ask for confirmation on this terminal; run it in a terminal window. Nothing was changed.') from None
+    return answer.strip().lower() in ('y', 'yes')
 
 def tool(name):
     return str(TOOLS / name)
