@@ -29,6 +29,12 @@ runCommand "oninix-checks" { nativeBuildInputs = [ fleetwright nodejs python3 lu
   env -i PATH="$PATH" HOME="$seed_home" fleet-search index > /dev/null
   env -i PATH="$PATH" HOME="$seed_home" fleet-search query 'project map' --no-save --source vault | grep -q 'Project Map.md'
   env -i PATH="$PATH" HOME="$seed_home" agent-docs-check "$seed_home/Vault" | grep -q clean
+  stubs=$TMPDIR/stubs
+  mkdir -p "$stubs"
+  printf '#!/bin/sh\nexit 0\n' > "$stubs/claude"
+  chmod +x "$stubs/claude"
+  env -i PATH="$stubs:$PATH" HOME="$seed_home" agent --list | grep -q claude
+  env -i PATH="$PATH" HOME="$seed_home" python3 -I nix/agents/oninix-agents seed | wc -l | grep -qx 0
   for test in nix/tests/*.test.lua; do
     HOME=$TMPDIR lua "$test"
   done

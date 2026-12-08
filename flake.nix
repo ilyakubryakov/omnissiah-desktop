@@ -48,6 +48,13 @@
       documentedOptions = lib.concatMap (span:
         let found = builtins.match "(oninix\\.[A-Za-z0-9.]+)" span; in lib.optional (found != null) (builtins.head found))
         (lib.splitString "`" (builtins.readFile ./nix/agents/reference/options.md));
+      agentsInstructionsOff = agentSystem true { oninix.agents.instructions.enable = false; };
+      agentsOwnFiles = agentSystem true {
+        environment.etc."codex/config.toml".text = "model = \"own\"\n";
+        environment.etc."claude-code/CLAUDE.md".text = "own policy\n";
+      };
+      firstWord = text: builtins.head (lib.splitString " " text);
+      catchUp = config: firstWord config.systemd.user.services.oninix-game-catch-up.serviceConfig.ExecStart;
       hasUnit = config: kind: name: builtins.hasAttr name config.systemd.user.${kind};
     in
     {
@@ -103,6 +110,8 @@
           assert lib.all (name: etc ? ${name}) [
             "claude-code/CLAUDE.md"
             "codex/config.toml"
+            "codex/skills/oninix-system-change/SKILL.md"
+            "codex/skills/oninix-fleet-workflow/SKILL.md"
             "claude-code/.claude/skills/oninix-system-change/SKILL.md"
             "claude-code/.claude/skills/oninix-fleet-workflow/SKILL.md"
             "oninix/agents/system.md"
@@ -111,6 +120,15 @@
             "oninix/agents/tools.md"
             "oninix/agents/fleetwright.md"
           ];
+          assert lib.all (name: agentsInstructionsOff.config.environment.etc ? ${name}) [ "oninix/agents/system.md" "oninix/agents/safe-change.md" ];
+          assert agentsOff.config.environment.etc ? "oninix/agents/system.md";
+          assert lib.all (name: !(agentsInstructionsOff.config.environment.etc ? ${name})) [ "claude-code/CLAUDE.md" "codex/config.toml" "codex/skills/oninix-system-change/SKILL.md" ];
+          assert hasUnit agentsInstructionsOff.config "timers" "fleetwright-search";
+          assert agentsOwnFiles.config.environment.etc."codex/config.toml".text == "model = \"own\"\n";
+          assert agentsOwnFiles.config.environment.etc."claude-code/CLAUDE.md".text == "own policy\n";
+          assert !(lib.hasInfix "oninix-codex" (toString agentsOwnFiles.config.environment.etc."codex/config.toml".source));
+          assert !(lib.hasInfix "-agents/system.md" (toString agentsOwnFiles.config.environment.etc."claude-code/CLAUDE.md".source));
+          assert lib.all (name: agentsOn.config.systemd.user.services.oninix-update-check.serviceConfig.${name} == agentsOff.config.systemd.user.services.oninix-update-check.serviceConfig.${name}) [ "ExecCondition" "ExecStopPost" "ExecStart" ];
           assert lib.all (name: hasUnit on "services" name && hasUnit on "timers" name) jobs;
           assert hasUnit on "services" "oninix-agents-seed";
           assert lib.all (name: on.systemd.user.services.${name}.serviceConfig ? ExecCondition) jobs;
@@ -119,6 +137,25 @@
           assert lib.all (name: hasUnit agentsForced.config "timers" name) jobs;
           assert sorted (lib.unique documentedOptions) == sorted (optionPaths [ "oninix" ] agentsOn.options.oninix);
           pkgs.writeText "oninix-agents-module-evaluated" (builtins.concatStringsSep "\n" (sorted documentedOptions));
+        agents-demo = (self.nixosConfigurations.demo.extendModules { modules = [ { oninix.agents.enable = true; } ]; }).config.system.build.toplevel;
+        agents-game-defer =
+          let
+            retired = catchUp agentsOff.config;
+            configured = catchUp agentsOn.config;
+          in
+          pkgs.runCommand "oninix-agents-game-defer" { nativeBuildInputs = [ pkgs.coreutils ]; } ''
+            queue=$TMPDIR/queue
+            mkdir -p "$queue"
+            : > "$queue/fleetwright-search"
+            : > "$queue/oninix-retired-job"
+            ${retired} "$queue" || true
+            test ! -e "$queue/fleetwright-search"
+            test ! -e "$queue/oninix-retired-job"
+            : > "$queue/oninix-retired-job"
+            ${configured} "$queue" || true
+            test ! -e "$queue/oninix-retired-job"
+            touch $out
+          '';
         gaming-titlebars =
           assert gamingTitlebars.oninix.titlebars.x11MoveResizePatch;
           assert builtins.elem ./nix/pkgs/hyprland-x11-moveresize.patch patchedHyprland.patches;

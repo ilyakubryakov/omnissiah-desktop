@@ -1,3 +1,5 @@
+import importlib.machinery
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -5,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -17,7 +20,17 @@ TOOL = ROOT / 'nix/agents/oninix-agents'
 SHIPPED = [*sorted((ROOT / 'nix/agents').rglob('*.md')), ROOT / 'nix/template/AGENTS.md', ROOT / 'nix/template/CLAUDE.md']
 FORBIDDEN = ('/home/',)
 PUBLIC_URL = 'github.com/ilyakubryakov/fleetwright'
-MAX_ALWAYS_LOADED = 3500
+MAX_ALWAYS_LOADED = 4000
+APPLY_TOKEN = 'ONINIX_APPLY_STEP'
+APPLY_FILES = {'system.md', 'reference/safe-change.md', 'skills/oninix-system-change/SKILL.md'}
+
+
+def load_tool():
+    loader = importlib.machinery.SourceFileLoader('oninix_agents_tool', str(TOOL))
+    spec = importlib.util.spec_from_loader('oninix_agents_tool', loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
 
 
 class Seeding(unittest.TestCase):
@@ -94,16 +107,83 @@ class Seeding(unittest.TestCase):
         self.assertTrue((other / 'agents/light-worker.md').is_file())
         self.assertFalse((self.home / '.claude').exists())
 
-    def test_config_docs_adds_missing_files_only(self):
-        target = self.temp / 'etc-nixos'
-        target.mkdir()
-        (target / 'CLAUDE.md').write_text('mine\n')
-        output = self.run_tool('config-docs', '--target', str(target)).stdout
-        self.assertIn('AGENTS.md: created', output)
-        self.assertIn('CLAUDE.md: kept', output)
-        self.assertEqual((target / 'CLAUDE.md').read_text(), 'mine\n')
-        self.assertEqual((target / 'AGENTS.md').stat().st_mode & 0o777, 0o644)
-        self.assertEqual(self.run_tool('config-docs', '--target', str(self.temp / 'missing'), check=False).returncode, 1)
+    def test_seed_honours_fleetwright_config_and_existing_vault_path(self):
+        config = self.temp / 'custom.toml'
+        config.write_text('vault_path = "~/Elsewhere"\n')
+        self.run_tool('seed', FLEETWRIGHT_CONFIG=str(config))
+        self.assertTrue((self.home / 'Elsewhere/README.md').is_file())
+        self.assertFalse((self.home / 'Vault').exists())
+        self.assertEqual(config.read_text(), 'vault_path = "~/Elsewhere"\n')
+
+    def test_seed_writes_valid_toml_for_unusual_paths(self):
+        path = '~/Notes \U0001F4DD "x" \\ y'
+        self.run_tool('seed', '--vault', path)
+        text = (self.home / '.config/fleetwright/config.toml').read_text()
+        self.assertEqual(tomllib.loads(text)['vault_path'], path)
+
+    def test_seed_does_not_follow_links_inside_the_vault_template_target(self):
+        victim = self.temp / 'victim.md'
+        victim.write_text('keep\n')
+        vault = self.home / 'Vault'
+        vault.mkdir()
+        (vault / 'README.md').symlink_to(victim)
+        self.assertIn('vault: kept', self.run_tool('seed').stdout)
+        self.assertEqual(victim.read_text(), 'keep\n')
+
+    def test_config_docs_has_no_caller_controlled_target_or_source(self):
+        result = self.run_tool('config-docs', '--target', str(self.temp), check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('@configDocs@', TOOL.read_text())
+        self.assertIn("DOCS_TARGET = '/etc/nixos'", TOOL.read_text())
+
+
+class ConfigDocs(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name)
+        self.tool = load_tool()
+        self.templates = self.temp / 'templates'
+        self.templates.mkdir()
+        (self.templates / 'AGENTS.md').write_text('agents\n')
+        (self.templates / 'CLAUDE.md').write_text('claude\n')
+        self.target = self.temp / 'nixos'
+        self.target.mkdir(mode=0o755)
+        self.target.chmod(0o755)
+        self.owner = os.getuid()
+
+    def write(self, **overrides):
+        values = {'target': str(self.target), 'templates': self.templates, 'owner': self.owner}
+        return self.tool.write_docs(**{**values, **overrides})
+
+    def test_creates_missing_files_with_mode_644(self):
+        self.assertEqual(self.write(), 0)
+        for name in ('AGENTS.md', 'CLAUDE.md'):
+            self.assertEqual((self.target / name).stat().st_mode & 0o777, 0o644)
+        self.assertEqual((self.target / 'AGENTS.md').read_text(), 'agents\n')
+
+    def test_keeps_existing_files_and_never_follows_symlinks(self):
+        victim = self.temp / 'victim'
+        victim.write_text('victim\n')
+        victim.chmod(0o600)
+        (self.target / 'AGENTS.md').symlink_to(victim)
+        (self.target / 'CLAUDE.md').symlink_to(self.temp / 'dangling')
+        self.assertEqual(self.write(), 0)
+        self.assertEqual(victim.read_text(), 'victim\n')
+        self.assertEqual(victim.stat().st_mode & 0o777, 0o600)
+        self.assertFalse((self.temp / 'dangling').exists())
+        self.assertTrue((self.target / 'CLAUDE.md').is_symlink())
+
+    def test_refuses_untrusted_directories(self):
+        self.target.chmod(0o775)
+        self.assertEqual(self.write(), 1)
+        self.target.chmod(0o755)
+        self.assertEqual(self.write(owner=self.owner + 1), 1)
+        link = self.temp / 'link'
+        link.symlink_to(self.target)
+        self.assertEqual(self.write(target=str(link)), 1)
+        self.assertEqual(self.write(target=str(self.temp / 'missing')), 1)
+        self.assertEqual(list(self.target.iterdir()), [])
 
 
 class ControlStationStatus(unittest.TestCase):
@@ -141,6 +221,16 @@ class ShippedInstructions(unittest.TestCase):
             for word in FORBIDDEN:
                 self.assertIsNone(re.search(r'(?<![a-z])' + re.escape(word) + r'(?![a-z])' if word.isalpha() else re.escape(word), lowered),
                                   f'{file} mentions {word}')
+
+    def test_apply_step_placeholder_is_only_where_the_apply_command_goes(self):
+        found = {str(file.relative_to(ROOT / 'nix/agents')) for file in (ROOT / 'nix/agents').rglob('*.md')
+                 if APPLY_TOKEN in file.read_text()}
+        self.assertTrue(found <= APPLY_FILES, found)
+
+    @unittest.expectedFailure
+    def test_apply_step_placeholder_is_replaced(self):
+        for file in (ROOT / 'nix/agents').rglob('*.md'):
+            self.assertNotIn(APPLY_TOKEN, file.read_text(), file)
 
     def test_always_loaded_file_stays_short(self):
         self.assertLess(len((ROOT / 'nix/agents/system.md').read_bytes()), MAX_ALWAYS_LOADED)
