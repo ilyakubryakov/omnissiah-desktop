@@ -253,8 +253,11 @@ def apply_system(flake, expect=None, assume_yes=False):
         raise RuntimeError(f'The system is updated from {system.FLAKE_DIR} only.')
     if pending_recovery():
         return
+    problem = system.mismatch_text()
+    if problem:
+        raise RuntimeError(problem)
     file = flake / 'flake.lock'
-    digest, number = system.flake_digest(flake), system.generation()
+    digest, number = system.tree_digest(flake), system.generation()
     with tempfile.TemporaryDirectory(prefix='oninix-update-', dir=WORK_DIR) as directory:
         candidate = Path(directory) / 'flake.lock'
         print(f'Resolving the OniNix input in {flake}', flush=True)
@@ -269,7 +272,7 @@ def apply_system(flake, expect=None, assume_yes=False):
         print('Nothing was changed.')
         return
     print('Building and switching the OniNix system', flush=True)
-    code = system.run_change('update', 'update', planned, number, digest)
+    code, _ = system.run_change('update', 'update', planned, number, digest)
     if code == system.BUSY_EXIT:
         raise RuntimeError('Another system change is running. Wait for it to finish, then try again.')
     if code:
@@ -277,6 +280,10 @@ def apply_system(flake, expect=None, assume_yes=False):
     print('Done. Retained generations are available in the boot menu.')
 
 def recover_command():
+    if LAYER_PROFILE:
+        with system.Lock('oninix-maintenance', Path(LAYER_PROFILE).with_name('lock')):
+            system.layer_restore(LAYER_PROFILE)
+        return
     if os.geteuid() != 0:
         raise RuntimeError('Run sudo oninix-maintenance recover.')
     if system.recover_interactive() is None:
@@ -303,6 +310,7 @@ def profile_layer_paths():
 
 def apply_layer(expect=None, assume_yes=False):
     with system.Lock('oninix-maintenance', Path(LAYER_PROFILE).with_name('lock')):
+        system.layer_check(LAYER_PROFILE)
         file = FLAKE / 'flake.lock'
         old = file.read_bytes()
         mode = stat.S_IMODE(file.stat().st_mode)
@@ -331,6 +339,7 @@ def apply_layer(expect=None, assume_yes=False):
             if tree_digest(FLAKE) != digest or file.read_bytes() != old:
                 raise RuntimeError('The layer flake changed during the update. Run the update again.')
             number = system.layer_generation(LAYER_PROFILE)
+            system.layer_begin(LAYER_PROFILE, 'oninix-maintenance', file, planned)
             try:
                 with system.interrupts_as_errors():
                     atomic(file, planned, mode=mode)
@@ -340,13 +349,17 @@ def apply_layer(expect=None, assume_yes=False):
                         raise RuntimeError('The profile does not match the release that was reviewed.')
             except BaseException:
                 atomic(file, old, mode=mode)
-                if system.layer_generation(LAYER_PROFILE) != number:
-                    try:
+                try:
+                    if system.layer_generation(LAYER_PROFILE) != number:
                         system.layer_rollback(LAYER_PROFILE, number)
-                    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-                        print(f'THE PROFILE COULD NOT BE ROLLED BACK to generation {number}: {error}. '
-                              f'Run: nix profile rollback --profile {LAYER_PROFILE} --to {number}', file=sys.stderr, flush=True)
+                    if file.read_bytes() != old:
+                        raise RuntimeError('The flake lock was not restored.')
+                    system.layer_end(LAYER_PROFILE)
+                except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                    print(f'THE PROFILE COULD NOT BE ROLLED BACK to generation {number}: {error}. '
+                          f'Run: oninix-maintenance recover', file=sys.stderr, flush=True)
                 raise
+            system.layer_end(LAYER_PROFILE)
         print('OniNix profile updated. Log out and in to reload the desktop.')
 
 def daily():
@@ -405,7 +418,7 @@ def main(args):
             raise SystemExit(f'OniNix update failed: {error}') from error
     elif args == ['publish-status'] and not LAYER_PROFILE:
         raise SystemExit(system.main(['publish-status']))
-    elif args == ['recover'] and not LAYER_PROFILE:
+    elif args == ['recover']:
         try:
             recover_command()
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:

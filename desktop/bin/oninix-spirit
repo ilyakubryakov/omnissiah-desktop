@@ -243,13 +243,22 @@ def run_agent(name, request, before):
 def prepare():
     if WORK.exists():
         shutil.rmtree(WORK)
-    copy_flake(WORK)
+    if LAYER_PROFILE:
+        copy_flake(WORK)
+        return None
+    number = system.generation()
+    folder = os.open(FLAKE, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        entries = system.read_tree(folder, False)
+    except system.Refusal as error:
+        raise RuntimeError(str(error)) from None
+    finally:
+        os.close(folder)
+    system.write_tree(entries, WORK)
+    return system.entries_digest(entries), number
 
 def copy_flake(destination):
     shutil.copytree(FLAKE, destination, symlinks=True, ignore=shutil.ignore_patterns('.git', 'result'))
-
-def preview_state():
-    return system.flake_digest(FLAKE), system.generation()
 
 def layer_shape(text):
     match = LAYER_PACKAGES.search(text)
@@ -291,8 +300,7 @@ def ask(args):
     request = request_text(args)
     if not request:
         return 1
-    prepare()
-    original_hash = None if LAYER_PROFILE else preview_state()
+    original_hash = prepare()
     before = (WORK / EDITABLE).read_text()
     say(f'Asking {name.capitalize()}…', MUTED)
     try:
@@ -352,8 +360,7 @@ def set_timezone(zone):
     zones = subprocess.check_output(['timedatectl', 'list-timezones'], text=True).split()
     if zone not in zones:
         raise ValueError('Unknown time zone.')
-    prepare()
-    original_hash = preview_state()
+    original_hash = prepare()
     settings = WORK / EDITABLE
     before = settings.read_text()
     assignment = re.compile(r'(?m)^([ \t]*time\.timeZone[ \t]*=[ \t]*)"[A-Za-z0-9_+./-]+"([ \t]*;)')
@@ -372,25 +379,30 @@ def set_timezone(zone):
     say('Time zone applied. `oninix-spirit undo` brings back the previous system.')
     return 0
 
-def apply_as_root(kind, text, number, digest):
+def apply_as_root(kind, text, number, digest, expect_target):
     proposal = text.encode()
     result = subprocess.run(['sudo', sys.executable, system.__file__, 'apply', '--kind', kind, '--who', 'spirit',
-                             '--sha256', system.sha256(proposal), '--generation', str(number), '--digest', digest],
-                            input=proposal)
+                             '--sha256', system.sha256(proposal), '--generation', str(number), '--digest', digest,
+                             '--expect-target', str(expect_target)], input=proposal, stdout=subprocess.PIPE)
     if result.returncode == system.BUSY_EXIT:
         raise RuntimeError('Another system change is running. Wait for it to finish, then try again.')
     if result.returncode == system.STALE_EXIT:
-        raise RuntimeError('The system changed since the preview. Run the request again.')
+        raise RuntimeError('The system changed since the preview, or the build is not the one you reviewed. Run the request again.')
     if result.returncode:
         raise RuntimeError(f'The system change did not complete (exit {result.returncode}).')
+    lines = result.stdout.decode(errors='replace').strip().splitlines()
+    try:
+        receipt = json.loads(lines[-1])
+        receipt['before']['generation'], receipt['after']['generation'], receipt['before']['target'], receipt['after']['tree']
+    except (IndexError, ValueError, KeyError, TypeError):
+        raise RuntimeError('The system was changed but no receipt came back. Check oninix-doctor before undoing.') from None
+    return receipt
 
 def apply_system(before, after, result, original_hash):
     subprocess.run(['sudo', '-v'], check=True)
-    previous = SYSTEM_PROFILE.resolve(strict=True)
     digest, number = original_hash
-    apply_as_root('settings', after, number, digest)
-    SYSTEM_UNDO.write_text(json.dumps({'before': before, 'after': after, 'previous': str(previous), 'current': str(result),
-                                       'generation': system.generation(), 'digest': system.flake_digest(FLAKE)}))
+    receipt = apply_as_root('settings', after, number, digest, result)
+    SYSTEM_UNDO.write_text(json.dumps({'before': before, 'after': after, 'receipt': receipt}))
 
 def write_flake(text):
     dest = FLAKE / EDITABLE
@@ -403,11 +415,13 @@ def layer_paths():
     return profile['elements']['layer']['storePaths']
 
 def apply_layer(before, after, result):
+    system.layer_check(LAYER_PROFILE)
     if (FLAKE / EDITABLE).read_text() != before:
         raise RuntimeError('The layer flake changed during the preview. Run the request again.')
     profile = Path(LAYER_PROFILE)
     previous = os.readlink(profile)
     number = system.layer_generation(profile)
+    system.layer_begin(profile, 'oninix-spirit', FLAKE / EDITABLE, after.encode())
     try:
         with system.interrupts_as_errors():
             write_flake(after)
@@ -416,13 +430,14 @@ def apply_layer(before, after, result):
                 raise RuntimeError('The profile does not match the reviewed build.')
     except BaseException:
         write_flake(before)
-        if system.layer_generation(profile) != number:
-            try:
+        try:
+            if system.layer_generation(profile) != number:
                 system.layer_rollback(profile, number)
-            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-                say(f'The profile could not be rolled back to generation {number}: {error}. '
-                    f'Run: nix profile rollback --profile {LAYER_PROFILE} --to {number}', CRIMSON)
+            system.layer_end(profile)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            say(f'The profile could not be rolled back to generation {number}: {error}. Run: oninix-maintenance recover', CRIMSON)
         raise
+    system.layer_end(profile)
     current = os.readlink(profile)
     if previous != current:
         (STATE / 'layer-undo.json').write_text(json.dumps({
@@ -440,8 +455,11 @@ def undo_layer():
         if (FLAKE / EDITABLE).read_text() != entry['after']:
             raise RuntimeError('The layer flake has edits since the last spirit change. Save them before undoing.')
         rollback += ['--to', entry['previous'].rsplit('-', 2)[-2]]
+        system.layer_check(profile)
+        system.layer_begin(profile, 'oninix-spirit', FLAKE / EDITABLE, entry['before'].encode())
         subprocess.run(rollback, check=True)
         write_flake(entry['before'])
+        system.layer_end(profile)
         saved.unlink()
     else:
         subprocess.run(rollback, check=True)
@@ -453,15 +471,12 @@ def undo():
     if not SYSTEM_UNDO.exists():
         raise RuntimeError('No machine spirit change to undo.')
     change = json.loads(SYSTEM_UNDO.read_text())
-    current = SYSTEM_PROFILE.resolve(strict=True)
-    if str(current) != change['current'] or (FLAKE / EDITABLE).read_text() != change['after']:
+    receipt = change['receipt']
+    if system.generation() != receipt['after']['generation'] or (FLAKE / EDITABLE).read_text() != change['after']:
         raise RuntimeError('The system or its settings changed after the last spirit request.')
-    previous = Path(change['previous'])
-    if not (previous / 'bin/switch-to-configuration').is_file():
-        raise RuntimeError('The previous NixOS generation is no longer available.')
     say('Returning to the previous system…', BRASS)
     subprocess.run(['sudo', '-v'], check=True)
-    apply_as_root('undo', change['before'], change['generation'], change['digest'])
+    apply_as_root('undo', change['before'], receipt['after']['generation'], receipt['after']['tree'], receipt['before']['target'])
     SYSTEM_UNDO.unlink()
     record({'request': 'undo', 'summary': 'rolled back', 'agent': ''})
     say('Done. The previous system and its settings are back.')

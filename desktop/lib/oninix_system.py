@@ -5,6 +5,9 @@ import hashlib
 import json
 import math
 import os
+import re
+import secrets
+import shutil
 import signal
 import stat
 import subprocess
@@ -14,13 +17,16 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oninix_files import atomic_write
 from oninix_release import clean
 
 UNIT = 'oninix-system-apply'
 ACTIVATION_UNIT = 'nixos-rebuild-switch-to-configuration.service'
+TOOLS = Path('/run/current-system/sw/bin')
 FLAKE_DIR = Path('/etc/nixos')
 RUN_DIR = Path('/run/oninix')
 STATE_DIR = Path('/var/lib/oninix')
+GCROOTS = Path('/nix/var/nix/gcroots/oninix')
 PROFILE = Path('/nix/var/nix/profiles/system')
 CURRENT = Path('/run/current-system')
 STORE = Path('/nix/store')
@@ -28,16 +34,25 @@ ROOT_UID = 0
 TRANSACTION = 'transaction'
 JOURNAL = 'journal.json'
 FILE_LIMIT = 1024 * 1024
+TREE_BYTES, TREE_ENTRIES, TREE_DEPTH = 64 * 1024 * 1024, 4000, 8
 STATUS_LIMIT = 4096
 BUSY_EXIT, REFUSED_EXIT, STALE_EXIT, RECOVER_EXIT = 75, 2, 3, 4
 KINDS = ('update', 'settings', 'undo')
 WHO = ('update', 'spirit', 'recover')
 UNFINISHED = ('none', 'interrupted', 'failed', 'unknown')
-TRACKED = ('flake.nix', 'flake.lock', 'settings.nix')
+RESOLUTIONS = (None, 'done', 'back', 'retry', 'kept')
 KIND_FILE = {'update': 'flake.lock', 'settings': 'settings.nix', 'undo': 'settings.nix'}
-JOURNAL_KEYS = {'schema', 'kind', 'who', 'target', 'previousGeneration', 'files', 'started', 'finished', 'failed', 'error'}
+JOURNAL_KEYS = {'schema', 'id', 'kind', 'who', 'target', 'previousGeneration', 'previousTarget', 'treeAfter', 'files',
+                'started', 'finished', 'resolution', 'failed', 'error'}
+HEX64 = re.compile(r'[0-9a-f]{64}')
+HEX32 = re.compile(r'[0-9a-f]{32}')
+REQUEST = re.compile(r'[0-9a-f]{16}')
+STORE_NAME = re.compile(r'[A-Za-z0-9+._?=-]{1,200}')
+SAFE_ARGUMENT = re.compile(r'[A-Za-z0-9_./+=-]+')
+BUSY_STATES = ('active', 'activating', 'deactivating', 'reloading', 'refreshing')
 SAFE_BUILD = ['--option', 'pure-eval', 'true', '--option', 'allow-import-from-derivation', 'false',
               '--no-accept-flake-config', '--no-update-lock-file']
+LOG = None
 
 class Busy(RuntimeError):
     pass
@@ -46,6 +61,16 @@ class Refusal(RuntimeError):
     def __init__(self, message, code=REFUSED_EXIT):
         super().__init__(message)
         self.code = code
+
+def tool(name):
+    return str(TOOLS / name)
+
+def say(text, stream=None):
+    print(text, file=stream or sys.stderr, flush=True)
+    if LOG:
+        with contextlib.suppress(OSError):
+            with open(LOG, 'a') as handle:
+                handle.write(text + '\n')
 
 def stamp(value):
     return time.strftime('%Y-%m-%d %H:%M', time.localtime(value))
@@ -67,13 +92,25 @@ def read_bounded(path, limit, follow=False, dir_fd=None):
 def trusted(info):
     return info.st_uid == ROOT_UID and not info.st_mode & 0o022
 
+def sync_path(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
 def open_dir(path, parent_fd=None, create=False, private=False):
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     if create:
+        parent = parent_fd if parent_fd is not None else os.open(Path(path).parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
         try:
-            os.mkdir(path, 0o700 if private else 0o755, dir_fd=parent_fd)
+            os.mkdir(Path(path).name if parent_fd is None else path, 0o700 if private else 0o755, dir_fd=parent)
+            os.fsync(parent)
         except FileExistsError:
             pass
+        finally:
+            if parent_fd is None:
+                os.close(parent)
     fd = os.open(path, flags, dir_fd=parent_fd)
     info = os.fstat(fd)
     if info.st_uid != ROOT_UID or info.st_mode & (0o077 if private else 0o022):
@@ -95,9 +132,7 @@ def read_trusted(dir_fd, name, optional=False):
     return data, info
 
 def replace_file(dir_fd, name, data, mode):
-    temporary = f'.{name}.oninix-new'
-    with contextlib.suppress(FileNotFoundError):
-        os.unlink(temporary, dir_fd=dir_fd)
+    temporary = f'.{name}.{secrets.token_hex(4)}.oninix-new'
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dir_fd)
     try:
         with os.fdopen(fd, 'wb') as handle:
@@ -118,24 +153,74 @@ def remove_file(dir_fd, name):
         os.unlink(name, dir_fd=dir_fd)
     os.fsync(dir_fd)
 
-def flake_digest(path_or_fd, check=False):
+def read_tree(dir_fd, check):
+    entries, totals = [], [0, 0]
+
+    def walk(fd, prefix, depth):
+        if depth > TREE_DEPTH:
+            raise Refusal(f'The flake directory is nested more than {TREE_DEPTH} levels deep.')
+        for entry in sorted(os.scandir(fd), key=lambda item: item.name):
+            name = entry.name
+            if name in ('.git', 'result') or name.endswith('.oninix-new'):
+                continue
+            relative = prefix + name
+            totals[0] += 1
+            if totals[0] > TREE_ENTRIES:
+                raise Refusal(f'The flake directory has more than {TREE_ENTRIES} entries.')
+            if entry.is_dir(follow_symlinks=False):
+                child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+                try:
+                    if check and not trusted(os.fstat(child)):
+                        raise Refusal(f'{relative} must belong to root and not be writable by others.')
+                    walk(child, relative + '/', depth + 1)
+                finally:
+                    os.close(child)
+            elif entry.is_file(follow_symlinks=False):
+                try:
+                    if check:
+                        data, info = read_trusted(fd, name)
+                    else:
+                        data, info = read_bounded(name, FILE_LIMIT, dir_fd=fd)
+                except OSError as error:
+                    raise Refusal(f'{relative} cannot be read: {error}.') from None
+                totals[1] += len(data)
+                if totals[1] > TREE_BYTES:
+                    raise Refusal(f'The flake directory holds more than {TREE_BYTES // 2**20} MiB.')
+                entries.append((relative, bool(info.st_mode & 0o111), data))
+            else:
+                raise Refusal(f'{relative} is a symlink or special file, which the update cannot copy.')
+
+    walk(dir_fd, '', 0)
+    return entries
+
+def entries_digest(entries):
     digest = hashlib.sha256()
-    opened = None
-    if isinstance(path_or_fd, int):
-        fd = path_or_fd
-    else:
-        fd = opened = os.open(path_or_fd, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-    try:
-        for name in TRACKED:
-            try:
-                data = read_trusted(fd, name, optional=True)[0] if check else read_bounded(name, FILE_LIMIT, dir_fd=fd)[0]
-            except FileNotFoundError:
-                data = None
-            digest.update(name.encode() + b'\0' + (b'absent' if data is None else sha256(data).encode()) + b'\0')
-    finally:
-        if opened is not None:
-            os.close(opened)
+    for relative, executable, data in sorted(entries):
+        digest.update(f'{relative}\0{int(executable)}\0{sha256(data)}\0'.encode())
     return digest.hexdigest()
+
+def tree_digest(path_or_fd, check=False):
+    if isinstance(path_or_fd, int):
+        return entries_digest(read_tree(path_or_fd, check))
+    fd = os.open(path_or_fd, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        return entries_digest(read_tree(fd, check))
+    finally:
+        os.close(fd)
+
+def with_file(entries, name, data):
+    kept = [item for item in entries if item[0] != name]
+    executable = next((item[1] for item in entries if item[0] == name), False)
+    return kept + [(name, executable, data)]
+
+def write_tree(entries, destination):
+    root = Path(destination)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for relative, executable, data in entries:
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        path.chmod(0o755 if executable else 0o644)
 
 def generation(profile=None):
     try:
@@ -148,26 +233,78 @@ def generation_link(number):
     return PROFILE.parent / f'{PROFILE.name}-{number}-link'
 
 def verify_toplevel(target):
-    path = Path(target).resolve(strict=True)
+    try:
+        path = Path(target).resolve(strict=True)
+    except OSError:
+        raise Refusal(f'{target} is not available.') from None
     if path.parent != STORE or not path.is_dir() or not (path / 'nixos-version').is_file() \
             or not os.access(path / 'bin/switch-to-configuration', os.X_OK):
         raise Refusal(f'{target} is not a NixOS system in the store.')
     return path
 
+def mismatch_text():
+    try:
+        active, chosen = CURRENT.resolve(strict=True), PROFILE.resolve(strict=True)
+    except OSError:
+        return 'The running system or the system profile cannot be read.'
+    if active == chosen:
+        return None
+    match = next((link for link in sorted(PROFILE.parent.glob(f'{PROFILE.name}-*-link'))
+                  if link.resolve() == active), None)
+    second = (f'sudo nix-env --profile {PROFILE} --switch-generation {match.name.split("-")[1]}'
+              if match else 'no generation matches the running system, so reboot instead')
+    return ('The running system is not the one the system profile points to, for example because an older boot entry '
+            'was chosen. Two ways forward: reboot into the newest generation, or make the profile follow what runs with: '
+            + second)
+
+def strict_loads(data):
+    def constant(name):
+        raise ValueError(name)
+
+    def number(text):
+        value = float(text)
+        if not math.isfinite(value):
+            raise ValueError(text)
+        return value
+
+    def pairs(items):
+        found = {}
+        for key, value in items:
+            if key in found:
+                raise ValueError('duplicate key')
+            found[key] = value
+        return found
+
+    return json.loads(data, parse_constant=constant, parse_float=number, object_pairs_hook=pairs)
+
+def is_int(value, low, high):
+    return type(value) is int and low <= value <= high
+
+def is_time(value):
+    return type(value) in (int, float) and math.isfinite(value) and 0 < value < 4e9
+
+def is_store_path(value):
+    return isinstance(value, str) and Path(value).parent == STORE and bool(STORE_NAME.fullmatch(Path(value).name))
+
 def valid_journal(record):
     try:
         files = record['files']
-        return (set(record) == JOURNAL_KEYS and record['schema'] == 1 and record['kind'] in KINDS and record['who'] in WHO
-                and isinstance(record['target'], str) and isinstance(record['previousGeneration'], int)
-                and not isinstance(record['previousGeneration'], bool) and record['previousGeneration'] >= 0
-                and isinstance(files, dict) and files and set(files) <= {'flake.lock', 'settings.nix'}
+        names = {'update': {'flake.lock'}, 'settings': {'settings.nix'}, 'undo': {'settings.nix'}}
+        return (isinstance(record, dict) and set(record) == JOURNAL_KEYS and record['schema'] == 1
+                and isinstance(record['id'], str) and bool(HEX32.fullmatch(record['id']))
+                and record['kind'] in KINDS and record['who'] in WHO
+                and is_store_path(record['target']) and is_store_path(record['previousTarget'])
+                and is_int(record['previousGeneration'], 0, 10**9)
+                and isinstance(record['treeAfter'], str) and bool(HEX64.fullmatch(record['treeAfter']))
+                and isinstance(files, dict) and set(files) == names[record['kind']]
                 and all(isinstance(item, dict) and set(item) == {'before', 'after', 'mode'}
-                        and all(item[key] is None or (isinstance(item[key], str) and len(item[key]) == 64) for key in ('before', 'after'))
-                        and item['after'] is not None and isinstance(item['mode'], int) and 0 <= item['mode'] <= 0o7777
-                        for item in files.values())
-                and isinstance(record['started'], (int, float)) and (record['finished'] is None or isinstance(record['finished'], (int, float)))
-                and isinstance(record['failed'], bool) and isinstance(record['error'], str))
-    except (KeyError, TypeError):
+                        and (item['before'] is None or (isinstance(item['before'], str) and HEX64.fullmatch(item['before'])))
+                        and isinstance(item['after'], str) and HEX64.fullmatch(item['after'])
+                        and is_int(item['mode'], 0, 0o777) for item in files.values())
+                and is_time(record['started']) and (record['finished'] is None or is_time(record['finished']))
+                and record['resolution'] in RESOLUTIONS and (record['finished'] is None) == (record['resolution'] is None)
+                and type(record['failed']) is bool and isinstance(record['error'], str) and len(record['error']) <= 300)
+    except Exception:
         return False
 
 def load_journal(state_fd):
@@ -175,15 +312,15 @@ def load_journal(state_fd):
         data, info = read_bounded(JOURNAL, FILE_LIMIT, dir_fd=state_fd)
     except FileNotFoundError:
         return 'none', None
-    except OSError:
+    except Exception:
         return 'unknown', None
     try:
-        record = json.loads(data)
-    except ValueError:
-        return 'unknown', None
-    if not trusted(info) or not isinstance(record, dict) or not valid_journal(record):
-        return 'unknown', None
-    return ('none' if record['finished'] else 'unfinished'), record
+        record = strict_loads(data)
+        if trusted(info) and valid_journal(record):
+            return ('none' if record['finished'] else 'unfinished'), record
+    except Exception:
+        pass
+    return 'unknown', None
 
 def save_journal(state_fd, record):
     replace_file(state_fd, JOURNAL, json.dumps(record).encode(), 0o600)
@@ -200,37 +337,65 @@ def classify():
         state_fd = open_state()
     except FileNotFoundError:
         return 'none'
-    except (OSError, Refusal):
+    except Exception:
         return 'unknown'
     try:
         state, record = load_journal(state_fd)
     finally:
         os.close(state_fd)
-    if state == 'unknown':
-        return 'unknown'
-    if state == 'none':
-        return 'none'
-    return 'failed' if record['failed'] else 'interrupted'
+    return {'unknown': 'unknown', 'none': 'none'}.get(state) or ('failed' if record['failed'] else 'interrupted')
 
-def publish(busy=False, who=None, since=None):
-    RUN_DIR.mkdir(parents=True, exist_ok=True, mode=0o755)
-    data = json.dumps({'busy': busy, 'who': who, 'since': since, 'unfinished': classify()}).encode()
-    fd = open_dir(RUN_DIR)
+def unit_state(unit):
+    result = subprocess.run([tool('systemctl'), 'show', '-p', 'LoadState', '-p', 'ActiveState', unit],
+                            capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    values = dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
+    if result.returncode or 'LoadState' not in values or 'ActiveState' not in values:
+        raise Refusal(f'The state of {unit} cannot be read, so nothing was changed.', RECOVER_EXIT)
+    return values['LoadState'], values['ActiveState']
+
+def activation_running():
+    _, active = unit_state(ACTIVATION_UNIT)
+    if active in ('inactive', 'failed'):
+        return False
+    if active in BUSY_STATES:
+        return True
+    raise Refusal(f'{ACTIVATION_UNIT} is in the unexpected state {active}.', RECOVER_EXIT)
+
+def wait_activation_idle(seconds=60):
+    deadline = time.monotonic() + seconds
+    while True:
+        load, active = unit_state(ACTIVATION_UNIT)
+        if load == 'not-found' or (active == 'inactive' and load != 'loaded'):
+            return
+        if time.monotonic() > deadline:
+            raise Refusal('The previous activation is still loaded. Run sudo oninix-maintenance recover later.', RECOVER_EXIT)
+        time.sleep(0.5)
+
+def publish(busy=None, who=None, since=None):
     try:
-        replace_file(fd, 'status.json', data, 0o644)
-    finally:
-        os.close(fd)
+        if busy is None:
+            busy = unit_state(UNIT + '.service')[1] in BUSY_STATES
+            who = who if busy else None
+        RUN_DIR.mkdir(parents=True, exist_ok=True, mode=0o755)
+        fd = open_dir(RUN_DIR)
+        try:
+            data = json.dumps({'busy': busy, 'who': who, 'since': since, 'unfinished': classify()}).encode()
+            replace_file(fd, 'status.json', data, 0o644)
+        finally:
+            os.close(fd)
+    except Exception as error:
+        say(f'The status file could not be updated: {error}')
 
 def read_status(path=None):
     try:
-        data = json.loads(read_bounded(Path(path) if path else RUN_DIR / 'status.json', STATUS_LIMIT)[0])
+        data = strict_loads(read_bounded(Path(path) if path else RUN_DIR / 'status.json', STATUS_LIMIT)[0])
         busy, who, since, unfinished = data['busy'], data['who'], data['since'], data['unfinished']
-        if not isinstance(busy, bool) or who not in (None, *WHO) or unfinished not in UNFINISHED:
+        if type(busy) is not bool or who not in (None, *WHO) or unfinished not in UNFINISHED:
             return None
-        if since is not None and (isinstance(since, bool) or not isinstance(since, int) or not 0 < since < 4 * 10**9):
+        if since is not None and not is_int(since, 1, 4 * 10**9):
             return None
         return {'busy': busy, 'who': who, 'since': since, 'unfinished': unfinished}
-    except (OSError, ValueError, KeyError, TypeError):
+    except Exception:
         return None
 
 def unfinished_text(status=None):
@@ -238,123 +403,189 @@ def unfinished_text(status=None):
     if not status or status['unfinished'] == 'none':
         return None
     reason = {'interrupted': 'was interrupted', 'failed': 'failed',
-              'unknown': 'left a record that cannot be read'}[status['unfinished']]
-    return f'The last OniNix update {reason}. Run sudo oninix-maintenance recover to retry it or go back, or choose the previous generation in the boot menu.'
+              'unknown': 'left a record that cannot be used'}[status['unfinished']]
+    return f'The last OniNix update {reason}. Run sudo oninix-maintenance recover to retry it, go back or close the record, or choose the previous generation in the boot menu.'
 
 class Lock:
-    def __init__(self, who, path):
+    def __init__(self, who, path, strict=False):
         self.who = who
         self.path = Path(path)
+        self.strict = strict
         self.fd = None
+        self.parent = None
 
     def holder(self):
         try:
-            data = json.loads(os.pread(self.fd, 4096, 0))
+            data = strict_loads(os.pread(self.fd, 4096, 0))
             who, pid, since = data['who'], data['pid'], data['since']
-            if isinstance(who, str) and isinstance(pid, int) and isinstance(since, (int, float)) and math.isfinite(since) and 0 < since < 4e9:
+            if isinstance(who, str) and is_int(pid, 1, 2**31) and is_time(since):
                 return f'{clean(who)[:64]}, process {pid}, since {stamp(since)}'
-        except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        except Exception:
             pass
         return None
 
     def __enter__(self):
-        self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        if self.strict:
+            self.parent = open_dir(self.path.parent)
+            self.fd = os.open(self.path.name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=self.parent)
+            info = os.fstat(self.fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != ROOT_UID or info.st_mode & 0o077:
+                os.close(self.fd)
+                self.fd = None
+                raise Refusal(f'{self.path} must be a private file owned by root.')
+        else:
+            self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
         try:
             fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             who = self.holder()
-            os.close(self.fd)
-            self.fd = None
+            self.close()
             raise Busy('Another system change is running' + (f': {who}' if who else '') + '. Wait for it to finish, then try again.') from None
         with contextlib.suppress(OSError):
             os.ftruncate(self.fd, 0)
             os.pwrite(self.fd, json.dumps({'who': self.who, 'pid': os.getpid(), 'since': time.time()}).encode(), 0)
         return self
 
+    def close(self):
+        for name in ('fd', 'parent'):
+            if getattr(self, name) is not None:
+                os.close(getattr(self, name))
+                setattr(self, name, None)
+
     def __exit__(self, *_):
         if self.fd is not None:
             with contextlib.suppress(OSError):
                 os.ftruncate(self.fd, 0)
-            os.close(self.fd)
-            self.fd = None
+        self.close()
+
+def run_tool(name, *args):
+    subprocess.run([tool(name), *args], check=True, stdin=subprocess.DEVNULL)
 
 def rebuild_switch(target):
-    subprocess.run(['nixos-rebuild', 'switch', '--store-path', str(target)], check=True)
+    run_tool('nixos-rebuild', 'switch', '--store-path', str(target))
 
-def activation_running():
-    return subprocess.run(['systemctl', 'is-active', '--quiet', ACTIVATION_UNIT], stdin=subprocess.DEVNULL).returncode == 0
+def switch_to_generation(number):
+    target = verify_toplevel(generation_link(number))
+    run_tool('nix-env', '--profile', str(PROFILE), '--switch-generation', str(number))
+    run_tool('systemd-run', '--collect', '--no-ask-password', '--quiet', '--service-type=exec', '--wait',
+             '--unit=' + ACTIVATION_UNIT.removesuffix('.service'), str(target / 'bin/switch-to-configuration'), 'switch')
 
-def build_system(snapshot):
-    link = Path(snapshot) / 'system-result'
-    subprocess.run(['nix', 'build', *SAFE_BUILD, '--out-link', str(link),
-                    f'path:{snapshot}#nixosConfigurations.oninix.config.system.build.toplevel'], check=True, stdin=subprocess.DEVNULL)
-    return verify_toplevel(link.resolve(strict=True))
+def build_system(snapshot, link):
+    run_tool('nix', 'build', *SAFE_BUILD, '--out-link', str(link),
+             f'path:{snapshot}#nixosConfigurations.oninix.config.system.build.toplevel')
+    return verify_toplevel(Path(link).resolve(strict=True))
 
-def copy_tree(dir_fd, destination):
-    Path(destination).mkdir(mode=0o700, exist_ok=True)
-    for entry in os.scandir(dir_fd):
-        if entry.name in ('.git', 'result') or entry.name.startswith('.') and entry.name.endswith('.oninix-new'):
-            continue
-        if entry.is_dir(follow_symlinks=False):
-            child = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
-            try:
-                if os.fstat(child).st_uid != ROOT_UID or os.fstat(child).st_mode & 0o022:
-                    raise Refusal(f'{entry.name} must belong to root and not be writable by others.')
-                copy_tree(child, Path(destination) / entry.name)
-            finally:
-                os.close(child)
-        elif entry.is_file(follow_symlinks=False):
-            data = read_trusted(dir_fd, entry.name)[0]
-            (Path(destination) / entry.name).write_bytes(data)
-        else:
-            raise Refusal(f'{entry.name} is neither a plain file nor a directory.')
+def pin(**targets):
+    GCROOTS.mkdir(parents=True, exist_ok=True)
+    for name, target in targets.items():
+        temporary = GCROOTS / f'.{name}.{secrets.token_hex(4)}'
+        temporary.symlink_to(target)
+        os.replace(temporary, GCROOTS / name)
+    sync_path(GCROOTS)
 
-def snapshot_digest(root):
-    digest = hashlib.sha256()
-    for name in TRACKED:
-        path = Path(root) / name
-        data = path.read_bytes() if path.is_file() else None
-        digest.update(name.encode() + b'\0' + (b'absent' if data is None else sha256(data).encode()) + b'\0')
-    return digest.hexdigest()
-
-def guard(state_fd):
-    state, record = load_journal(state_fd)
-    if state != 'none' or activation_running():
-        raise Refusal('An earlier update is unfinished or still activating. Run sudo oninix-maintenance recover.', RECOVER_EXIT)
+def unpin():
+    for name in ('pending-target', 'pending-previous'):
+        with contextlib.suppress(FileNotFoundError):
+            (GCROOTS / name).unlink()
+    with contextlib.suppress(OSError):
+        sync_path(GCROOTS)
 
 def write_state(state_fd, record, backups):
     for name, data in backups.items():
         replace_file(state_fd, 'backup-' + name, data, 0o600)
     save_journal(state_fd, record)
 
-def apply(options, proposal):
+def close_record(state_fd, record, resolution):
+    record['finished'] = time.time()
+    record['resolution'] = resolution
+    save_journal(state_fd, record)
+    unpin()
+
+def stale(message='The system changed since the preview. Run the request again.'):
+    return Refusal(message, STALE_EXIT)
+
+def recheck(dir_fd, identity, number, digest):
+    info = os.fstat(dir_fd)
+    try:
+        live = os.stat(FLAKE_DIR, follow_symlinks=False)
+    except OSError:
+        raise stale() from None
+    if (info.st_dev, info.st_ino) != identity or (live.st_dev, live.st_ino) != identity \
+            or generation() != number or mismatch_text() or tree_digest(dir_fd, True) != digest:
+        raise stale()
+
+def guard(state_fd):
+    state, _ = load_journal(state_fd)
+    if state != 'none' or activation_running():
+        raise Refusal('An earlier update is unfinished or still activating. Run sudo oninix-maintenance recover.', RECOVER_EXIT)
+
+def request_dir(request):
+    if not REQUEST.fullmatch(request):
+        raise Refusal('Invalid request.')
+    return RUN_DIR / 'requests' / request
+
+def stage_request(data):
+    request = secrets.token_hex(8)
+    RUN_DIR.mkdir(parents=True, exist_ok=True, mode=0o755)
+    (RUN_DIR / 'requests').mkdir(exist_ok=True, mode=0o700)
+    path = request_dir(request)
+    path.mkdir(mode=0o700)
+    (path / 'log').touch(mode=0o600)
+    if data is not None:
+        fd = os.open(path / 'proposal', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, 'wb') as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+    sync_path(path)
+    return request
+
+def apply(options):
+    global LOG
     name = KIND_FILE[options.kind]
-    if sha256(proposal) != options.sha256 or len(proposal) > FILE_LIMIT:
+    folder = request_dir(options.request)
+    LOG = folder / 'log'
+    proposal, _ = read_bounded(folder / 'proposal', FILE_LIMIT)
+    if sha256(proposal) != options.sha256:
         raise Refusal('The proposal does not match its checksum.')
     dir_fd = open_dir(FLAKE_DIR)
-    state_fd = open_state(create=True)
+    identity = (os.fstat(dir_fd).st_dev, os.fstat(dir_fd).st_ino)
+    try:
+        state_fd = open_state(create=True)
+    except (OSError, Refusal) as error:
+        os.close(dir_fd)
+        raise Refusal(f'The update state directory cannot be used ({error}). Run sudo oninix-maintenance recover.', RECOVER_EXIT) from None
     try:
         guard(state_fd)
-        if generation() != options.generation or PROFILE.resolve() != CURRENT.resolve():
-            raise Refusal('The system changed since the preview. Run the request again.', STALE_EXIT)
+        problem = mismatch_text()
+        if problem:
+            raise Refusal(problem)
+        if generation() != options.generation:
+            raise stale()
+        entries = read_tree(dir_fd, True)
+        if entries_digest(entries) != options.digest:
+            raise stale()
         before, info = read_trusted(dir_fd, name, optional=True)
-        if flake_digest(dir_fd, check=True) != options.digest:
-            raise Refusal('The system changed since the preview. Run the request again.', STALE_EXIT)
+        changed = with_file(entries, name, proposal)
         with tempfile.TemporaryDirectory(prefix='apply-', dir=RUN_DIR) as work:
             snapshot = Path(work) / 'flake'
-            copy_tree(dir_fd, snapshot)
-            if snapshot_digest(snapshot) != options.digest:
-                raise Refusal('The system changed since the preview. Run the request again.', STALE_EXIT)
-            (snapshot / name).write_bytes(proposal)
-            target = build_system(snapshot)
-            if read_trusted(dir_fd, name, optional=True)[0] != before:
-                raise Refusal('The system changed since the preview. Run the request again.', STALE_EXIT)
+            write_tree(changed, snapshot)
+            target = build_system(snapshot, Path(work) / 'result')
+            if options.expect_target and str(target) != options.expect_target:
+                raise stale('The build is not the one you reviewed. Run the request again.')
+            previous = verify_toplevel(PROFILE)
+            recheck(dir_fd, identity, options.generation, options.digest)
             mode = stat.S_IMODE(info.st_mode) if info else 0o644
-            record = {'schema': 1, 'kind': options.kind, 'who': options.who, 'target': str(target),
-                      'previousGeneration': generation(), 'started': time.time(), 'finished': None, 'failed': False,
-                      'error': '', 'files': {name: {'before': None if before is None else sha256(before),
-                                                     'after': sha256(proposal), 'mode': mode}}}
+            record = {'schema': 1, 'id': secrets.token_hex(16), 'kind': options.kind, 'who': options.who,
+                      'target': str(target), 'previousGeneration': options.generation, 'previousTarget': str(previous),
+                      'treeAfter': entries_digest(changed), 'started': time.time(), 'finished': None, 'resolution': None,
+                      'failed': False, 'error': '',
+                      'files': {name: {'before': None if before is None else sha256(before), 'after': sha256(proposal), 'mode': mode}}}
             write_state(state_fd, record, {name: before} if before is not None else {})
+            pin(**{'pending-target': target, 'pending-previous': previous})
+            publish(True, options.who, int(time.time()))
+            if read_trusted(dir_fd, name, optional=True)[0] != before:
+                raise stale()
             replace_file(dir_fd, name, proposal, mode)
             try:
                 rebuild_switch(target)
@@ -362,85 +593,119 @@ def apply(options, proposal):
                 record['failed'] = True
                 record['error'] = clean(str(error))[:300] or type(error).__name__
                 save_journal(state_fd, record)
-                print(f'The switch failed: {record["error"]}', file=sys.stderr)
+                say(f'The switch failed: {record["error"]}')
                 try:
+                    wait_activation_idle()
                     notes = go_back(dir_fd, state_fd, record)
-                    print('The previous system was restored.' + ''.join(' ' + note for note in notes), file=sys.stderr)
+                    say('The previous system was restored.' + ''.join(' ' + note for note in notes))
                 except Exception as second:
-                    print(f'Going back also failed: {second}. Run sudo oninix-maintenance recover.', file=sys.stderr)
+                    say(f'Going back also failed: {second}. Run sudo oninix-maintenance recover.')
                 raise Refusal('The update did not complete.') from None
-            record['finished'] = time.time()
-            save_journal(state_fd, record)
+            close_record(state_fd, record, 'done')
+            receipt = {'id': record['id'], 'kind': options.kind,
+                       'before': {'generation': options.generation, 'target': str(previous), 'tree': options.digest},
+                       'after': {'generation': generation(), 'target': str(target), 'tree': record['treeAfter']}}
+            (folder / 'receipt.json').write_text(json.dumps(receipt))
     finally:
         os.close(state_fd)
         os.close(dir_fd)
 
-def current_sha(dir_fd, name):
-    data = read_trusted(dir_fd, name, optional=True)[0]
-    return None if data is None else sha256(data)
+def current_file(dir_fd, name):
+    data, info = read_trusted(dir_fd, name, optional=True)
+    return (None if data is None else sha256(data)), info
 
 def go_back(dir_fd, state_fd, record):
-    target = verify_toplevel(generation_link(record['previousGeneration']))
+    number = record['previousGeneration']
+    target = verify_toplevel(generation_link(number))
+    if str(target) != record['previousTarget']:
+        raise Refusal(f'Generation {number} is no longer the system that was running before the update.')
     plan, notes = [], []
     for name, item in record['files'].items():
-        now = current_sha(dir_fd, name)
+        now, _ = current_file(dir_fd, name)
         if now == item['after'] and now != item['before']:
             if item['before'] is None:
-                plan.append((name, None, 0))
+                plan.append((name, item, None))
             else:
                 data = read_trusted(state_fd, 'backup-' + name)[0]
                 if sha256(data) != item['before']:
                     raise Refusal(f'The backup of {name} does not match the record.')
-                plan.append((name, data, item['mode']))
+                plan.append((name, item, data))
         elif now != item['before']:
             notes.append(f'{name} was edited since the update, so I left it as it is.')
-    rebuild_switch(target)
-    for name, data, mode in plan:
-        if data is None:
+    switch_to_generation(number)
+    for name, item, data in plan:
+        now, info = current_file(dir_fd, name)
+        if now != item['after'] or info is None or stat.S_IMODE(info.st_mode) != item['mode']:
+            notes.append(f'{name} was edited while the old system started, so I left it as it is.')
+        elif data is None:
             remove_file(dir_fd, name)
         else:
-            replace_file(dir_fd, name, data, mode)
-    record['finished'] = time.time()
-    save_journal(state_fd, record)
+            replace_file(dir_fd, name, data, item['mode'])
+    close_record(state_fd, record, 'back')
     return notes
 
 def retry(dir_fd, state_fd, record):
     target = verify_toplevel(record['target'])
-    for name, item in record['files'].items():
-        if current_sha(dir_fd, name) != item['after']:
-            raise Refusal(f'{name} is not the file that was reviewed for this update. Go back or run the update again.')
+    if tree_digest(dir_fd, True) != record['treeAfter']:
+        raise Refusal('The flake directory is not the one this update was built from. Go back or close the record.')
     rebuild_switch(target)
-    record['finished'] = time.time()
     record['failed'] = False
     record['error'] = ''
-    save_journal(state_fd, record)
+    close_record(state_fd, record, 'retry')
 
-def recover_action(action):
-    dir_fd = open_dir(FLAKE_DIR)
-    state_fd = open_state(create=True)
+def archive(base_fd, state_fd):
+    suffix = f'.unreadable-{int(time.time())}'
+    if state_fd is None:
+        os.rename(TRANSACTION, TRANSACTION + suffix, src_dir_fd=base_fd, dst_dir_fd=base_fd)
+        os.fsync(base_fd)
+    else:
+        os.rename(JOURNAL, JOURNAL + suffix, src_dir_fd=state_fd, dst_dir_fd=state_fd)
+        os.fsync(state_fd)
+    unpin()
+
+def recover_action(options):
+    global LOG
+    LOG = request_dir(options.request) / 'log'
+    base_fd = open_dir(STATE_DIR, create=True)
     try:
-        state, record = load_journal(state_fd)
-        if activation_running():
-            raise Refusal('The system is still activating. Wait and try again.', RECOVER_EXIT)
-        if state == 'unknown':
-            if action != 'discard':
-                raise Refusal('The update record cannot be read. Only discarding it is possible.', RECOVER_EXIT)
-            os.rename(JOURNAL, f'{JOURNAL}.unreadable-{int(time.time())}', src_dir_fd=state_fd, dst_dir_fd=state_fd)
-            os.fsync(state_fd)
-        elif state == 'none':
-            print('There is no unfinished update.')
-        elif action == 'back':
-            for note in go_back(dir_fd, state_fd, record):
-                print(note)
-        elif action == 'retry':
-            retry(dir_fd, state_fd, record)
-        else:
-            raise Refusal('Choose retry or back.')
+        try:
+            state_fd = open_state(create=True)
+        except (OSError, Refusal):
+            state_fd = None
+        try:
+            if unit_state(ACTIVATION_UNIT)[1] in BUSY_STATES:
+                raise Refusal('The system is still activating. Wait and try again.', RECOVER_EXIT)
+            state, record = ('unknown', None) if state_fd is None else load_journal(state_fd)
+            if state == 'none':
+                say('There is no unfinished update.')
+                return
+            if options.action == 'archive':
+                if state == 'unfinished' and record['id'] != options.id:
+                    raise Refusal('The record changed since you looked at it.', RECOVER_EXIT)
+                archive(base_fd, state_fd)
+                return
+            if state == 'unknown':
+                raise Refusal('The update record cannot be used. Only setting it aside is possible.', RECOVER_EXIT)
+            if record['id'] != options.id:
+                raise Refusal('The record changed since you looked at it.', RECOVER_EXIT)
+            dir_fd = open_dir(FLAKE_DIR)
+            try:
+                if options.action == 'back':
+                    for note in go_back(dir_fd, state_fd, record):
+                        say(note)
+                elif options.action == 'retry':
+                    retry(dir_fd, state_fd, record)
+                else:
+                    close_record(state_fd, record, 'kept')
+            finally:
+                os.close(dir_fd)
+        finally:
+            if state_fd is not None:
+                os.close(state_fd)
     finally:
-        os.close(state_fd)
-        os.close(dir_fd)
+        os.close(base_fd)
 
-def worker_main(args, stdin=None):
+def worker_main(args):
     parser = argparse.ArgumentParser(prog='oninix_system.py', exit_on_error=False)
     commands = parser.add_subparsers(dest='command', required=True)
     change = commands.add_parser('apply')
@@ -449,60 +714,110 @@ def worker_main(args, stdin=None):
     change.add_argument('--sha256', required=True)
     change.add_argument('--generation', type=int, required=True)
     change.add_argument('--digest', required=True)
+    change.add_argument('--expect-target', default='')
+    change.add_argument('--request', required=True)
     fix = commands.add_parser('recover')
-    fix.add_argument('--action', choices=('retry', 'back', 'discard'), required=True)
-    commands.add_parser('publish-status')
+    fix.add_argument('--action', choices=('retry', 'back', 'keep', 'archive'), required=True)
+    fix.add_argument('--id', required=True)
+    fix.add_argument('--request', required=True)
+    status = commands.add_parser('publish-status')
+    status.add_argument('--idle', action='store_true')
     try:
         options = parser.parse_args(args)
     except (argparse.ArgumentError, SystemExit):
-        print('Invalid arguments.', file=sys.stderr)
+        say('Invalid arguments.')
         return REFUSED_EXIT
     if os.geteuid() != 0:
-        print('This needs root.', file=sys.stderr)
+        say('This needs root.')
         return REFUSED_EXIT
-    who = options.who if options.command == 'apply' else 'recover'
-    RUN_DIR.mkdir(parents=True, exist_ok=True, mode=0o755)
     if options.command == 'publish-status':
-        publish()
+        publish(False if options.idle else None)
         return 0
+    who = options.who if options.command == 'apply' else 'recover'
     try:
-        with Lock(who, RUN_DIR / 'system.lock'):
+        RUN_DIR.mkdir(parents=True, exist_ok=True, mode=0o755)
+        with Lock(who, RUN_DIR / 'system.lock', strict=True):
             publish(True, who, int(time.time()))
             try:
                 if options.command == 'apply':
-                    apply(options, (stdin if stdin is not None else sys.stdin.buffer).read(FILE_LIMIT + 1))
+                    apply(options)
                 else:
-                    recover_action(options.action)
+                    recover_action(options)
             finally:
-                publish()
+                publish(True, who, int(time.time()))
     except Busy as error:
-        print(error, file=sys.stderr)
+        say(str(error))
         return BUSY_EXIT
     except Refusal as error:
-        print(error, file=sys.stderr)
+        say(str(error))
         return error.code
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        print(f'Failed: {error}', file=sys.stderr)
+        say(f'Failed: {error}')
         return REFUSED_EXIT
     return 0
 
-def unit_active():
-    return subprocess.run(['systemctl', 'is-active', '--quiet', UNIT + '.service'], stdin=subprocess.DEVNULL).returncode == 0
+def checked(value):
+    value = str(value)
+    if not SAFE_ARGUMENT.fullmatch(value):
+        raise Refusal(f'{value} cannot be passed to the update unit.')
+    return value
+
+def follow(path, proc):
+    position = 0
+    while True:
+        done = proc.poll() is not None
+        try:
+            with open(path, 'rb') as handle:
+                handle.seek(position)
+                chunk = handle.read()
+                position += len(chunk)
+            if chunk:
+                sys.stderr.write(chunk.decode(errors='replace'))
+                sys.stderr.flush()
+        except OSError:
+            pass
+        if done:
+            return
+        time.sleep(0.2)
 
 def launch(args, data=None):
-    command = ['systemd-run', f'--unit={UNIT}', '--wait', '--collect', '--pipe', '--quiet',
-               '-p', 'TimeoutStopSec=30min', '-p', 'KillMode=process', '-p', 'WorkingDirectory=/',
-               '-p', 'Environment=PATH=/run/current-system/sw/bin:/nix/var/nix/profiles/default/bin',
-               '--', sys.executable, str(Path(__file__).resolve()), '_worker', *args]
-    code = subprocess.run(command, input=data).returncode
-    return BUSY_EXIT if code == 1 and unit_active() else code
+    request = stage_request(data)
+    folder = request_dir(request)
+    python, script = checked(sys.executable), checked(Path(__file__).resolve())
+    command = [tool('systemd-run'), f'--unit={UNIT}', '--wait', '--collect', '--quiet', '--no-ask-password',
+               '-p', 'KillMode=control-group', '-p', 'TimeoutStopSec=5min', '-p', 'RuntimeMaxSec=6h',
+               '-p', 'WorkingDirectory=/', '-p', 'StandardOutput=journal', '-p', 'StandardError=journal',
+               '-p', f'Environment=PATH={TOOLS}:/nix/var/nix/profiles/default/bin',
+               '-p', f'ExecStopPost=-{python} {script} publish-status --idle',
+               '--', python, script, '_worker', *[checked(item) for item in args], '--request', request]
+    try:
+        with tempfile.TemporaryFile() as errors:
+            proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errors)
+            follow(folder / 'log', proc)
+            errors.seek(0)
+            message = errors.read().decode(errors='replace')
+        receipt = None
+        with contextlib.suppress(OSError, ValueError):
+            receipt = strict_loads(read_bounded(folder / 'receipt.json', STATUS_LIMIT)[0])
+        if proc.returncode == 1 and re.search(r'already loaded|UnitExists|already exists', message):
+            return BUSY_EXIT, None
+        if message.strip():
+            sys.stderr.write(message)
+        return proc.returncode, receipt
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
-def run_change(kind, who, proposal, generation_number, digest):
-    return launch(['apply', '--kind', kind, '--who', who, '--sha256', sha256(proposal),
-                   '--generation', str(generation_number), '--digest', digest], proposal)
+def run_change(kind, who, proposal, number, digest, expect_target=''):
+    return launch(['apply', '--kind', kind, '--who', who, '--sha256', sha256(proposal), '--generation', str(number),
+                   '--digest', digest, *(['--expect-target', str(expect_target)] if expect_target else [])], proposal)
 
 def describe_journal():
-    state_fd = open_state()
+    try:
+        state_fd = open_state()
+    except FileNotFoundError:
+        return 'none', None
+    except Exception:
+        return 'unknown', None
     try:
         return load_journal(state_fd)
     finally:
@@ -510,31 +825,38 @@ def describe_journal():
 
 def recover_interactive(ask=None):
     ask = ask or input
-    try:
-        state, record = describe_journal()
-    except FileNotFoundError:
-        state, record = 'none', None
-    except (OSError, Refusal):
-        state, record = 'unknown', None
+    state, record = describe_journal()
     if state == 'none':
+        problem = mismatch_text()
+        if problem:
+            print(problem)
         return None
     if state == 'unknown':
-        print('The record of the last update cannot be read, so nothing was changed. It is in /var/lib/oninix/transaction.')
-        choices, prompt = {'d': 'discard'}, '[d] set the unreadable record aside, anything else leaves it: '
+        print('The record of the last update cannot be used, so nothing was changed. It is in /var/lib/oninix/transaction.')
+        choices = {'a': 'archive'}
+        prompt = '[a] set the record aside (it is renamed, not deleted), anything else leaves it: '
+        identity = 'unknown'
     else:
-        files = ', '.join(record['files'])
-        print(f'The last update ({record["kind"]}, started {stamp(record["started"])}, {"failed: " + record["error"] if record["failed"] else "interrupted"}) '
-              f'was changing {files} and was going to switch to {record["target"]}. The previous system is generation {record["previousGeneration"]}.')
-        choices, prompt = {'r': 'retry', 'b': 'back'}, '[r] retry the same target, [b] go back to the previous generation, anything else leaves it: '
+        outcome = f'failed: {record["error"]}' if record['failed'] else 'was interrupted'
+        print(f'Record {record["id"]}: the update ({record["kind"]}, started {stamp(record["started"])}) {outcome}. '
+              f'It changes {", ".join(record["files"])} and switches to {record["target"]}. '
+              f'The previous system is generation {record["previousGeneration"]}.')
+        choices = {'r': 'retry', 'b': 'back', 'k': 'keep', 'a': 'archive'}
+        prompt = ('[r] retry the same target, [b] go back to the previous generation, [k] keep the current system and close '
+                  'the record, [a] set the record aside, anything else leaves it: ')
+        identity = record['id']
     if not sys.stdin.isatty():
         raise RuntimeError('Run sudo oninix-maintenance recover from a terminal.')
     action = choices.get(ask(prompt).strip().lower())
     if not action:
         return 'left'
-    code = launch(['recover', '--action', action])
+    code, _ = launch(['recover', '--action', action, '--id', identity])
     if code:
-        raise RuntimeError(f'Recovery did not finish (exit {code}). The record was kept.')
+        raise RuntimeError(f'Recovery did not finish (exit {code}). The record was kept. If going back is impossible, close the record with the keep option.')
     return action
+
+LAYER_JOURNAL = 'layer-journal.json'
+LAYER_BACKUP = 'layer-backup'
 
 def layer_generation(profile):
     try:
@@ -544,9 +866,54 @@ def layer_generation(profile):
     return int(parts[-2]) if len(parts) >= 3 and parts[-2].isdigit() and parts[-1] == 'link' else None
 
 def layer_rollback(profile, number):
-    subprocess.run(['nix', 'profile', 'rollback', '--profile', str(profile), '--to', str(number)], check=True, stdin=subprocess.DEVNULL)
+    run_tool('nix', 'profile', 'rollback', '--profile', str(profile), '--to', str(number))
     if layer_generation(profile) != number:
         raise RuntimeError(f'The profile is not back at generation {number}.')
+
+def layer_check(profile):
+    if (Path(profile).parent / LAYER_JOURNAL).exists():
+        raise RuntimeError('An earlier layer change did not finish. Run oninix-maintenance recover.')
+
+def layer_begin(profile, who, file, new):
+    folder = Path(profile).parent
+    old = Path(file).read_bytes()
+    atomic_write(folder / LAYER_BACKUP, old, mode=0o600, fsync=True, fsync_parent=True)
+    atomic_write(folder / LAYER_JOURNAL, json.dumps({
+        'schema': 1, 'who': who, 'file': str(file), 'generation': layer_generation(profile), 'before': sha256(old),
+        'after': sha256(new), 'started': time.time()}), mode=0o600, fsync=True, fsync_parent=True)
+
+def layer_end(profile):
+    folder = Path(profile).parent
+    for name in (LAYER_JOURNAL, LAYER_BACKUP):
+        with contextlib.suppress(FileNotFoundError):
+            (folder / name).unlink()
+    sync_path(folder)
+
+def layer_restore(profile, say_text=print):
+    folder = Path(profile).parent
+    try:
+        record = strict_loads((folder / LAYER_JOURNAL).read_bytes())
+        number, file = record['generation'], Path(record['file'])
+        before, after = record['before'], record['after']
+        if not (is_int(number, 0, 10**9) and HEX64.fullmatch(before) and HEX64.fullmatch(after)):
+            raise ValueError('invalid record')
+    except FileNotFoundError:
+        say_text('There is no unfinished layer change.')
+        return
+    except Exception as error:
+        raise RuntimeError(f'The layer record cannot be used ({error}). Move {folder / LAYER_JOURNAL} aside to continue.') from None
+    now = sha256(file.read_bytes()) if file.exists() else None
+    if now == after and now != before:
+        backup = (folder / LAYER_BACKUP).read_bytes()
+        if sha256(backup) != before:
+            raise RuntimeError('The layer backup does not match its record.')
+        atomic_write(file, backup, mode=stat.S_IMODE(file.stat().st_mode), fsync=True, fsync_parent=True)
+    elif now != before:
+        say_text(f'{file.name} was edited since the change, so I left it as it is.')
+    if layer_generation(profile) != number:
+        layer_rollback(profile, number)
+    layer_end(profile)
+    say_text(f'The profile is back at generation {number}.')
 
 @contextlib.contextmanager
 def interrupts_as_errors():
@@ -558,15 +925,30 @@ def interrupts_as_errors():
     finally:
         signal.signal(signal.SIGTERM, previous)
 
+def read_proposal():
+    data = sys.stdin.buffer.read(FILE_LIMIT + 1)
+    if len(data) > FILE_LIMIT:
+        raise Refusal('The proposal is too large.')
+    return data
+
 def main(args):
     if args[:1] == ['_worker']:
         return worker_main(args[1:])
     if os.geteuid() != 0:
         print('This needs root.', file=sys.stderr)
         return REFUSED_EXIT
-    if args[:1] == ['apply'] or args[:1] == ['recover'] or args == ['publish-status']:
-        return launch(args) if args != ['publish-status'] else worker_main(args)
-    print('Usage: oninix_system.py apply|recover|publish-status ...', file=sys.stderr)
+    try:
+        if args[:1] == ['publish-status']:
+            return worker_main(args)
+        if args[:1] == ['apply']:
+            code, receipt = launch(args, read_proposal())
+            if receipt:
+                print(json.dumps(receipt))
+            return code
+    except Refusal as error:
+        print(error, file=sys.stderr)
+        return error.code
+    print('Usage: oninix_system.py apply ...|publish-status', file=sys.stderr)
     return REFUSED_EXIT
 
 if __name__ == '__main__':
