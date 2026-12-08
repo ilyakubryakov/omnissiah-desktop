@@ -640,6 +640,23 @@ class StageGuards(unittest.TestCase):
         self.assertEqual(opened_paths, ['/dev/disk/by-diskseq/7', '/dev/disk/by-diskseq/7-part4'])
         self.assertEqual(calls, [])
 
+    def test_prepared_handles_use_the_planned_geometry_of_both_partitions(self):
+        plan = m.build_plan(prepared(), inventory(windows_disk()))
+        expects = []
+        sess = m.Session(Path('/tmp'), False)
+        def verify(fd, seq, expect):
+            expects.append(expect)
+            if len(expects) == 3:
+                raise m.PlanError('stop here')
+        with patch.object(m.os, 'open', return_value=5), patch.object(m, 'verify_disk_handle'), \
+                patch.object(m, 'verify_partition_handle', side_effect=verify), \
+                patch.object(m, 'run'), patch.object(m, 'assert_not_busy'), patch.object(m, 'unique_uuid'), \
+                patch.object(m, 'blkid_probe', return_value={'UUID': 'AAAA-BBBB'}), patch.object(m, 'devt_path', return_value='/dev/x'):
+            with self.assertRaises(m.PlanError):
+                m.prepare_prepared(plan, lambda skip: None, [], sess)
+        self.assertEqual([(e['start'], e['size'], e['partuuid']) for e in expects[:2]],
+                         [(6531072, 100 * GB, 'partuuid-vda4'), (2048, 100 * 10**6, 'partuuid-vda1')])
+
     def test_uuid_must_be_carried_by_exactly_one_device(self):
         for listing, ok in (('AAAA-BBBB\nother\n', True), ('AAAA-BBBB\naaaa-bbbb\n', False), ('other\n', False)):
             with patch.object(subprocess, 'run') as run:

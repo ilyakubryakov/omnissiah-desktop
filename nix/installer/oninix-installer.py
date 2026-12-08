@@ -595,8 +595,8 @@ def plan_prepared(answers, inventory):
             'target': {key: root_disk[key] for key in ('path', 'model', 'serial', 'wwn', 'size', 'diskseq')},
             'description': target_description(root_disk), 'encrypt': False,
             'root': {key: root[key] for key in ('path', 'size', 'fstype', 'label', 'partuuid', 'start')},
-            'esp': {'path': esp['path'], 'size': esp['size'], 'fstype': esp['fstype'], 'label': esp['label'],
-                    'partuuid': esp['partuuid'], 'uuid': esp['uuid'], 'free': info['free'],
+            'esp': {'path': esp['path'], 'size': esp['size'], 'start': esp['start'], 'fstype': esp['fstype'],
+                    'label': esp['label'], 'partuuid': esp['partuuid'], 'uuid': esp['uuid'], 'free': info['free'],
                     'disk': target_description(esp_disk)},
             'devices': {'disk': stable_path(root_disk), 'root': stable_path(root_disk, root),
                         'esp': stable_path(esp_disk, esp)},
@@ -1565,6 +1565,9 @@ def backend_apply(path, digest):
         raise SystemExit(1)
     except subprocess.CalledProcessError as error:
         print(f'result: error {error.cmd[0]} exited with status {error.returncode}', flush=True)
+        raise SystemExit(1)
+    except Exception as error:
+        print(f'result: error internal {type(error).__name__}: {error}', flush=True)
         raise SystemExit(1)
     print('result: ok', flush=True)
 
