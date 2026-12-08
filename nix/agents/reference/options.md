@@ -32,6 +32,9 @@ Set these in `/etc/nixos/settings.nix` under `oninix`. Everything not listed her
 | `oninix.backup.enable` | bool, false | Encrypted local backup of the home directory and `/etc/nixos`. |
 | `oninix.backup.mountPoint` | string (absolute path), `/mnt/oninix-backup` | Where the backup disk is mounted. |
 | `oninix.backup.passwordFile` | string (absolute path), `/etc/oninix/backup-password` | Root-only password file, outside the Nix store. |
+| `oninix.release` | read-only | Version, date and notes of this OniNix release. Do not set it. |
+| `oninix.sourceRevision` | read-only string | Revision of the OniNix source this system was built from. Set by the flake. |
+| `oninix.sourceNarHash` | read-only string | Content hash of that source. Set by the flake. |
 
 Rules of thumb:
 
