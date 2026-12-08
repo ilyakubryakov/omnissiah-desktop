@@ -181,34 +181,39 @@ The installer asks for the disk, encryption, your name, login, password, compute
 
 The installer has two modes. Pick one first.
 
-- **Erase a whole disk:** it wipes the disk you picked, makes a 1 GB boot partition and one btrfs partition with the subvolumes `@`, `@home` and `@nix`, and can encrypt it with LUKS.
-- **Use prepared partitions:** I use this to keep Windows or another system. You make an empty partition yourself (steps below) and pick it as the root. I format only that partition as btrfs, with the same subvolumes. I mount the existing EFI system partition at `/boot/efi` and never format it. `/boot` stays on the root filesystem, because the Windows EFI partition is usually only 100 MB. GRUB is installed next to the Windows boot loader as `EFI/NixOS-boot-efi`, and it finds Windows with os-prober.
+- **Erase a whole disk:** it wipes the disk you picked, makes a 1 GB boot partition and one btrfs partition with the subvolumes `@`, `@home` and `@nix`, and can encrypt it with LUKS. I refuse a disk that carries LVM, RAID, ZFS, bcache or Windows dynamic-disk data, or that has anything stacked on it, because wiping it could damage other disks. Clear such a disk in GParted first.
+- **Use prepared partitions:** I use this to keep Windows or another system. You create one new, empty, unformatted partition yourself (steps below) and pick it as the root. I format only that partition as btrfs, with the same subvolumes. I mount the existing EFI system partition at `/boot/efi` and never format it. `/boot` stays on the root filesystem, because the Windows EFI partition is usually only 100 MB. I check the free space on the EFI partition before I touch anything, and I refuse if it already has an `EFI/NixOS-boot-efi` folder. GRUB is written once, at the end, to `EFI/NixOS-boot-efi`. OniNix then becomes the first firmware boot entry. Windows stays reachable from the GRUB menu (through os-prober) and from the firmware boot menu.
 
-Before it touches anything, the installer prints a plan: the disk with its model, serial number and size, every partition and what happens to it. Partitions that are not selected are listed as untouched. It asks before it does anything, and it refuses to start if the disk changed after the plan was made. In prepared mode it asks a second time before it formats the root, and tells you what the partition holds now.
+The installer never touches the disk it booted from. Before it does anything, it prints a plan: the disk with its model, serial number and size, every partition and what happens to it, and a Plan ID. Partitions that are not selected are listed as untouched. It asks before it does anything. Just before the first write it reads the disks again and refuses if anything differs from the plan, and every write goes to the disk by its kernel sequence number, so a disk that took over a device name cannot be hit by accident.
 
 The live system also has **GParted** (with NTFS, FAT, ext4, btrfs and exFAT tools) and `cfdisk`. The prepared-partitions screen can open GParted or `cfdisk` for you and then rescans the disks.
 
-There is a non-interactive backend as well, for a graphical front end later. `oninix-installer --inventory` prints the disks as JSON, `oninix-installer --plan answers.json` prints the plan as JSON without touching anything, and `oninix-installer --apply answers.json` runs it and prints one progress line at a time. Passwords are never in the answers file: it names files under `/run` with mode 0600.
+There is a non-interactive backend as well, for a graphical front end later. `oninix-installer --inventory` prints the disks as JSON. `oninix-installer --plan answers.json` prints the plan as JSON with its `digest` and touches nothing. `oninix-installer --apply answers.json --plan-digest DIGEST` runs it, prints one progress line at a time, and refuses unless the plan built from the current disks has exactly that digest. Passwords are never in the answers file: it names files under `/run` (`password_file`, `luks_file`) that must be regular files of mode 0600 owned by root with a single line. I read them without following symlinks and delete them right after reading.
 
 Your machine config lives in `/etc/nixos`: `settings.nix` is yours (and the spirit's), the rest is generated.
 
 ### Keep Windows
 
-This is the manual dual boot. I never resize or move anything for you, so you prepare the space first:
+This is the manual dual boot. I never resize or move anything for you, so you prepare the space first. Do the steps in this order:
 
-1. In Windows, open Disk Management, right-click the big Windows volume and choose **Shrink Volume**. Free at least 32 GB, more if you want room to work. Leave the space unallocated.
-2. Turn off Fast Startup (Control Panel, Power Options, Choose what the power buttons do). With it on, Windows leaves its disk half-open and Linux should not touch it.
-3. If the drive uses BitLocker, suspend protection before you change partitions and keep the recovery key somewhere safe. Changing the partition table without that can lock you out of Windows.
-4. Boot the OniNix stick in UEFI mode and start **Install OniNix**. Choose **Use prepared partitions**, then **Open GParted** (or **Open cfdisk on a disk**). Create one new partition in the freed space. Do not touch the Windows partitions or the EFI partition. A partition with no filesystem is fine, because the installer formats it.
-5. Back in the installer, choose the partitions: the new one as root, and the existing EFI system partition (vfat, about 100 MB). Read the plan and the warning about what the root partition holds, and confirm.
-6. After the first boot, the GRUB menu lists OniNix and **Windows Boot Manager**. Choose that entry to get back to Windows. If the firmware starts Windows directly, pick the OniNix entry in the firmware boot menu.
+1. Back up what matters. A partition change can always go wrong.
+2. If the drive uses BitLocker, check that you have the recovery key (it must be the real key, tried, not just saved somewhere).
+3. Suspend BitLocker protection in Windows.
+4. Shut Windows down completely: hold Shift while you click Shut down, or run `shutdown /s /t 0`. Turn off Fast Startup (Control Panel, Power Options, Choose what the power buttons do). Do not hibernate. A half-closed Windows volume must not be touched from Linux.
+5. In Windows, open Disk Management, right-click the big Windows volume and choose **Shrink Volume**. Free at least 32 GB, more if you want room to work. Leave the space unallocated.
+6. Boot the OniNix stick in UEFI mode with Secure Boot off and start **Install OniNix**. Choose **Use prepared partitions**, then **Open GParted** (or **Open cfdisk on a disk**). Create one partition in the freed space of type Linux filesystem and leave it **unformatted**. Do not touch the Windows partitions or the EFI partition. I refuse a partition that already holds a filesystem or any other signature: delete it and create it again unformatted.
+7. Back in the installer, choose the partitions: the new one as root, and the existing EFI system partition (vfat, about 100 MB). Read the plan and confirm twice.
+8. After the install, boot into Windows once and resume BitLocker protection.
+
+The GRUB menu should list OniNix and a Windows entry, but I do not promise that the Windows entry always appears. If it is missing, or the firmware starts OniNix first and you want Windows, open the firmware boot menu (often F12, F9 or Esc at power-on) and pick **Windows Boot Manager**. Windows keeps its own boot files on the EFI partition, and I never change them.
 
 The limits, honestly:
 
 - UEFI only. Secure Boot must be off in the firmware, because the GRUB I install is not signed.
+- Basic GPT disks only. Windows dynamic disks and Storage Spaces are refused.
 - No encryption in this mode yet. Use the whole-disk mode for LUKS.
 - I do not resize, move or delete partitions. You prepare the space.
-- The root partition must be at least 32 GB, not mounted, on a GPT disk. Everything on it is destroyed.
+- The root partition must be at least 32 GB, new, empty, unformatted, and not mounted.
 - Windows updates can rewrite the boot order and put Windows first. The firmware boot menu or `efibootmgr` puts OniNix back.
 
 ## On Ubuntu, Fedora or Arch
