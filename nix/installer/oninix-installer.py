@@ -548,8 +548,9 @@ RELAXED_KEYS = ('fstype', 'uuid', 'mounted', 'holders', 'signatures')
 def plan_changes(plan, inventory, relaxed=False):
     changes = []
     recorded = plan['identity']
+    ignored = RELAXED_KEYS + (('pttype',) if plan['mode'] == 'whole' else ())
     def differs(old, new):
-        return [key for key in old if old[key] != new[key] and not (relaxed and key in RELAXED_KEYS)]
+        return [key for key in old if old[key] != new[key] and not (relaxed and key in ignored)]
     for old in recorded['disks']:
         disk = find_disk(inventory, old['path'])
         if disk is None:
@@ -645,9 +646,11 @@ def filesystems_module(root_uuid, esp_uuid):
     return '\n'.join(lines) + '\n'
 
 def strip_swap(hardware):
+    if 'swapDevices' not in hardware:
+        return hardware
     result, count = re.subn(r'swapDevices\s*=\s*\[.*?\];', 'swapDevices = [ ];', hardware, flags=re.DOTALL)
-    if count != 1:
-        raise PlanError('The generated hardware configuration has no single swapDevices entry.')
+    if count != 1 or result.count('swapDevices') != 1:
+        raise PlanError('The generated hardware configuration has an unexpected swapDevices entry.')
     return result
 
 def settings(answers, plan=None):
@@ -928,7 +931,9 @@ def prepare_whole(plan, answers, work, target, recheck, name):
     disko_file.write_text(disko_config(plan['devices']['disk'], answers['encrypt'], password_file, name))
     try:
         recheck(False)
-        run(['disko', '--mode', 'destroy,format', '--yes-wipe-all-disks', str(disko_file)])
+        run(['disko', '--mode', 'destroy', str(disko_file)], input='yes\n', text=True)
+        recheck(True)
+        run(['disko', '--mode', 'format', str(disko_file)])
         run(['udevadm', 'settle'])
         verify_created_layout(plan, name, answers['encrypt'])
         progress('Mounting the new partitions')

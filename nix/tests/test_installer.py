@@ -369,6 +369,15 @@ class IdentityCheck(unittest.TestCase):
         self.assertTrue(self.changed(lambda d: d['partitions'][3].update(partuuid='other'), relaxed=True))
         self.assertTrue(self.changed(lambda d: d.update(diskseq=9), relaxed=True))
 
+    def test_whole_disk_may_lose_its_partition_table_after_destroy(self):
+        plan = m.build_plan(whole(), inventory(windows_disk()))
+        wiped = inventory(disk(pttype='', partitions=[]))
+        m.verify_identity(plan, wiped, relaxed=True)
+        with self.assertRaises(m.PlanError):
+            m.verify_identity(plan, wiped)
+        with self.assertRaises(m.PlanError):
+            m.verify_identity(plan, inventory(disk(pttype='', serial='OTHER')), relaxed=True)
+
     def test_message_names_the_change(self):
         text = '; '.join(self.changed(lambda d: d['partitions'][3].update(partuuid='other')))
         self.assertIn('/dev/vda4', text)
@@ -519,8 +528,9 @@ class Settings(unittest.TestCase):
         generated = 'x = 1;\n  swapDevices =\n    [ { device = "/dev/disk/by-uuid/zz"; }\n    ];\n  y = 2;\n'
         self.assertIn('swapDevices = [ ];', m.strip_swap(generated))
         self.assertNotIn('by-uuid/zz', m.strip_swap(generated))
+        self.assertEqual(m.strip_swap('nothing here'), 'nothing here')
         with self.assertRaises(m.PlanError):
-            m.strip_swap('nothing here')
+            m.strip_swap('swapDevices = [ ]; swapDevices = [ ];')
 
 
 class Validation(unittest.TestCase):
