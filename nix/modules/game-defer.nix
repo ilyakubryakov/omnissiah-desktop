@@ -77,6 +77,18 @@ let
         }
         queue="$1"
         trap disarm EXIT
+        known=( ${lib.escapeShellArgs units} )
+        (
+          ${pkgs.util-linux}/bin/flock 9 || exit
+          shopt -s nullglob
+          for marker in "$queue"/*; do
+            name=''${marker##*/}
+            for unit in "''${known[@]}"; do
+              [[ "$unit" == "$name" ]] && continue 2
+            done
+            ${pkgs.coreutils}/bin/rm -f -- "$marker"
+          done
+        ) 9>"$queue.lock"
         for unit in ${lib.escapeShellArgs units}; do
           [[ -f "$queue/$unit" ]] || continue
           if ${check}; then exit 0; fi
