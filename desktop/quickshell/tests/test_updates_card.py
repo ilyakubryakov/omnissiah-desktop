@@ -17,6 +17,13 @@ class UpdatesCardTests(unittest.TestCase):
         self.assertRegex(DATA, r'launchProcess\.command\s*=\s*\[helper,\s*"launch"')
         self.assertRegex(DATA, r"function launch\(\)")
 
+    def test_an_unverified_state_is_visible_and_actionable(self):
+        self.assertIn('level === "unverified"', CARD)
+        self.assertIn("Cannot tell if this is up to date", CARD)
+        self.assertIn("Rebuild to be sure", CARD)
+        chip = (ROOT / "bar" / "BarSystem.qml").read_text()
+        self.assertIn("level === 'unverified'", chip)
+
     def test_notes_sit_inside_a_scrolling_area(self):
         match = re.search(r"Flickable\s*\{[^{}]*releaseNotes[^{}]*\{?.*?id:\s*notes", CARD, re.S)
         self.assertIsNotNone(match)

@@ -49,7 +49,7 @@ def lock_file(path, rev):
     path.write_text(json.dumps({'root': 'root', 'version': 7, 'nodes': {
         'root': {'inputs': {'oninix': 'oninix'}},
         'oninix': {'locked': {'type': 'github', 'owner': 'o', 'repo': 'r', 'rev': rev,
-                              'narHash': 'sha256-x', 'lastModified': 1}, 'original': {'type': 'github', 'owner': 'o', 'repo': 'r'}},
+                              'narHash': 'sha256-' + rev[:8], 'lastModified': 1}, 'original': {'type': 'github', 'owner': 'o', 'repo': 'r'}},
     }}))
 
 
@@ -217,6 +217,10 @@ class SystemCase(unittest.TestCase):
         self.enterContext(patch.object(system, 'build_system', side_effect=self.build))
         self.enterContext(patch.object(system, 'verify_path', return_value=True))
 
+    def mark_applied(self):
+        self.root.joinpath('var').mkdir(exist_ok=True)
+        system.write_applied(self.current.resolve(), system.tree_digest(self.flake))
+
     def toplevel(self, name, number):
         path = self.store / name
         (path / 'bin').mkdir(parents=True)
@@ -293,6 +297,12 @@ class SystemCase(unittest.TestCase):
 
     def unfinished(self):
         return system.read_status()['unfinished']
+
+    def interrupt_before_switch(self, kind='settings', proposal=b'after', **options):
+        self.die_before = 'new'
+        with self.assertRaises(KeyboardInterrupt):
+            self.apply(kind, proposal, **options)
+        self.die_before = None
 
     def interrupt(self):
         self.die_on = 'new'
@@ -619,12 +629,6 @@ class WorkerTests(SystemCase):
         self.assertEqual((options['stdin'], options['stdout'], options['stderr']), (subprocess.DEVNULL,) * 3)
         self.assertTrue(options['start_new_session'])
 
-    def interrupt_before_switch(self, kind='settings', proposal=b'after', **options):
-        self.die_before = 'new'
-        with self.assertRaises(KeyboardInterrupt):
-            self.apply(kind, proposal, **options)
-        self.die_before = None
-
     def test_keep_refuses_while_etc_nixos_disagrees_and_the_other_actions_say_what_they_did(self):
         for action, code in (('keep', system.KEEP_EXIT), ('keep-anyway', 0), ('archive', 0)):
             with self.subTest(action):
@@ -675,7 +679,7 @@ class WorkerTests(SystemCase):
         self.assertEqual(self.recover('restore'), 0)
         self.assertEqual((self.flake / 'settings.nix').read_text(), 'mine')
         self.assertIn('Restored: nothing.', self.err)
-        self.assertIn('edited since', self.err)
+        self.assertIn('has different contents than the update wrote', self.err)
 
     def test_the_boundary_check_catches_edits_during_journal_publication_and_a_swapped_profile_target(self):
         edits = {
@@ -743,7 +747,10 @@ class WorkerTests(SystemCase):
     def test_keep_works_without_the_flake_directory_and_archive_is_bound_to_what_was_shown(self):
         self.interrupt()
         self.flake.rename(self.root / 'moved')
-        self.assertEqual(self.recover('keep'), 0)
+        self.assertEqual(self.recover('keep'), system.KEEP_EXIT)
+        self.assertIn('could not check', self.err)
+        self.assertEqual(self.recover('keep-anyway'), 0)
+        self.assertIn('could not check', self.err)
         self.assertEqual(self.unfinished(), 'none')
         self.flake.mkdir()
         self.journal_path().write_text('{')
@@ -1028,6 +1035,43 @@ class WorkerTests(SystemCase):
             with self.assertRaises(SystemExit):
                 self.run_apply_settings(args)
 
+    def test_crlf_settings_round_trip_through_apply_and_undo_byte_for_byte(self):
+        original = b'{\r\n  time.timeZone = "UTC";\r\n}\r\n'
+        proposal = b'{\r\n  time.timeZone = "Europe/Berlin";\r\n}\r\n'
+        (self.flake / 'settings.nix').write_bytes(original)
+        calls = self.run_apply_settings([str(self.spirit_file(proposal.decode()))] if False else [self.write_bytes_file(proposal)])
+        self.assertEqual(calls['code'], 0)
+        sent = calls['apply'][0]
+        self.assertEqual(sent[1].encode(), proposal)
+        undo = json.loads((self.root / 'spirit/undo.json').read_text())
+        self.assertEqual(undo['before'].encode(), original)
+        self.assertEqual(stat.S_IMODE((self.root / 'spirit/undo.json').stat().st_mode), 0o600)
+        (self.flake / 'settings.nix').write_bytes(proposal)
+        self.point(self.new, 8)
+        with patch.object(spirit, 'FLAKE', self.flake), patch.object(spirit, 'SYSTEM_UNDO', self.root / 'spirit/undo.json'), \
+                patch.object(spirit.subprocess, 'run'), patch.object(spirit, 'record'), patch.object(spirit, 'say'), \
+                patch.object(spirit, 'apply_as_root', return_value={}) as send:
+            self.assertEqual(spirit.undo(), 0)
+        self.assertEqual(send.call_args.args[1].encode(), original)
+
+    def write_bytes_file(self, data):
+        path = self.root / 'proposal-bytes.nix'
+        path.write_bytes(data)
+        return str(path)
+
+    def test_a_receipt_that_cannot_be_saved_says_exactly_how_to_go_back(self):
+        receipt = {'before': {'generation': 7, 'target': str(self.old), 'tree': 'a' * 64},
+                   'after': {'generation': 8, 'target': str(self.new), 'tree': 'b' * 64}}
+        with patch.object(spirit, 'SYSTEM_UNDO', self.root / 'spirit/undo.json'), patch.object(spirit.subprocess, 'run'), \
+                patch.object(spirit, 'apply_as_root', return_value=receipt), \
+                patch.object(spirit, 'atomic_write', side_effect=OSError(errno.ENOSPC, 'full')), \
+                self.assertRaises(RuntimeError) as caught:
+            spirit.apply_system('before', 'after', '/nix/store/x', ('d' * 64, 7))
+        text = str(caught.exception)
+        self.assertIn('was applied', text)
+        self.assertIn('--switch-generation 7', text)
+        self.assertNotIn('oninix-maintenance recover', text)
+
     def test_the_help_lists_the_command_and_it_is_routed_from_main(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(spirit.main(['--help']), 0)
@@ -1036,6 +1080,94 @@ class WorkerTests(SystemCase):
                 patch.object(spirit.system, 'Lock'):
             self.assertEqual(spirit.main(['apply-settings', 'x.nix']), 0)
         run.assert_called_once_with(['x.nix'])
+
+    def test_restore_names_the_observed_reason_per_file(self):
+        cases = {
+            'mode': (lambda: (self.flake / 'settings.nix').chmod(0o644), 'different file mode'),
+            'contents': (lambda: (self.flake / 'settings.nix').write_text('other'), 'different contents'),
+            'prior': (lambda: (self.flake / 'settings.nix').write_text('before'), 'already at the prior version'),
+        }
+        for label, (change, expected) in cases.items():
+            with self.subTest(label):
+                self.interrupt_before_switch()
+                change()
+                self.assertEqual(self.recover('restore'), 0)
+                self.assertIn(expected, self.err)
+                self.assertNotIn('while the old system started', self.err)
+                (self.flake / 'settings.nix').write_text('before')
+                (self.flake / 'settings.nix').chmod(0o600)
+                shutil.rmtree(self.root / 'var')
+
+    def test_the_marker_is_written_after_an_apply_and_failures_to_write_it_are_reported(self):
+        self.assertEqual(self.apply(), 0)
+        self.assertEqual(system.read_applied()['target'], str(self.new))
+        self.assertEqual(system.configuration_state(self.flake), 'same')
+        with patch.object(system, 'atomic_write', side_effect=OSError(errno.EROFS, 'read-only')):
+            self.assertEqual(self.apply(number=8, proposal=b'again'), 0)
+        self.assertIn('could not be saved', self.err)
+
+    def test_a_marker_for_another_closure_or_a_stale_tree_is_never_a_proof(self):
+        self.assertEqual(self.apply(), 0)
+        self.assertEqual(system.configuration_state(self.flake), 'same')
+        (self.flake / 'settings.nix').write_text('edited')
+        self.assertEqual(system.configuration_state(self.flake), 'differs')
+        (self.flake / 'settings.nix').write_text('after')
+        self.point(self.old, 7)
+        self.assertEqual(system.configuration_state(self.flake), 'unknown')
+        (self.root / 'var/applied.json').write_text('garbage')
+        self.assertEqual(system.configuration_state(self.flake), 'unknown')
+
+    def test_back_and_restore_leave_no_stale_marker(self):
+        for action in ('restore', 'back'):
+            with self.subTest(action):
+                self.mark_applied()
+                self.assertTrue((self.root / 'var/applied.json').exists())
+                self.interrupt_before_switch()
+                self.assertEqual(self.recover(action), 0)
+                self.assertFalse((self.root / 'var/applied.json').exists())
+                (self.flake / 'settings.nix').write_text('before')
+                shutil.rmtree(self.root / 'var')
+
+    def test_hash_first_comparison_is_used_everywhere(self):
+        same_rev_other_hash = ({'rev': 'a' * 40, 'narHash': 'sha256-1'}, {'rev': 'a' * 40, 'narHash': 'sha256-2'})
+        self.assertIs(system.identity_equal(*same_rev_other_hash), False)
+        self.assertTrue(maintenance.changed(*same_rev_other_hash))
+        self.assertIs(system.identity_equal({'rev': 'a'}, {'rev': 'a', 'narHash': 'x'}), True)
+        self.assertIs(system.identity_equal({'type': 'path'}, {'type': 'path'}), None)
+        self.assertFalse(maintenance.changed({'type': 'path'}, {'type': 'path'}))
+
+    def test_unopenable_records_get_tokens_from_the_actual_object(self):
+        self.assertEqual(self.apply(), 0)
+        journal = self.journal_path()
+        journal.unlink()
+        journal.symlink_to('/nonexistent-a')
+        first = system.describe_journal()[2]
+        journal.unlink()
+        journal.symlink_to('/nonexistent-b')
+        second = system.describe_journal()[2]
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.recover('archive', first), system.RECOVER_EXIT)
+        self.assertTrue(journal.is_symlink())
+        self.assertEqual(self.recover('archive', second), 0)
+
+    def test_the_transaction_directory_is_revalidated_right_before_the_rename(self):
+        self.assertEqual(self.apply(), 0)
+        self.journal_path().write_text('{')
+        var = self.root / 'var'
+        original = system.archive
+
+        def swap_then_archive(base_fd, state_fd, expected):
+            (var / 'transaction').rename(var / 'moved-away')
+            (var / 'transaction').mkdir(mode=0o700)
+            os.link(var / 'moved-away/journal.json', var / 'transaction/journal.json')
+            return original(base_fd, state_fd, expected)
+
+        shown = system.describe_journal()[2]
+        with patch.object(system, 'archive', side_effect=swap_then_archive):
+            code = self.recover('archive', shown)
+        self.assertEqual(code, system.RECOVER_EXIT, self.err)
+        self.assertIn('replaced', self.err)
+        self.assertTrue((var / 'transaction/journal.json').exists())
 
     def test_a_still_loaded_activation_unit_delays_automatic_go_back(self):
         self.fail_on = 'new'
@@ -1352,11 +1484,13 @@ class MaintenanceTests(SystemCase):
         self.assertEqual(self.sent, [])
 
     def test_no_newer_release_sends_nothing(self):
+        self.mark_applied()
         self.upstream = 'a' * 40
         self.assertIn('already at the newest', self.update())
         self.assertEqual(self.sent, [])
 
     def test_the_active_system_not_the_lock_decides_whether_the_release_is_installed(self):
+        self.mark_applied()
         self.upstream = 'a' * 40
         self.assertIn('already at the newest', self.update())
         self.assertEqual(self.sent, [])
@@ -1370,7 +1504,7 @@ class MaintenanceTests(SystemCase):
 
     def test_the_check_reports_an_unapplied_lock_as_waiting(self):
         lock_file(self.flake / 'flake.lock', 'b' * 40)
-        latest = {'type': 'github', 'owner': 'o', 'repo': 'r', 'rev': 'b' * 40, 'narHash': 'sha256-y'}
+        latest = {'type': 'github', 'owner': 'o', 'repo': 'r', 'rev': 'b' * 40, 'narHash': 'sha256-bbbbbbbb'}
         with patch.object(maintenance, 'FLAKE', self.flake), patch.object(maintenance, 'STATE', self.root / 'state'), \
                 patch.object(maintenance, 'CHECK', self.root / 'state/check.json'), patch.object(maintenance, 'upstream', return_value=latest):
             item = maintenance.check()['items'][0]
@@ -1443,6 +1577,51 @@ class MaintenanceTests(SystemCase):
         self.assertEqual(system.configuration_state(self.flake), 'same')
         system.forget_applied()
         self.assertEqual(system.configuration_state(self.flake), 'unknown')
+
+    def test_a_missing_or_unproven_marker_makes_the_update_rebuild_instead_of_doing_nothing(self):
+        self.upstream = 'a' * 40
+        self.assertEqual(system.configuration_state(self.flake), 'unknown')
+        with patch.object(maintenance.sys.stdin, 'isatty', return_value=True), patch('builtins.input', return_value='y'):
+            output = self.update()
+        self.assertIn('cannot tell whether /etc/nixos matches', output)
+        self.assertNotIn('already at the newest', output)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_first_boot_after_a_v03_update_keep_anyway_then_apply_system_rebuilds(self):
+        self.interrupt_before_switch()
+        self.assertEqual(self.recover('keep-anyway'), 0)
+        self.upstream = 'a' * 40
+        with patch.object(maintenance.sys.stdin, 'isatty', return_value=True), patch('builtins.input', return_value='y'):
+            output = self.update()
+        self.assertNotIn('already at the newest', output)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_restore_leaving_the_new_closure_active_is_reconciled_by_apply_system(self):
+        (self.new / 'etc/oninix/release.json').write_text(json.dumps({'releases': RELEASES['releases'], 'revision': 'a' * 40}))
+        self.interrupt()
+        self.assertEqual(self.profile.resolve(), self.new)
+        self.assertEqual(self.recover('restore'), 0)
+        self.assertEqual((self.flake / 'settings.nix').read_text(), 'before')
+        self.upstream = 'a' * 40
+        with patch.object(maintenance.sys.stdin, 'isatty', return_value=True), patch('builtins.input', return_value='y'):
+            output = self.update()
+        self.assertNotIn('already at the newest', output)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_unknown_identity_is_a_visible_state_and_the_rebuild_is_offered(self):
+        lock = json.loads((self.flake / 'flake.lock').read_text())
+        lock['nodes']['oninix']['locked'] = {'type': 'path', 'path': './vendor', 'lastModified': 1}
+        (self.flake / 'flake.lock').write_text(json.dumps(lock))
+        with patch.object(maintenance, 'FLAKE', self.flake), patch.object(maintenance, 'STATE', self.root / 'state'), \
+                patch.object(maintenance, 'CHECK', self.root / 'state/check.json'), \
+                patch.object(maintenance, 'upstream', return_value={'type': 'path', 'path': './vendor'}):
+            value = maintenance.check()
+        self.assertEqual(value['items'][0]['status'], 'unverified')
+        self.assertEqual(value['assessment']['level'], 'unverified')
+        self.assertNotIn('up to date', value['assessment']['summary'])
+        self.assertIn('Rebuild to be sure', value['assessment']['summary'])
+        with patch.object(maintenance, 'CHECK', self.root / 'state/check.json'):
+            self.assertEqual(maintenance.expected_revision(), '')
 
     def test_busy_and_failed_workers_are_reported(self):
         self.code = system.BUSY_EXIT
