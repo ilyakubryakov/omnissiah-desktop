@@ -11,6 +11,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
+import uuid
 from pathlib import Path
 
 BRASS, GLOW, BONE, CRIMSON, MUTED = '#c1893e', '#e0a95a', '#d9c4a3', '#b8473a', '#a68a6f'
@@ -135,8 +137,8 @@ def save_wired_profiles(profiles, target):
         return
     directory = target / 'etc/NetworkManager/system-connections'
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    for uuid, _, contents in profiles:
-        target = directory / f'{uuid}.nmconnection'
+    for connection, _, contents in profiles:
+        target = directory / f'{connection}.nmconnection'
         fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, 'wb') as handle:
             handle.write(contents)
@@ -158,7 +160,6 @@ SUBVOLUMES = ('@', '@home', '@nix')
 MOUNT_OPTIONS = ('compress=zstd', 'noatime')
 FEATURE_KEYS = [key for key, _ in FEATURES]
 GPUS = ['nvidia', 'amd', 'intel', 'none']
-NIXOS_ESP_DIR = 'EFI/NixOS-boot-efi'
 SECRET_ROOT = Path('/run')
 FIX_IN_GPARTED = 'Clear it in GParted first (delete its partitions), then rescan.'
 ANSWER_KEYS = {
@@ -180,7 +181,7 @@ def read_holders(path):
     try:
         return sorted(entry.name for entry in (Path('/sys/class/block') / Path(path).name / 'holders').iterdir())
     except OSError:
-        return []
+        return None
 
 def read_signatures(path):
     result = subprocess.run(['wipefs', '--noheadings', '--output', 'TYPE', path],
@@ -188,6 +189,18 @@ def read_signatures(path):
     if result.returncode != 0:
         return ['unreadable']
     return sorted({line.strip() for line in result.stdout.splitlines() if line.strip()})
+
+def read_sys_flag(path, name):
+    try:
+        return int((Path('/sys/class/block') / Path(path).name / name).read_text()) == 1
+    except (OSError, ValueError):
+        return None
+
+def read_usb(path):
+    try:
+        return '/usb' in os.path.realpath(Path('/sys/class/block') / Path(path).name)
+    except OSError:
+        return None
 
 def device_in_use(dev):
     return any(dev.get('mountpoints') or []) or any(
@@ -200,7 +213,8 @@ def stable_path(disk, part=None):
     return base if part is None else f'{base}-part{part["number"]}'
 
 def inventory_from_lsblk(data, sequence=lambda path: None, holders=lambda path: [],
-                         signatures=lambda path: [], live_sources=()):
+                         signatures=lambda path: [], live_sources=(), uncertain=False,
+                         removable=lambda path: False, usb=lambda path: False):
     result = []
     for dev in data['blockdevices']:
         if dev.get('type') != 'disk' or dev['path'].startswith('/dev/zram'):
@@ -213,6 +227,7 @@ def inventory_from_lsblk(data, sequence=lambda path: None, holders=lambda path: 
             partitions.append({
                 'path': child['path'], 'number': int(number.group(1)) if number else 0,
                 'parent': dev['path'], 'start': int(child.get('start') or 0), 'size': int(child['size']),
+                'ro': bool(child.get('ro')),
                 'fstype': child.get('fstype') or '', 'label': child.get('label') or '',
                 'uuid': child.get('uuid') or '', 'partuuid': (child.get('partuuid') or '').lower(),
                 'parttype': (child.get('parttype') or '').lower(),
@@ -220,26 +235,62 @@ def inventory_from_lsblk(data, sequence=lambda path: None, holders=lambda path: 
                 'holders': holders(child['path']), 'signatures': signatures(child['path']),
             })
         entries = [dev, *dev.get('children', [])]
+        is_removable, is_usb = removable(dev['path']), usb(dev['path'])
         live = (any(entry.get('fstype') == 'iso9660' or (entry.get('label') or '').startswith('oninix-')
-                    for entry in entries) or dev['path'] in live_sources)
+                    for entry in entries) or dev['path'] in live_sources
+                or (uncertain and (is_removable is not False or is_usb is not False)))
         result.append({
             'path': dev['path'], 'model': (dev.get('model') or '').strip() or 'disk',
             'serial': (dev.get('serial') or '').strip(), 'wwn': (dev.get('wwn') or '').strip(),
             'size': int(dev['size']), 'diskseq': sequence(dev['path']), 'ro': bool(dev.get('ro')),
             'pttype': dev.get('pttype') or '', 'fstype': dev.get('fstype') or '',
             'mounted': device_in_use(dev), 'holders': holders(dev['path']), 'live': live,
+            'removable': is_removable, 'usb': is_usb, 'signatures': signatures(dev['path']),
             'partitions': partitions,
         })
     return result
 
-def live_medium_sources(data):
-    result = subprocess.run(['findmnt', '--noheadings', '--output', 'SOURCE', '/iso'], capture_output=True, text=True)
-    source = result.stdout.strip()
-    if not source:
-        return []
-    parent = subprocess.run(['lsblk', '--noheadings', '--nodeps', '--output', 'PKNAME', source],
-                            capture_output=True, text=True).stdout.strip()
-    return [f'/dev/{parent}'] if parent else [source]
+def sys_block(name):
+    return Path('/sys/class/block') / name
+
+def physical_disks(name, seen=None):
+    seen = set() if seen is None else seen
+    if name in seen:
+        return set()
+    seen.add(name)
+    base = sys_block(name)
+    try:
+        real = Path(os.path.realpath(base))
+        if (base / 'partition').exists():
+            return physical_disks(real.parent.name, seen)
+        found = set()
+        slaves = base / 'slaves'
+        if slaves.is_dir():
+            for slave in slaves.iterdir():
+                found |= physical_disks(slave.name, seen)
+            return found
+        backing = base / 'loop' / 'backing_file'
+        if backing.exists():
+            source = subprocess.run(['findmnt', '--noheadings', '--output', 'SOURCE', '--target',
+                                     backing.read_text().strip()], capture_output=True, text=True).stdout.strip()
+            return physical_disks(Path(source).name, seen) if source.startswith('/dev/') else set()
+        return {name}
+    except OSError:
+        return set()
+
+def medium_state():
+    try:
+        cmdline = Path('/proc/cmdline').read_text().split()
+    except OSError:
+        cmdline = []
+    names = set()
+    for target in ('/iso', '/nix/.ro-store'):
+        source = subprocess.run(['findmnt', '--noheadings', '--output', 'SOURCE', target],
+                                capture_output=True, text=True).stdout.strip()
+        if source.startswith('/dev/'):
+            names |= physical_disks(Path(os.path.realpath(source)).name)
+    ram = 'copytoram' in cmdline or 'boot.copytoram' in cmdline
+    return {f'/dev/{name}' for name in names}, (ram and not names)
 
 def esp_info(path):
     mount = tempfile.mkdtemp(dir='/run', prefix='oninix-esp-')
@@ -252,8 +303,7 @@ def esp_info(path):
             stats = os.statvfs(mount)
             efi = Path(mount) / 'EFI'
             names = [entry.name.lower() for entry in efi.iterdir()] if efi.is_dir() else []
-            return {'free': stats.f_bavail * stats.f_frsize,
-                    'nixos_dir': NIXOS_ESP_DIR.split('/')[1].lower() in names}
+            return {'free': stats.f_bavail * stats.f_frsize, 'dirs': sorted(names)}
         finally:
             subprocess.run(['umount', mount], capture_output=True)
     except OSError as error:
@@ -266,13 +316,20 @@ def esp_info(path):
 
 def read_inventory(with_esp=True):
     data = json.loads(subprocess.check_output(['lsblk', '-J', '-b', '-o', LSBLK_COLUMNS], text=True))
-    disks = inventory_from_lsblk(data, disk_sequence, read_holders, read_signatures, live_medium_sources(data))
+    sources, uncertain = medium_state()
+    disks = inventory_from_lsblk(data, disk_sequence, read_holders, read_signatures, sources, uncertain,
+                                 lambda path: read_sys_flag(path, 'removable'), read_usb)
     if with_esp:
         for disk in disks:
             for part in disk['partitions']:
                 if is_esp(part) and part['fstype'] == 'vfat' and not part['mounted'] and disk['diskseq'] is not None:
                     part['esp'] = esp_info(stable_path(disk, part))
-    return {'uefi': Path('/sys/firmware/efi').exists(), 'disks': disks}
+    try:
+        boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    except OSError:
+        boot_id = ''
+    return {'uefi': Path('/sys/firmware/efi').exists(), 'boot_id': boot_id, 'live_uncertain': uncertain,
+            'disks': disks}
 
 def full_inventory():
     inventory = read_inventory()
@@ -282,7 +339,10 @@ def full_inventory():
 def fmt_size(size):
     return f'{size / 1e9:.0f} GB' if size >= 1e9 else f'{size / 1e6:.0f} MB'
 
-def disk_signature_problems(disk):
+def unreadable(entry):
+    return entry['holders'] is None or 'unreadable' in entry['signatures']
+
+def disk_signature_problems(disk, inventory=None):
     found = set()
     for entry in [disk, *disk['partitions']]:
         names = {entry.get('fstype', '')} | set(entry.get('signatures', []))
@@ -292,27 +352,37 @@ def disk_signature_problems(disk):
         problems.append('it carries shared storage signatures (' + ', '.join(sorted(found)) + ')')
     kinds = sorted({UNSAFE_TYPES[part['parttype']] for part in disk['partitions'] if part['parttype'] in UNSAFE_TYPES})
     problems += [f'it holds {kind}' for kind in kinds]
-    if disk['holders'] or any(part['holders'] for part in disk['partitions']):
+    if any(unreadable(entry) for entry in [disk, *disk['partitions']]):
+        problems.append('its holders or signatures could not be read, so it cannot be judged safe')
+    elif disk['holders'] or any(part['holders'] for part in disk['partitions']):
         problems.append('other devices are stacked on it (LVM, RAID, LUKS or similar)')
+    if inventory is not None:
+        mine = {part['uuid'] for part in disk['partitions'] if part['uuid'] and part['fstype'] in ('btrfs', 'zfs_member')}
+        for other in inventory['disks']:
+            if other['path'] != disk['path'] and any(part['uuid'] in mine for part in other['partitions']):
+                problems.append('a filesystem on it spans another disk')
+                break
+    if any(part['ro'] for part in disk['partitions']):
+        problems.append('one of its partitions is read-only')
     return problems
 
-def disk_problems(disk, whole=False):
+def disk_problems(disk, whole=False, inventory=None):
     problems = []
     if disk['diskseq'] is None:
         problems.append('the kernel gave it no disk sequence number, so it cannot be pinned')
     if disk['ro']:
         problems.append('it is read-only')
     if disk['live']:
-        problems.append('it is the live installation medium')
+        problems.append('it is the live installation medium or cannot be told apart from it')
     if whole and disk['mounted']:
         problems.append('it or one of its partitions is mounted, in use as swap or opened')
     if whole and disk['size'] < MIN_ROOT:
         problems.append('it is smaller than 32 GB')
-    problems += disk_signature_problems(disk)
+    problems += disk_signature_problems(disk, inventory)
     return problems
 
-def eligible_disk(disk):
-    return not disk_problems(disk, whole=True)
+def eligible_disk(disk, inventory=None):
+    return not disk_problems(disk, whole=True, inventory=inventory)
 
 def refusal_text(disk, problems):
     return f'{disk["path"]} ({disk["model"]}) was refused: ' + '; '.join(problems) + '. ' + FIX_IN_GPARTED
@@ -344,7 +414,7 @@ def part_summary(part):
 def disk_choices(inventory):
     result = {}
     for disk in inventory['disks']:
-        if not eligible_disk(disk):
+        if not eligible_disk(disk, inventory):
             continue
         signatures = ', '.join(sorted({entry['fstype'] for entry in [disk, *disk['partitions']]
                                        if entry['fstype']})) or disk['pttype']
@@ -354,7 +424,7 @@ def disk_choices(inventory):
 
 def refused_disks(inventory, whole=True):
     return [refusal_text(disk, problems) for disk in inventory['disks']
-            if not disk['live'] and (problems := disk_problems(disk, whole=whole))]
+            if not disk['live'] and (problems := disk_problems(disk, whole=whole, inventory=inventory))]
 
 def is_esp(part):
     return part['parttype'] == ESP_TYPE
@@ -365,21 +435,23 @@ def root_problems(part):
         problems.append('its partition type is not Linux filesystem')
     if part['fstype'] or part.get('signatures'):
         problems.append('it already holds ' + content_phrase(part))
-    if part['mounted'] or part['holders']:
-        problems.append('it is mounted or in use')
+    if part['mounted'] or part['holders'] or part['holders'] is None:
+        problems.append('it is mounted, in use or could not be probed')
+    if part['ro']:
+        problems.append('it is read-only')
     if part['size'] < MIN_ROOT:
         problems.append(f'it is {fmt_size(part["size"])} and the root needs at least 32 GB')
     return problems
 
-def prepared_disk_ok(disk):
-    return disk['pttype'] == 'gpt' and not disk_problems(disk)
+def prepared_disk_ok(disk, inventory=None):
+    return disk['pttype'] == 'gpt' and not disk_problems(disk, inventory=inventory)
 
 def root_candidates(inventory):
-    return [(disk, part) for disk in inventory['disks'] if prepared_disk_ok(disk)
+    return [(disk, part) for disk in inventory['disks'] if prepared_disk_ok(disk, inventory)
             for part in disk['partitions'] if not root_problems(part)]
 
 def esp_candidates(inventory):
-    return [(disk, part) for disk in inventory['disks'] if prepared_disk_ok(disk)
+    return [(disk, part) for disk in inventory['disks'] if prepared_disk_ok(disk, inventory)
             for part in disk['partitions']
             if is_esp(part) and part['fstype'] == 'vfat' and not part['mounted'] and part['size'] >= MIN_ESP]
 
@@ -391,10 +463,10 @@ def choice_label(disk, part):
 
 def disk_identity(disk):
     return {key: disk[key] for key in ('path', 'model', 'serial', 'wwn', 'size', 'diskseq', 'pttype', 'ro',
-                                       'mounted', 'holders', 'live')}
+                                       'mounted', 'holders', 'live', 'removable', 'usb', 'signatures', 'fstype')}
 
 def partition_identity(part):
-    return {key: part[key] for key in ('path', 'parent', 'start', 'size', 'fstype', 'uuid', 'partuuid',
+    return {key: part[key] for key in ('path', 'parent', 'start', 'size', 'ro', 'fstype', 'uuid', 'partuuid',
                                        'parttype', 'mounted', 'holders', 'signatures')}
 
 def target_description(disk):
@@ -417,9 +489,11 @@ def plan_whole(answers, inventory):
     disk = find_disk(inventory, answers.get('device', ''))
     if disk is None:
         raise PlanError(f'Disk {answers.get("device")} was not found.')
-    problems = disk_problems(disk, whole=True)
+    problems = disk_problems(disk, whole=True, inventory=inventory)
     if problems:
         raise PlanError(refusal_text(disk, problems))
+    if answers.get('root_partition') or answers.get('esp_partition') or 'confirm_format_root' in answers:
+        raise PlanError('Whole-disk mode takes no partition or format-confirmation fields.')
     encrypt = bool(answers.get('encrypt'))
     lost = [part_summary(part) for part in disk['partitions']]
     erase = f'Erase the whole disk {disk["path"]}'
@@ -461,9 +535,13 @@ def plan_prepared(answers, inventory):
     for disk in (root_disk, esp_disk):
         if disk['pttype'] != 'gpt':
             raise PlanError(f'{disk["path"]} does not use a basic GPT partition table.')
-        problems = disk_problems(disk)
+        problems = disk_problems(disk, inventory=inventory)
         if problems:
             raise PlanError(refusal_text(disk, problems))
+    if answers.get('device'):
+        raise PlanError('Prepared mode takes no whole-disk device field.')
+    if 'confirm_format_root' in answers and not isinstance(answers['confirm_format_root'], bool):
+        raise PlanError('confirm_format_root must be a boolean.')
     confirmed = answers.get('confirmed_root')
     if confirmed and confirmed != [root['partuuid'], root_disk['diskseq'], root_disk['serial']]:
         raise PlanError('The root partition changed after it was confirmed. Start again and select it anew.')
@@ -485,9 +563,9 @@ def plan_prepared(answers, inventory):
     if not info or 'error' in info:
         raise PlanError(f'The EFI partition {esp["path"]} could not be inspected: '
                         f'{(info or {}).get("error", "no information")}.')
-    if info['nixos_dir']:
-        raise PlanError(f'The EFI partition already has {NIXOS_ESP_DIR}. Remove that directory from the EFI '
-                        'partition (for example in Windows with an admin shell, or from a live system) and try again.')
+    loader = derive_loader(inventory, root_disk, root)
+    if any(name.startswith(loader.lower()) for name in info.get('dirs', [])):
+        raise PlanError(f'The EFI partition already has a folder for boot loader {loader}. Nothing was changed.')
     if info['free'] < MIN_ESP_FREE:
         raise PlanError(f'The EFI partition has only {fmt_size(info["free"])} free and the boot loader needs '
                         f'{MIN_ESP_FREE // 2**20} MiB. Free space on it first. Nothing was changed.')
@@ -508,9 +586,10 @@ def plan_prepared(answers, inventory):
         {'op': 'boot', 'text': 'keep /boot on the root filesystem and let GRUB find other systems with os-prober'},
     ]
     notes = [
-        f'GRUB will be written to {esp["path"]} as {NIXOS_ESP_DIR} ({fmt_size(info["free"])} free there).',
-        'OniNix becomes the first firmware boot entry. Windows stays reachable from the GRUB menu '
-        'and from the firmware boot menu.',
+        f'GRUB will be written to {esp["path"]} in its own folder EFI/{loader} ({fmt_size(info["free"])} free there). '
+        'Existing boot folders and firmware entries are not removed.',
+        'OniNix becomes the first firmware boot entry. Windows stays reachable from the firmware boot menu; '
+        'the GRUB menu may also list it, but that is not guaranteed.',
     ]
     return {'mode': 'prepared',
             'target': {key: root_disk[key] for key in ('path', 'model', 'serial', 'wwn', 'size', 'diskseq')},
@@ -528,6 +607,18 @@ def plan_prepared(answers, inventory):
             'boot': {'efi_mount': '/boot/efi', 'os_prober': True},
             'identity': identity_of(involved)}
 
+def derive_loader(inventory, disk, root):
+    seed = '|'.join([inventory.get('boot_id', ''), disk['serial'], disk['wwn'], str(disk['diskseq']),
+                     root['partuuid'] if root else ''])
+    return 'OniNix-' + hashlib.sha256(seed.encode()).hexdigest()[:8]
+
+def normalized_settings(answers):
+    return {'mode': answers.get('mode'), 'encrypt': bool(answers.get('encrypt')), 'user': answers.get('user'),
+            'fullname': answers.get('fullname'), 'hostname': answers.get('hostname'),
+            'timezone': answers.get('timezone'), 'layout': answers.get('layout'), 'gpu': answers.get('gpu'),
+            'laptop': answers.get('laptop'), 'features': sorted(answers.get('features') or []),
+            'keep_static_ethernet': bool(answers.get('keep_static_ethernet') or answers.get('wired_profiles'))}
+
 def plan_digest(plan):
     body = {key: value for key, value in plan.items() if key != 'digest'}
     return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()).hexdigest()
@@ -540,39 +631,40 @@ def build_plan(answers, inventory):
         plan = plan_prepared(answers, inventory)
     else:
         raise PlanError('The install mode must be "whole" or "prepared".')
+    plan['boot_id'] = inventory.get('boot_id', '')
+    plan['settings'] = normalized_settings(answers)
+    target = find_disk(inventory, plan['target']['path'])
+    plan['loader'] = derive_loader(inventory, target, plan['root'] and {'partuuid': plan['root']['partuuid']})
     plan['digest'] = plan_digest(plan)
     return plan
 
-RELAXED_KEYS = ('fstype', 'uuid', 'mounted', 'holders', 'signatures')
-
-def plan_changes(plan, inventory, relaxed=False):
+def plan_changes(plan, inventory, skip=()):
     changes = []
     recorded = plan['identity']
-    ignored = RELAXED_KEYS + (('pttype',) if plan['mode'] == 'whole' else ())
-    def differs(old, new):
-        return [key for key in old if old[key] != new[key] and not (relaxed and key in ignored)]
     for old in recorded['disks']:
         disk = find_disk(inventory, old['path'])
         if disk is None:
             changes.append(f'{old["path"]} is gone')
             continue
         new = disk_identity(disk)
-        changes += [f'{old["path"]}: {key} changed from {old[key]!r} to {new[key]!r}' for key in differs(old, new)]
-        if not relaxed:
-            known = {part['path'] for part in recorded['partitions']}
-            changes += [f'{part["path"]} appeared' for part in disk['partitions'] if part['path'] not in known]
+        changes += [f'{old["path"]}: {key} changed from {old[key]!r} to {new[key]!r}'
+                    for key in old if old[key] != new[key]]
+        known = {part['path'] for part in recorded['partitions']}
+        changes += [f'{part["path"]} appeared' for part in disk['partitions'] if part['path'] not in known]
     for old in recorded['partitions']:
+        if old['path'] in skip:
+            continue
         _, part = find_partition(inventory, old['path'])
         if part is None:
-            if not relaxed or plan['mode'] != 'whole':
-                changes.append(f'{old["path"]} is gone')
+            changes.append(f'{old["path"]} is gone')
             continue
         new = partition_identity(part)
-        changes += [f'{old["path"]}: {key} changed from {old[key]!r} to {new[key]!r}' for key in differs(old, new)]
+        changes += [f'{old["path"]}: {key} changed from {old[key]!r} to {new[key]!r}'
+                    for key in old if old[key] != new[key]]
     return changes
 
-def verify_identity(plan, inventory, relaxed=False):
-    changes = plan_changes(plan, inventory, relaxed)
+def verify_identity(plan, inventory, skip=()):
+    changes = plan_changes(plan, inventory, skip)
     if changes:
         raise PlanError('The disks changed since the plan was made, so nothing further was touched: '
                         + '; '.join(changes))
@@ -588,62 +680,8 @@ def wait_for_network(retry=True):
         if not confirm('Retry the network check?'):
             raise SystemExit('Installation needs a connection to the NixOS binary cache.')
 
-def disko_config(device, encrypt, password_file=None, name='main'):
-    btrfs = '''{
-          type = "btrfs";
-          extraArgs = [ "-f" ];
-          subvolumes = {
-            "@" = { mountpoint = "/"; mountOptions = [ "compress=zstd" "noatime" ]; };
-            "@home" = { mountpoint = "/home"; mountOptions = [ "compress=zstd" "noatime" ]; };
-            "@nix" = { mountpoint = "/nix"; mountOptions = [ "compress=zstd" "noatime" ]; };
-          };
-        }'''
-    password_line = f'        passwordFile = {nix_string(str(password_file))};\n' if password_file else ''
-    root = btrfs if not encrypt else '''{
-        type = "luks";
-        name = "cryptroot";
-''' + password_line + '''        settings.allowDiscards = true;
-        content = ''' + btrfs + ''';
-      }'''
-    return '''{
-  disko.devices.disk.''' + name + ''' = {
-    type = "disk";
-    device = ''' + nix_string(device) + ''';
-    content = {
-      type = "gpt";
-      partitions = {
-        ESP = {
-          size = "1G";
-          type = "EF00";
-          content = { type = "filesystem"; format = "vfat"; mountpoint = "/boot"; mountOptions = [ "umask=0077" ]; };
-        };
-        root = {
-          size = "100%";
-          content = ''' + root + ''';
-        };
-      };
-    };
-  };
-}
-'''
-
 def nix_string(value):
     return json.dumps(value, ensure_ascii=False).replace('${', r'\${')
-
-def filesystems_module(root_uuid, esp_uuid):
-    for value in (root_uuid, esp_uuid):
-        if not re.fullmatch(r'[0-9A-Fa-f-]{8,40}', value):
-            raise PlanError(f'Unexpected filesystem UUID {value!r}.')
-    options = ' '.join(json.dumps(option) for option in MOUNT_OPTIONS)
-    lines = ['{']
-    for mount, subvolume in (('/', '@'), ('/home', '@home'), ('/nix', '@nix')):
-        lines.append(f'  fileSystems."{mount}" = {{ device = "/dev/disk/by-uuid/{root_uuid}"; fsType = "btrfs"; '
-                     f'options = [ "subvol={subvolume}" {options} ]; }};')
-    lines.append(f'  fileSystems."/boot/efi" = {{ device = "/dev/disk/by-uuid/{esp_uuid}"; fsType = "vfat"; '
-                 'options = [ "fmask=0077" "dmask=0077" ]; };')
-    lines.append('  swapDevices = [ ];')
-    lines.append('}')
-    return '\n'.join(lines) + '\n'
 
 def strip_swap(hardware):
     if 'swapDevices' not in hardware:
@@ -656,9 +694,12 @@ def strip_swap(hardware):
 def settings(answers, plan=None):
     features = '\n'.join(f'      {key} = {"true" if key in answers["features"] else "false"};' for key, _ in FEATURES)
     boot = ''
-    if plan and plan['mode'] == 'prepared':
+    if plan:
         boot = f'''
-  boot.loader.efi.efiSysMountPoint = {nix_string(plan['boot']['efi_mount'])};
+  boot.loader.grub.efiBootloaderId = {nix_string(plan['loader'])};
+'''
+    if plan and plan['mode'] == 'prepared':
+        boot += f'''  boot.loader.efi.efiSysMountPoint = {nix_string(plan['boot']['efi_mount'])};
   boot.loader.efi.canTouchEfiVariables = true;
   boot.loader.grub.efiInstallAsRemovable = false;
   boot.loader.grub.useOSProber = true;
@@ -711,6 +752,11 @@ def validate_answers(answers, reserved_users=None, zones=None):
     def plain_text(key, forbidden=''):
         value = typed(key, str)
         if value is None:
+            return ''
+        try:
+            value.encode('utf-8')
+        except UnicodeEncodeError:
+            problems.append(f'{key} is not valid UTF-8 text')
             return ''
         if any(ord(char) < 32 or ord(char) == 127 or char in forbidden for char in value) or len(value) > 120:
             problems.append(f'{key} has forbidden characters or is too long')
@@ -801,10 +847,15 @@ def pick_prepared(inventory):
                 say('GParted is not available here. Run sudo cfdisk /dev/DISK in another terminal.', CRIMSON)
             inventory = read_inventory()
         elif action == 'Open cfdisk on a disk':
-            targets = {f'{disk["path"]}  {fmt_size(disk["size"])}  {disk["model"]}': disk['path']
-                       for disk in inventory['disks'] if not disk['ro'] and not disk['live']}
+            targets = {f'{disk["path"]}  {fmt_size(disk["size"])}  {disk["model"]}': (disk['path'], disk['diskseq'])
+                       for disk in inventory['disks'] if not disk['ro'] and not disk['live'] and disk['diskseq'] is not None}
             if targets:
-                subprocess.run(['cfdisk', targets[choose('Which disk?', list(targets))]])
+                path, seq = targets[choose('Which disk?', list(targets))]
+                fresh = find_disk(read_inventory(with_esp=False), path)
+                if fresh is None or fresh['diskseq'] != seq or fresh['live'] or fresh['ro']:
+                    say(f'{path} is no longer the disk you picked. Nothing was opened.', CRIMSON)
+                else:
+                    subprocess.run(['cfdisk', stable_path(fresh)])
             inventory = read_inventory()
         elif action == 'Rescan the disks':
             inventory = read_inventory()
@@ -833,6 +884,9 @@ def collect():
         raise SystemExit('OniNix needs a UEFI boot. Switch the firmware to UEFI and start again.')
     if not read_inventory(with_esp=False)['disks']:
         raise SystemExit('No disk was found.')
+    if read_inventory(with_esp=False)['live_uncertain']:
+        say('This session runs from RAM and the boot medium cannot be identified for certain. '
+            'Every removable or USB-attached disk and every disk with an ISO signature is hidden.', BRASS)
     wait_for_network()
     wired_profiles = static_wired_profiles()
     if wired_profiles and not confirm('Keep the active static Ethernet settings on the installed system?'):
@@ -877,70 +931,277 @@ def collect():
 def progress(text):
     print(f'progress: {text}', flush=True)
 
-def blkid_uuid(path):
-    return subprocess.check_output(['blkid', '--probe', '--match-tag', 'UUID', '--output', 'value', path],
-                                   text=True).strip()
+def sys_read(path):
+    try:
+        return Path(path).read_text().strip()
+    except OSError:
+        raise PlanError(f'Kernel data {path} is missing, so the device cannot be verified. Nothing was changed.')
 
-def mount_prepared(plan, target, recheck):
-    root, esp = plan['devices']['root'], plan['devices']['esp']
-    options = ','.join(MOUNT_OPTIONS)
-    progress(f'Formatting {plan["root"]["path"]} as btrfs')
-    recheck(False)
-    run(['wipefs', '--all', root])
-    recheck(True)
-    run(['mkfs.btrfs', '-f', '-L', 'oninix', root])
+def fd_path(fd):
+    return f'/proc/self/fd/{fd}'
+
+def block_sysfs(fd):
+    info = os.fstat(fd)
+    if not stat.S_ISBLK(info.st_mode):
+        raise PlanError('The opened path is not a block device.')
+    return Path('/sys/dev/block') / f'{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}'
+
+def devt_path(fd):
+    info = os.fstat(fd)
+    path = Path(f'/dev/block/{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}')
+    if not path.exists():
+        raise PlanError(f'{path} is missing, so the device cannot be addressed safely.')
+    return str(path)
+
+def blkid_probe(fd):
+    result = subprocess.run(['blkid', '--probe', '--output', 'export', fd_path(fd)],
+                            capture_output=True, text=True, pass_fds=(fd,))
+    if result.returncode not in (0, 2):
+        raise PlanError('Probing the device with blkid failed.')
+    return dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
+
+def lsblk_identity(fd):
+    result = subprocess.run(['lsblk', '--nodeps', '--noheadings', '--json', '--output', 'SERIAL,WWN', fd_path(fd)],
+                            capture_output=True, text=True, pass_fds=(fd,))
+    try:
+        device = json.loads(result.stdout)['blockdevices'][0]
+    except (ValueError, KeyError, IndexError):
+        raise PlanError('Reading the device identity failed.')
+    return (device.get('serial') or '').strip(), (device.get('wwn') or '').strip()
+
+def assert_not_busy(path):
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_EXCL | os.O_CLOEXEC)
+    except OSError as error:
+        raise PlanError(f'{path} is busy or cannot be claimed ({error.strerror}).')
+    os.close(fd)
+
+def devt_users(base):
+    devt = sys_read(base / 'dev')
+    mounted = any(line.split()[2] == devt for line in Path('/proc/self/mountinfo').read_text().splitlines()
+                  if len(line.split()) > 2)
+    swapping = False
+    for line in Path('/proc/swaps').read_text().splitlines()[1:]:
+        path = line.split()[0]
+        try:
+            info = os.stat(path)
+        except OSError:
+            continue
+        if stat.S_ISBLK(info.st_mode) and f'{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}' == devt:
+            swapping = True
+    return mounted, swapping
+
+def verify_disk_handle(fd, target):
+    base = block_sysfs(fd)
+    if (base / 'partition').exists():
+        raise PlanError('The opened device is a partition, not the reviewed disk.')
+    try:
+        seq, sectors, ro = int(sys_read(base / 'diskseq')), int(sys_read(base / 'size')), int(sys_read(base / 'ro'))
+    except ValueError:
+        raise PlanError('Kernel data for the disk is unreadable.')
+    if seq != target['diskseq'] or sectors * 512 != target['size'] or ro:
+        raise PlanError('The opened device is not the reviewed disk (sequence, size or read-only state differ).')
+    if lsblk_identity(fd) != (target['serial'], target['wwn']):
+        raise PlanError('The opened device is not the reviewed disk (serial or WWN differ).')
+    return base
+
+def partition_children(base):
+    real = Path(os.path.realpath(base))
+    return real, sorted(entry for entry in os.listdir(real) if (real / entry / 'partition').exists())
+
+def verify_partition_handle(fd, disk_seq, expect):
+    base = block_sysfs(fd)
+    if not (base / 'partition').exists():
+        raise PlanError('The opened device is not a partition.')
+    parent = Path(os.path.realpath(base)).parent
+    try:
+        seq, start, sectors, ro = (int(sys_read(parent / 'diskseq')), int(sys_read(base / 'start')),
+                                   int(sys_read(base / 'size')), int(sys_read(base / 'ro')))
+    except ValueError:
+        raise PlanError('Kernel data for the partition is unreadable.')
+    if seq != disk_seq:
+        raise PlanError('The partition does not belong to the reviewed disk.')
+    if start != expect['start'] or sectors * 512 != expect['size'] or ro:
+        raise PlanError('The partition geometry differs from the reviewed one.')
+    probe = blkid_probe(fd)
+    if probe.get('PART_ENTRY_UUID', '').lower() != expect['partuuid'] or \
+            probe.get('PART_ENTRY_TYPE', '').lower() != expect['parttype']:
+        raise PlanError('The partition identity (PARTUUID or type) differs from the reviewed one.')
+    if not (base / 'holders').is_dir() or list((base / 'holders').iterdir()):
+        raise PlanError('The partition has holders or its holders cannot be read.')
+    mounted, swapping = devt_users(base)
+    if mounted or swapping:
+        raise PlanError('The partition is mounted or used as swap.')
+    return base, probe
+
+def unique_uuid(value):
+    out = subprocess.run(['lsblk', '--raw', '--noheadings', '--output', 'UUID'], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise PlanError('Could not list filesystem UUIDs.')
+    count = sum(1 for line in out.stdout.splitlines() if line.strip().lower() == value.lower())
+    if count != 1:
+        raise PlanError(f'Filesystem UUID {value} is carried by {count} devices, not exactly one.')
+
+def new_uuid():
+    return str(uuid.uuid4())
+
+def new_volume_id():
+    return f'{secrets.randbits(32):08X}'
+
+def esp_uuid_of(volume_id):
+    return f'{volume_id[:4]}-{volume_id[4:]}'
+
+def gpt_script(disk_guid, esp_guid, root_guid):
+    return (f'label: gpt\nlabel-id: {disk_guid}\nunit: sectors\n\n'
+            f'start=1MiB, size=1GiB, type={ESP_TYPE}, uuid={esp_guid}, name="oninix-esp"\n'
+            f'type={LINUX_TYPE}, uuid={root_guid}, name="oninix-root"\n')
+
+def wait_for_node(fd_base):
+    node = Path('/dev/block') / sys_read(fd_base / 'dev')
+    for _ in range(50):
+        if node.exists():
+            return str(node)
+        time.sleep(0.1)
+    raise PlanError(f'{node} did not appear after partitioning.')
+
+def write_whole_disk(plan, disk_fd, guard, opened):
+    target = plan['target']
+    disk_guid, esp_guid, root_guid = new_uuid(), new_uuid(), new_uuid()
+    base = verify_disk_handle(disk_fd, target)
+    assert_not_busy(plan['devices']['disk'])
+    guard(None)
+    run(['wipefs', '--all', fd_path(disk_fd)], pass_fds=(disk_fd,))
+    verify_disk_handle(disk_fd, target)
+    run(['sfdisk', '--wipe', 'always', '--wipe-partitions', 'always', fd_path(disk_fd)],
+        input=gpt_script(disk_guid, esp_guid, root_guid), text=True, pass_fds=(disk_fd,))
     run(['udevadm', 'settle'])
-    recheck(True)
-    run(['mount', root, str(target)])
+    verify_disk_handle(disk_fd, target)
+    table = json.loads(subprocess.check_output(['sfdisk', '--json', fd_path(disk_fd)], text=True, pass_fds=(disk_fd,)))
+    table = table['partitiontable']
+    unit = int(table.get('sectorsize', 512)) // 512
+    written = {entry['uuid'].lower(): entry for entry in table['partitions']}
+    if set(written) != {esp_guid, root_guid} or table['id'].lower() != disk_guid:
+        raise PlanError('The partition table read back does not match what was written.')
+    real, kids = partition_children(base)
+    if len(kids) != 2:
+        raise PlanError('The disk shows an unexpected number of partitions after writing.')
+    result = {}
+    for role, guid, kind in (('esp', esp_guid, ESP_TYPE), ('root', root_guid, LINUX_TYPE)):
+        entry = written[guid]
+        match = [kid for kid in kids if int(sys_read(real / kid / 'start')) == entry['start'] * unit]
+        if len(match) != 1:
+            raise PlanError(f'The {role} partition is not among the children of the reviewed disk.')
+        child = real / match[0]
+        expect = {'start': entry['start'] * unit, 'size': entry['size'] * unit * 512, 'partuuid': guid, 'parttype': kind}
+        fd = os.open(wait_for_node(child), os.O_RDWR | os.O_CLOEXEC)
+        opened.append(fd)
+        verify_partition_handle(fd, target['diskseq'], expect)
+        result[role] = (fd, expect)
+    return result
+
+def format_whole_disk(plan, answers, sess, parts, opened):
+    target = plan['target']
+    esp_fd, esp_expect = parts['esp']
+    root_fd, root_expect = parts['root']
+    esp_volume = new_volume_id()
+    sess.esp_uuid = esp_uuid_of(esp_volume)
+    verify_partition_handle(esp_fd, target['diskseq'], esp_expect)
+    run(['wipefs', '--all', fd_path(esp_fd)], pass_fds=(esp_fd,))
+    run(['mkfs.vfat', '-F', '32', '-i', esp_volume, '-n', 'ONINIX', fd_path(esp_fd)], pass_fds=(esp_fd,))
+    verify_partition_handle(root_fd, target['diskseq'], root_expect)
+    run(['wipefs', '--all', fd_path(root_fd)], pass_fds=(root_fd,))
+    sess.root_uuid = new_uuid()
+    holder = fd_path(root_fd)
+    inner = None
+    if plan['encrypt']:
+        sess.luks_uuid = new_uuid()
+        sess.mapping = 'oninix-' + secrets.token_hex(4)
+        run(['cryptsetup', 'luksFormat', '--batch-mode', '--type', 'luks2', '--uuid', sess.luks_uuid,
+             '--key-file', '-', holder], input=answers['luks'], text=True, pass_fds=(root_fd,))
+        run(['cryptsetup', 'open', '--type', 'luks2', '--key-file', '-', holder, sess.mapping],
+            input=answers['luks'], text=True, pass_fds=(root_fd,))
+        inner = os.open(f'/dev/mapper/{sess.mapping}', os.O_RDWR | os.O_CLOEXEC)
+        opened.append(inner)
+        base = block_sysfs(inner)
+        slaves = sorted(entry.name for entry in (base / 'slaves').iterdir())
+        kernel_name = Path(os.path.realpath(block_sysfs(root_fd))).name
+        if sys_read(base / 'dm' / 'name') != sess.mapping or slaves != [kernel_name]:
+            raise PlanError('The opened LUKS mapping is not bound to the verified partition.')
+        holder = fd_path(inner)
+    pass_fds = (inner if inner is not None else root_fd,)
+    run(['mkfs.btrfs', '-f', '-L', 'oninix', '-U', sess.root_uuid, holder], pass_fds=pass_fds)
+    run(['udevadm', 'settle'])
+    for value in (sess.esp_uuid, sess.root_uuid, *( [sess.luks_uuid] if sess.luks_uuid else [])):
+        unique_uuid(value)
+    sess.root_dev = devt_path(inner if inner is not None else root_fd)
+    verify_partition_handle(esp_fd, target['diskseq'], esp_expect)
+    if not plan['encrypt']:
+        verify_partition_handle(root_fd, target['diskseq'], root_expect)
+    sess.esp_dev = devt_path(esp_fd)
+
+def prepare_prepared(plan, guard, opened, sess):
+    target = plan['target']
+    disk_fd = os.open(plan['devices']['disk'], os.O_RDWR | os.O_CLOEXEC)
+    opened.append(disk_fd)
+    verify_disk_handle(disk_fd, target)
+    handles = {}
+    for role in ('root', 'esp'):
+        fd = os.open(plan['devices'][role], os.O_RDWR | os.O_CLOEXEC)
+        opened.append(fd)
+        info = plan[role]
+        expect = {'start': info['start'], 'size': info['size'], 'partuuid': info['partuuid'],
+                  'parttype': LINUX_TYPE if role == 'root' else ESP_TYPE}
+        verify_partition_handle(fd, target['diskseq'], expect)
+        handles[role] = (fd, expect)
+    guard(None)
+    root_fd, root_expect = handles['root']
+    esp_fd, esp_expect = handles['esp']
+    assert_not_busy(plan['devices']['root'])
+    run(['wipefs', '--all', fd_path(root_fd)], pass_fds=(root_fd,))
+    verify_partition_handle(root_fd, target['diskseq'], root_expect)
+    sess.root_uuid = new_uuid()
+    run(['mkfs.btrfs', '-f', '-L', 'oninix', '-U', sess.root_uuid, fd_path(root_fd)], pass_fds=(root_fd,))
+    run(['udevadm', 'settle'])
+    sess.esp_uuid = plan['esp']['uuid']
+    unique_uuid(sess.root_uuid)
+    unique_uuid(sess.esp_uuid)
+    if blkid_probe(esp_fd).get('UUID', '').lower() != sess.esp_uuid.lower():
+        raise PlanError('The EFI partition UUID changed since the plan was made.')
+    verify_partition_handle(esp_fd, target['diskseq'], esp_expect)
+    sess.root_dev = devt_path(root_fd)
+    sess.esp_dev = devt_path(esp_fd)
+
+def mount_layout(sess, target, esp_mountpoint, esp_options):
+    options = ','.join(MOUNT_OPTIONS)
+    run(['mount', sess.root_dev, str(target)])
     for name in SUBVOLUMES:
         run(['btrfs', 'subvolume', 'create', str(target / name)])
     run(['umount', str(target)])
-    progress('Mounting the new subvolumes and the kept EFI partition')
-    recheck(True)
-    run(['mount', '-o', f'subvol=@,{options}', root, str(target)])
+    run(['mount', '-o', f'subvol=@,{options}', sess.root_dev, str(target)])
     for name, mountpoint in (('@home', 'home'), ('@nix', 'nix')):
         (target / mountpoint).mkdir()
-        run(['mount', '-o', f'subvol={name},{options}', root, str(target / mountpoint)])
-    (target / 'boot/efi').mkdir(parents=True)
-    run(['mount', '-o', 'umask=0077', esp, str(target / 'boot/efi')])
-    return blkid_uuid(root)
+        run(['mount', '-o', f'subvol={name},{options}', sess.root_dev, str(target / mountpoint)])
+    (target / esp_mountpoint.lstrip('/')).mkdir(parents=True, exist_ok=True)
+    run(['mount', '-o', esp_options, sess.esp_dev, str(target / esp_mountpoint.lstrip('/'))])
 
-def verify_created_layout(plan, name, encrypt):
-    inventory = read_inventory(with_esp=False)
-    disk = next((item for item in inventory['disks'] if item['diskseq'] == plan['target']['diskseq']), None)
-    if disk is None or disk['serial'] != plan['target']['serial'] or disk['size'] != plan['target']['size']:
-        raise PlanError('The reviewed disk is no longer the disk that was formatted.')
-    labels = {part['partlabel']: part for part in disk['partitions']}
-    for role in ('ESP', 'root'):
-        label = f'disk-{name}-{role}'
-        part = labels.get(label)
-        link = Path('/dev/disk/by-partlabel') / label
-        if part is None or not link.exists() or str(link.resolve()) != part['path'] or part['parent'] != disk['path']:
-            raise PlanError(f'The created partition {label} is not on the reviewed disk.')
-    if len(disk['partitions']) != 2:
-        raise PlanError('The reviewed disk has an unexpected number of partitions after formatting.')
-
-def prepare_whole(plan, answers, work, target, recheck, name):
-    progress(f'Partitioning and formatting {plan["target"]["path"]}')
-    disko_file = work / 'disko.nix'
-    password_file = None
-    if answers['encrypt']:
-        password_file = work / 'luks-passphrase'
-        with os.fdopen(os.open(password_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as handle:
-            handle.write(answers['luks'])
-    disko_file.write_text(disko_config(plan['devices']['disk'], answers['encrypt'], password_file, name))
-    try:
-        recheck(False)
-        run(['disko', '--mode', 'destroy', str(disko_file)], input='yes\n', text=True)
-        recheck(True)
-        run(['disko', '--mode', 'format', str(disko_file)])
-        run(['udevadm', 'settle'])
-        verify_created_layout(plan, name, answers['encrypt'])
-        progress('Mounting the new partitions')
-        run(['disko', '--mode', 'mount', '--root-mountpoint', str(target), str(disko_file)])
-    finally:
-        if password_file:
-            password_file.unlink()
+def filesystems_module(root_uuid, esp_uuid, esp_mount, luks_uuid=None):
+    for value in (root_uuid, esp_uuid, luks_uuid or '0000-0000'):
+        if not re.fullmatch(r'[0-9A-Fa-f-]{8,40}', value):
+            raise PlanError(f'Unexpected filesystem UUID {value!r}.')
+    options = ' '.join(json.dumps(option) for option in MOUNT_OPTIONS)
+    lines = ['{']
+    if luks_uuid:
+        lines.append(f'  boot.initrd.luks.devices."cryptroot" = {{ device = "/dev/disk/by-uuid/{luks_uuid}"; '
+                     'allowDiscards = true; };')
+    for mount, subvolume in (('/', '@'), ('/home', '@home'), ('/nix', '@nix')):
+        lines.append(f'  fileSystems."{mount}" = {{ device = "/dev/disk/by-uuid/{root_uuid}"; fsType = "btrfs"; '
+                     f'options = [ "subvol={subvolume}" {options} ]; }};')
+    esp_options = '"umask=0077"' if esp_mount == '/boot' else '"fmask=0077" "dmask=0077"'
+    lines.append(f'  fileSystems."{esp_mount}" = {{ device = "/dev/disk/by-uuid/{esp_uuid}"; fsType = "vfat"; '
+                 f'options = [ {esp_options} ]; }};')
+    lines.append('  swapDevices = [ ];')
+    lines.append('}')
+    return '\n'.join(lines) + '\n'
 
 BOOTLOADER_PASS = '''set -e
 hash -r
@@ -953,34 +1214,83 @@ mount --make-rslave "$mountPoint"
 umount -R "$mountPoint" && (rmdir "$mountPoint" 2>/dev/null || true)
 '''
 
-def install_bootloader(target):
-    run(['ln', '-sfn', '/proc/mounts', str(target / 'etc/mtab')])
-    run(['nixos-enter', '--root', str(target), '-c', BOOTLOADER_PASS],
-        env={**os.environ, 'NIXOS_INSTALL_BOOTLOADER': '1', 'mountPoint': str(target)})
+class BootloaderFailed(Exception):
+    def __init__(self, session, reason):
+        super().__init__(reason)
+        self.session = session
 
-def install_to(plan, answers, work, target, recheck):
-    name = 'oninix' + secrets.token_hex(3)
+class Session:
+    def __init__(self, target, encrypt):
+        self.target = target
+        self.encrypt = encrypt
+        self.mapping = ''
+        self.root_uuid = self.esp_uuid = self.luks_uuid = ''
+        self.root_dev = self.esp_dev = ''
+        self.esp_mount = '/boot'
+
+def bootloader_precheck(sess):
+    mount_path = sess.target / sess.esp_mount.lstrip('/')
+    source = subprocess.run(['findmnt', '--noheadings', '--output', 'SOURCE', '--target', str(mount_path)],
+                            capture_output=True, text=True).stdout.strip()
+    if not source.startswith('/dev/'):
+        raise PlanError('The EFI partition is no longer mounted in the target.')
+    uuid_now = subprocess.run(['blkid', '--probe', '--match-tag', 'UUID', '--output', 'value', source],
+                              capture_output=True, text=True).stdout.strip()
+    if uuid_now.lower() != sess.esp_uuid.lower():
+        raise PlanError('The mounted EFI partition is not the reviewed one.')
+    stats = os.statvfs(mount_path)
+    if stats.f_bavail * stats.f_frsize < MIN_ESP_FREE:
+        raise PlanError('The EFI partition no longer has enough free space.')
+
+def install_bootloader(sess):
+    run(['ln', '-sfn', '/proc/mounts', str(sess.target / 'etc/mtab')])
+    run(['nixos-enter', '--root', str(sess.target), '-c', BOOTLOADER_PASS],
+        env={**os.environ, 'NIXOS_INSTALL_BOOTLOADER': '1', 'mountPoint': str(sess.target)})
+
+def run_bootloader(sess):
+    try:
+        bootloader_precheck(sess)
+        install_bootloader(sess)
+    except (PlanError, subprocess.CalledProcessError, OSError) as error:
+        raise BootloaderFailed(sess, str(error) if not isinstance(error, subprocess.CalledProcessError)
+                               else f'{error.cmd[0]} exited with status {error.returncode}')
+
+def retry_message(sess):
+    return (f'The system is installed and the disk is formatted. Only the boot loader step failed. Nothing was '
+            f'torn down: the target stays mounted at {sess.target}. Retry the boot loader, or later run '
+            f'`oninix-installer --repair-boot {sess.root_uuid}`. No reformatting is needed.')
+
+def install_to(plan, answers, work, sess, opened, guard):
+    target = sess.target
     if plan['mode'] == 'whole':
-        prepare_whole(plan, answers, work, target, recheck, name)
+        progress(f'Partitioning {plan["target"]["path"]}')
+        disk_fd = os.open(plan['devices']['disk'], os.O_RDWR | os.O_CLOEXEC)
+        opened.append(disk_fd)
+        parts = write_whole_disk(plan, disk_fd, guard, opened)
+        progress('Formatting the new partitions')
+        sess.esp_mount = '/boot'
+        format_whole_disk(plan, answers, sess, parts, opened)
+        esp_options = 'umask=0077'
     else:
-        root_uuid = mount_prepared(plan, target, recheck)
+        progress(f'Formatting {plan["root"]["path"]} as btrfs')
+        sess.esp_mount = '/boot/efi'
+        prepare_prepared(plan, guard, opened, sess)
+        esp_options = 'umask=0077'
+    progress('Mounting the new subvolumes and the EFI partition')
+    mount_layout(sess, target, sess.esp_mount, esp_options)
     etc = target / 'etc/nixos'
     etc.mkdir(parents=True, exist_ok=True)
     progress('Writing the machine configuration')
     run(['nixos-generate-config', '--no-filesystems', '--root', str(target)])
     hardware = etc / 'hardware-configuration.nix'
     hardware.write_text(strip_swap(hardware.read_text()))
-    if plan['mode'] == 'whole':
-        disko_text = disko_config(plan['target']['path'], answers['encrypt'], None, name)
-    else:
-        disko_text = filesystems_module(root_uuid, plan['esp']['uuid'])
     (etc / 'configuration.nix').unlink(missing_ok=True)
     shutil.copy(TEMPLATE / 'flake.nix', etc / 'flake.nix')
-    (etc / 'disko.nix').write_text(disko_text)
+    (etc / 'disko.nix').write_text(filesystems_module(sess.root_uuid, sess.esp_uuid, sess.esp_mount, sess.luks_uuid))
     (etc / 'settings.nix').write_text(settings(answers, plan))
     save_wired_profiles(answers['wired_profiles'], target)
-    for name_ in ('flake.nix', 'disko.nix', 'settings.nix'):
-        os.chmod(etc / name_, 0o644)
+    for name in ('flake.nix', 'disko.nix', 'settings.nix'):
+        os.chmod(etc / name, 0o644)
     progress('Locking the flake inputs')
     lock = ['nix', '--extra-experimental-features', 'nix-command flakes', 'flake', 'lock', str(etc)]
     if SOURCE:
@@ -992,23 +1302,19 @@ def install_to(plan, answers, work, target, recheck):
     progress('Setting the user password')
     run(['nixos-enter', '--root', str(target), '--', 'chpasswd'],
         input=f'{answers["user"]}:{answers["password"]}\n', text=True)
-    if plan['mode'] == 'prepared':
-        recheck(True)
-        progress('Writing the boot loader to the EFI partition (once) and looking for other systems')
-    else:
-        progress('Installing the boot loader')
-    install_bootloader(target)
+    progress('Writing the boot loader (once)')
+    run_bootloader(sess)
 
-def release_target(target, encrypt):
-    if subprocess.run(['mountpoint', '-q', str(target)]).returncode == 0:
-        run(['umount', '--recursive', str(target)])
-    if encrypt and Path('/dev/mapper/cryptroot').exists():
-        run(['cryptsetup', 'close', 'cryptroot'])
-    target.rmdir()
+def release_target(sess):
+    if subprocess.run(['mountpoint', '-q', str(sess.target)]).returncode == 0:
+        run(['umount', '--recursive', str(sess.target)])
+    if sess.mapping and Path(f'/dev/mapper/{sess.mapping}').exists():
+        run(['cryptsetup', 'close', sess.mapping])
+    sess.target.rmdir()
 
 def execute(plan, answers, retry_network=True):
     if not plan['root_confirmed']:
-        raise SystemExit('Formatting the root partition was not confirmed. Nothing was changed.')
+        raise SystemExit('Formatting was not confirmed. Nothing was changed.')
     wait_for_network(retry_network)
     try:
         fresh = build_plan(answers, read_inventory())
@@ -1018,28 +1324,80 @@ def execute(plan, answers, retry_network=True):
                             + (': ' + '; '.join(changes) if changes else '.'))
     except PlanError as error:
         raise SystemExit(str(error))
-    if plan['encrypt'] and Path('/dev/mapper/cryptroot').exists():
-        raise SystemExit('A LUKS volume named cryptroot is already open. Close it or reboot the live system.')
-    def recheck(relaxed):
+    def guard(skip):
         try:
-            verify_identity(plan, read_inventory(with_esp=False), relaxed)
+            verify_identity(plan, read_inventory(), skip or ())
         except PlanError as error:
             raise SystemExit(str(error))
-    with tempfile.TemporaryDirectory(dir='/run', prefix='oninix-install-') as work:
-        target = Path(tempfile.mkdtemp(dir='/run', prefix='oninix-target-'))
-        try:
-            install_to(plan, answers, Path(work), target, recheck)
-        except (KeyboardInterrupt, OSError, subprocess.CalledProcessError, PlanError):
-            print('Installation stopped after disk changes may have started.', file=sys.stderr)
-            raise
-        finally:
+    opened = []
+    sess = Session(Path(tempfile.mkdtemp(dir='/run', prefix='oninix-target-')), plan['encrypt'])
+    keep = False
+    try:
+        with tempfile.TemporaryDirectory(dir='/run', prefix='oninix-install-') as work:
+            install_to(plan, answers, Path(work), sess, opened, guard)
+    except BootloaderFailed:
+        keep = True
+        raise
+    except (KeyboardInterrupt, OSError, subprocess.CalledProcessError, PlanError):
+        print('Installation stopped after disk changes may have started.', file=sys.stderr)
+        raise
+    finally:
+        for fd in opened:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        if not keep:
             previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
             try:
-                release_target(target, plan['encrypt'])
+                release_target(sess)
             except (OSError, subprocess.CalledProcessError):
-                raise SystemExit(f'Could not clean up {target}. Reboot the live system before retrying.')
+                raise SystemExit(f'Could not clean up {sess.target}. Reboot the live system before retrying.')
             finally:
                 signal.signal(signal.SIGINT, previous)
+
+def retry_bootloader(session):
+    run_bootloader(session)
+    release_target(session)
+
+ESP_LINE = re.compile(r'fileSystems\."(/boot(?:/efi)?)" = \{ device = "/dev/disk/by-uuid/([0-9A-Fa-f-]+)"')
+
+def repair_boot(root_uuid):
+    if not re.fullmatch(r'[0-9A-Fa-f-]{36}', root_uuid or ''):
+        raise PlanError('--repair-boot needs the filesystem UUID of the installed root (btrfs).')
+    listing = subprocess.run(['lsblk', '--raw', '--noheadings', '--output', 'PATH,UUID,FSTYPE,MOUNTPOINTS'],
+                             capture_output=True, text=True).stdout.splitlines()
+    found = [line.split() for line in listing if len(line.split()) >= 3 and line.split()[1].lower() == root_uuid.lower()]
+    if len(found) != 1 or found[0][2] != 'btrfs':
+        raise PlanError(f'Exactly one btrfs device must carry UUID {root_uuid}; found {len(found)}.')
+    if len(found[0]) > 3:
+        raise PlanError('That root is already mounted. Unmount it first.')
+    sess = Session(Path(tempfile.mkdtemp(dir='/run', prefix='oninix-target-')), False)
+    sess.root_uuid, sess.root_dev = root_uuid, found[0][0]
+    try:
+        run(['mount', '-o', 'subvol=@,' + ','.join(MOUNT_OPTIONS), sess.root_dev, str(sess.target)])
+        (sess.target / 'nix').mkdir(exist_ok=True)
+        run(['mount', '-o', 'subvol=@nix,' + ','.join(MOUNT_OPTIONS), sess.root_dev, str(sess.target / 'nix')])
+        text = (sess.target / 'etc/nixos/disko.nix').read_text()
+        entries = ESP_LINE.findall(text)
+        if len(entries) != 1:
+            raise PlanError('Could not find exactly one EFI partition in /etc/nixos/disko.nix.')
+        sess.esp_mount, sess.esp_uuid = entries[0]
+        unique_uuid(sess.esp_uuid)
+        esp = subprocess.run(['blkid', '--uuid', sess.esp_uuid], capture_output=True, text=True).stdout.strip()
+        if not esp.startswith('/dev/'):
+            raise PlanError('The EFI partition of this install is not present.')
+        sess.esp_dev = esp
+        (sess.target / sess.esp_mount.lstrip('/')).mkdir(parents=True, exist_ok=True)
+        run(['mount', '-o', 'umask=0077', sess.esp_dev, str(sess.target / sess.esp_mount.lstrip('/'))])
+        progress('Writing the boot loader')
+        run_bootloader(sess)
+    except BootloaderFailed as error:
+        raise PlanError(f'The boot loader step failed again: {error}. The target stays mounted at {sess.target}.')
+    except BaseException:
+        release_target(sess)
+        raise
+    release_target(sess)
 
 def print_plan(plan):
     say('Plan', BRASS)
@@ -1060,7 +1418,7 @@ def print_plan(plan):
         say(warning, CRIMSON)
     print(f'  Plan ID     {plan["digest"]}')
 
-def open_secret(path):
+def confined(path):
     try:
         relative = Path(path).relative_to(SECRET_ROOT)
     except ValueError:
@@ -1068,15 +1426,23 @@ def open_secret(path):
     parts = ('', *relative.parts)
     if not Path(path).is_absolute() or len(parts) < 2 or any(part in ('..', '.', '') for part in parts[1:]):
         raise PlanError(f'Secret file {path} must be an absolute path under {SECRET_ROOT} without "..".')
-    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
-    directory = os.open(SECRET_ROOT, flags | os.O_DIRECTORY)
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_DIRECTORY
+    directory = os.open(SECRET_ROOT, flags)
     try:
         for part in parts[1:-1]:
-            child = os.open(part, flags | os.O_DIRECTORY, dir_fd=directory)
+            child = os.open(part, flags, dir_fd=directory)
             os.close(directory)
             directory = child
+    except OSError as error:
+        os.close(directory)
+        raise PlanError(f'Could not open secret file {path}: {error.strerror}.')
+    return directory, parts[-1]
+
+def read_secret(path):
+    directory, name = confined(path)
+    try:
         try:
-            fd = os.open(parts[-1], flags | os.O_NONBLOCK, dir_fd=directory)
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=directory)
         except OSError as error:
             raise PlanError(f'Could not open secret file {path}: {error.strerror}.')
         try:
@@ -1086,29 +1452,42 @@ def open_secret(path):
                 raise PlanError(f'Secret file {path} must be a regular file of at most 1 KiB, mode 0600, '
                                 'owned by the installer user.')
             data = os.read(fd, 2048).decode(errors='strict')
+        except UnicodeDecodeError:
+            raise PlanError(f'Secret file {path} is not valid UTF-8.')
         finally:
             os.close(fd)
-        try:
-            os.unlink(parts[-1], dir_fd=directory)
-        except OSError:
-            pass
-    except OSError as error:
-        raise PlanError(f'Could not open secret file {path}: {error.strerror}.')
-    except UnicodeDecodeError:
-        raise PlanError(f'Secret file {path} is not valid UTF-8.')
     finally:
         os.close(directory)
     value = data.removesuffix('\n')
     validate_secret(value, f'The secret in {path}')
     return value
 
+def delete_secret(path):
+    try:
+        directory, name = confined(path)
+    except PlanError as error:
+        return str(error)
+    try:
+        os.unlink(name, dir_fd=directory)
+        return ''
+    except OSError as error:
+        return f'Could not delete secret file {path}: {error.strerror}.'
+    finally:
+        os.close(directory)
+
 def load_secrets(answers):
     if not isinstance(answers.get('password_file'), str):
         raise PlanError('The answers need "password_file".')
     if answers['encrypt'] and not isinstance(answers.get('luks_file'), str):
         raise PlanError('The answers need "luks_file" when "encrypt" is true.')
-    answers['password'] = open_secret(answers['password_file'])
-    answers['luks'] = open_secret(answers['luks_file']) if answers['encrypt'] else ''
+    files = [answers['password_file']] + ([answers['luks_file']] if answers['encrypt'] else [])
+    password = read_secret(answers['password_file'])
+    luks = read_secret(answers['luks_file']) if answers['encrypt'] else ''
+    answers['password'], answers['luks'] = password, luks
+    for path in files:
+        failure = delete_secret(path)
+        if failure:
+            print(f'progress: warning: {failure} Remove it yourself.', flush=True)
     if answers.get('keep_static_ethernet'):
         answers['wired_profiles'] = static_wired_profiles()
 
@@ -1158,6 +1537,10 @@ def backend_apply(path, digest):
         if plan['digest'] != digest:
             raise PlanError('The plan no longer matches the reviewed Plan ID, so nothing was touched. '
                             'Run --plan again and review it.')
+        try:
+            wait_for_network(False)
+        except SystemExit as error:
+            raise PlanError(str(error.code))
         load_secrets(answers)
     except PlanError as error:
         print(f'result: error {error}', flush=True)
@@ -1169,6 +1552,9 @@ def backend_apply(path, digest):
         if error.code not in (None, 0):
             print(f'result: error {error.code}', flush=True)
         raise
+    except BootloaderFailed as error:
+        print(f'result: error boot loader: {error}. {retry_message(error.session)}', flush=True)
+        raise SystemExit(1)
     except PlanError as error:
         print(f'result: error {error}', flush=True)
         raise SystemExit(1)
@@ -1178,7 +1564,7 @@ def backend_apply(path, digest):
     print('result: ok', flush=True)
 
 USAGE = ('Usage: oninix-installer [--inventory | --plan ANSWERS.json | '
-         '--apply ANSWERS.json --plan-digest PLAN_ID]')
+         '--apply ANSWERS.json --plan-digest PLAN_ID | --repair-boot ROOT_UUID]')
 
 def main():
     args = sys.argv[1:]
@@ -1191,7 +1577,8 @@ def main():
     if os.geteuid() != 0:
         raise SystemExit('Run the packaged oninix-installer to install OniNix.')
     apply = len(args) == 4 and args[0] == '--apply' and args[2] == '--plan-digest'
-    if args and not apply:
+    repair = len(args) == 2 and args[0] == '--repair-boot'
+    if args and not apply and not repair:
         raise SystemExit(USAGE)
     with open('/run/oninix-installer.lock', 'a') as lock:
         try:
@@ -1200,6 +1587,9 @@ def main():
             raise SystemExit('An OniNix installer is already running.')
         if apply:
             backend_apply(args[1], args[3])
+        elif repair:
+            repair_boot(args[1])
+            print('result: ok', flush=True)
         else:
             interactive_install()
 
@@ -1224,7 +1614,20 @@ def interactive_install():
     if not confirm(question, default=False):
         say('Nothing was changed.', BRASS)
         return
-    execute(plan, answers)
+    try:
+        execute(plan, answers)
+    except BootloaderFailed as failure:
+        session = failure.session
+        say(f'The boot loader step failed: {failure}', CRIMSON)
+        say(retry_message(session), BRASS)
+        while True:
+            if not confirm('Retry the boot loader now?'):
+                raise SystemExit('Left as is. Run oninix-installer --repair-boot ' + session.root_uuid + ' later.')
+            try:
+                retry_bootloader(session)
+                break
+            except BootloaderFailed as again:
+                say(f'It failed again: {again}', CRIMSON)
     say('OniNix is installed. The machine spirit sleeps until you reboot.')
     try:
         reboot = confirm('Reboot now?')

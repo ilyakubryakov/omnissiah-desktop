@@ -1,7 +1,6 @@
-{ config, disko, lib, modulesPath, oninixSource, pkgs, ... }:
+{ config, lib, modulesPath, oninixSource, pkgs, ... }:
 let
   installer = pkgs.callPackage ../installer {
-    disko = disko.packages.${pkgs.stdenv.hostPlatform.system}.disko;
     source = oninixSource;
   };
   installerEntry = pkgs.makeDesktopItem {
