@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(git -C "$(dirname "$(readlink -f "$0")")" rev-parse --show-toplevel)
+out=${ONINIX_RELEASE_DIR:-$HOME/.cache/oninix/release}
+site=${ONINIX_RELEASE_URL:-https://oninix.k3lmiir.eu/iso}
+keep=${ONINIX_RELEASE_KEEP:-2}
+
+usage() {
+  echo "Usage: tools/release version | iso | parts | upload | verify | all" >&2
+  exit 64
+}
+
+version() {
+  jq -er '.releases[0].version' "$root/nix/release.json"
+}
+
+name() {
+  echo "oninix-$(version)-x86_64.iso"
+}
+
+clean_tree() {
+  if [[ -n $(git -C "$root" status --porcelain) ]]; then
+    echo "The working tree has changes. Commit them before a release." >&2
+    exit 1
+  fi
+}
+
+iso() {
+  clean_tree
+  mkdir -p "$out"
+  local result
+  result=$(nix --extra-experimental-features 'nix-command flakes' build "$root#iso" --no-link --print-out-paths)
+  local built=("$result"/iso/*.iso)
+  install -m 644 "${built[0]}" "$out/$(name)"
+  (cd "$out" && sha256sum "$(name)" > SHA256SUMS)
+  git -C "$root" rev-parse HEAD > "$out/REVISION"
+  cat "$out/SHA256SUMS"
+}
+
+parts() {
+  local file
+  file=$(name)
+  (cd "$out" && rm -f "$file".part? && split -b 1900M -d -a 1 --numeric-suffixes=1 "$file" "$file.part" \
+    && sha256sum "$file" "$file".part? > SHA256SUMS.github)
+  ls -l "$out"
+}
+
+upload() {
+  : "${ONINIX_RELEASE_HOST:?Set ONINIX_RELEASE_HOST to the rsync target, like host:/srv/oninix/www/iso}"
+  local file host path
+  file=$(name)
+  host=${ONINIX_RELEASE_HOST%%:*}
+  path=${ONINIX_RELEASE_HOST#*:}
+  (cd "$out" && sha256sum -c SHA256SUMS)
+  rsync --partial --inplace --info=progress2 --chmod=F644 "$out/$file" "$ONINIX_RELEASE_HOST/$file.upload"
+  ssh "$host" bash -s -- "$path" "$file" "$(cut -d' ' -f1 "$out/SHA256SUMS")" "$keep" <<'REMOTE'
+set -euo pipefail
+cd "$1"
+echo "$3  $2.upload" | sha256sum -c -
+mv "$2.upload" "$2"
+echo "$3  $2" > "$2.sha256"
+ln -sfn "$2" oninix-latest-x86_64.iso
+{ echo "$3  $2"; echo "$3  oninix-latest-x86_64.iso"; } > SHA256SUMS
+ls -1t oninix-[0-9]*-x86_64.iso | tail -n +"$(($4 + 1))" | while read -r old; do rm -f "$old" "$old.sha256"; done
+ls -l
+REMOTE
+}
+
+verify() {
+  local file want
+  file=$(name)
+  want=$(cut -d' ' -f1 "$out/SHA256SUMS")
+  curl -fsS "$site/SHA256SUMS" | grep -F "$want  $file"
+  [[ $(curl -fsS -o /dev/null -w '%{http_code}' -r 0-1048575 "$site/$file") == 206 ]]
+  [[ $(curl -fsSL "$site/oninix-latest-x86_64.iso" | sha256sum | cut -d' ' -f1) == "$want" ]]
+  echo "$site/$file matches $want"
+}
+
+case ${1:-} in
+  version) version ;;
+  iso) iso ;;
+  parts) parts ;;
+  upload) upload ;;
+  verify) verify ;;
+  all) iso; upload; verify ;;
+  *) usage ;;
+esac
