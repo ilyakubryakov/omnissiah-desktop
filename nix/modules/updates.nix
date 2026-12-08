@@ -26,7 +26,7 @@ lib.mkIf config.oninix.enable {
       SendSIGKILL = true;
       Restart = "on-failure";
       RestartSec = "60s";
-      SuccessExitStatus = "0 1 124 137";
+      SuccessExitStatus = "0 1";
       Nice = 15;
       IOSchedulingClass = "idle";
     };
@@ -49,7 +49,7 @@ lib.mkIf config.oninix.enable {
       SendSIGKILL = true;
       Restart = "on-failure";
       RestartSec = "60s";
-      SuccessExitStatus = "0 1 124 137";
+      SuccessExitStatus = "0 1";
       Nice = 15;
     };
   };

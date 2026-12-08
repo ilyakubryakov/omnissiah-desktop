@@ -13,6 +13,9 @@ FILE = 'schema.json'
 class Skipped(Exception):
     pass
 
+class Timeout(BaseException):
+    pass
+
 def user_dir():
     return Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'oninix'
 
@@ -49,10 +52,13 @@ def run(steps, directory, log=lambda text: print(text, file=sys.stderr, flush=Tr
                 continue
             try:
                 step(directory)
-            except Exception as error:
-                data['failed'] = {'id': number, 'name': name, 'error': str(error)[:300], 'at': time.time()}
+            except (Exception, Timeout) as error:
+                text = 'timed out' if isinstance(error, Timeout) else str(error)
+                data['failed'] = {'id': number, 'name': name, 'error': text[:300], 'at': time.time()}
                 save(directory, data)
-                log(f'Migration {number} ({name}) failed: {error}')
+                log(f'Migration {number} ({name}) failed: {text}')
+                if isinstance(error, Timeout):
+                    raise
                 return data
             data['schema'] = number
             data['failed'] = None

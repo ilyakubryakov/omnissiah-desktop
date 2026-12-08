@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os
+import signal
 import sys
 from pathlib import Path
 
@@ -7,7 +8,27 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 import oninix_migrate as migrate
 import oninix_migrations as migrations
 
+def cleanup_cgroup():
+    try:
+        line = next(item for item in Path('/proc/self/cgroup').read_text().splitlines() if item.startswith('0::'))
+        if not line[3:].endswith('/oninix-migrate.service'):
+            return
+        procs = Path('/sys/fs/cgroup' + line[3:] + '/cgroup.procs').read_text().split()
+    except (OSError, StopIteration):
+        return
+    keep = {os.getpid(), os.getppid()}
+    for pid in procs:
+        if int(pid) not in keep:
+            try:
+                os.kill(int(pid), signal.SIGKILL)
+            except OSError:
+                pass
+
+def stop(signum, frame):
+    raise migrate.Timeout()
+
 def main(args):
+    signal.signal(signal.SIGTERM, stop)
     if args == ['system']:
         if os.geteuid() != 0:
             raise SystemExit('System migrations run as root.')
@@ -20,6 +41,7 @@ def main(args):
             print(f'{scope}: schema {data["schema"]}' + (f', failed {data["failed"]["id"]}' if data['failed'] else ''))
     else:
         raise SystemExit('Usage: oninix-migrate system|user|status')
+    cleanup_cgroup()
     return 0
 
 if __name__ == '__main__':
@@ -27,6 +49,9 @@ if __name__ == '__main__':
         sys.exit(main(sys.argv[1:]))
     except migrate.Skipped:
         sys.exit(75)
+    except migrate.Timeout:
+        cleanup_cgroup()
+        sys.exit(124)
     except OSError as error:
         print(f'oninix-migrate: {error}', file=sys.stderr)
         sys.exit(0)

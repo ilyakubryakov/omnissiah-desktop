@@ -94,6 +94,7 @@
           assert demoConfig.systemd.services.oninix-migrate.serviceConfig.Type == "exec";
           assert demoConfig.systemd.services.oninix-migrate.serviceConfig.RuntimeMaxSec == "330s";
           assert demoConfig.systemd.services.oninix-migrate.serviceConfig.Restart == "on-failure";
+          assert demoConfig.systemd.services.oninix-migrate.serviceConfig.SuccessExitStatus == "0 1";
           assert demoConfig.systemd.user.services.oninix-migrate.serviceConfig.Type == "exec";
           assert demoConfig.systemd.user.services.oninix-migrate.serviceConfig.RuntimeMaxSec == "330s";
           pkgs.writeText "oninix-release-evaluated" demoConfig.oninix.release.version;
