@@ -372,40 +372,33 @@ def set_timezone(zone):
     say('Time zone applied. `oninix-spirit undo` brings back the previous system.')
     return 0
 
-def install_settings(text):
-    with tempfile.NamedTemporaryFile(dir=STATE, mode='w') as source:
+def apply_as_root(target, text, expect):
+    status = system.busy_message()
+    if status:
+        raise RuntimeError(status)
+    with tempfile.NamedTemporaryFile(dir=STATE, mode='w', prefix='settings-') as source:
         source.write(text)
         source.flush()
-        staged = FLAKE / Path(source.name).with_suffix('.nix.tmp').name
-        subprocess.run(['sudo', 'install', '-m', '644', source.name, str(staged)], check=True)
-        try:
-            subprocess.run(['sudo', 'mv', '-T', str(staged), str(FLAKE / EDITABLE)], check=True)
-        except (OSError, subprocess.CalledProcessError):
-            subprocess.run(['sudo', 'rm', '-f', str(staged)], check=True)
-            raise
-
-def activate(target):
-    subprocess.run(['sudo', sys.executable, system.__file__, 'switch', '--who', 'oninix-spirit', str(target)], check=True)
+        result = subprocess.run(['sudo', sys.executable, system.__file__, 'apply-settings', '--who', 'oninix-spirit',
+                                 '--target', str(target), '--settings-file', source.name, '--flake', str(FLAKE),
+                                 '--expect-sha256', system.sha256(expect.encode())])
+    if result.returncode == system.BUSY_EXIT:
+        raise RuntimeError(system.busy_message() or 'Another system change is running. Wait for it to finish, then try again.')
+    if result.returncode:
+        raise subprocess.CalledProcessError(result.returncode, 'apply-settings')
 
 def apply_system(before, after, result, original_hash):
     subprocess.run(['sudo', '-v'], check=True)
-    with system.Lock('oninix-spirit'):
-        with tempfile.TemporaryDirectory(prefix='preview-check-', dir=STATE) as temp:
-            snapshot = Path(temp) / 'flake'
-            copy_flake(snapshot)
-            if flake_hash(snapshot) != original_hash:
-                raise RuntimeError('The machine configuration changed during the preview. Run the request again.')
-        previous = SYSTEM_PROFILE.resolve(strict=True)
-        if previous != Path('/run/current-system').resolve(strict=True):
-            raise RuntimeError('The active and boot-default systems differ. Boot the default generation before applying.')
-        install_settings(after)
-        try:
-            activate(result)
-        except (OSError, subprocess.CalledProcessError):
-            install_settings(before)
-            activate(previous)
-            raise
-        SYSTEM_UNDO.write_text(json.dumps({'before': before, 'after': after, 'previous': str(previous), 'current': str(result)}))
+    with tempfile.TemporaryDirectory(prefix='preview-check-', dir=STATE) as temp:
+        snapshot = Path(temp) / 'flake'
+        copy_flake(snapshot)
+        if flake_hash(snapshot) != original_hash:
+            raise RuntimeError('The machine configuration changed during the preview. Run the request again.')
+    previous = SYSTEM_PROFILE.resolve(strict=True)
+    if previous != Path('/run/current-system').resolve(strict=True):
+        raise RuntimeError('The active and boot-default systems differ. Boot the default generation before applying.')
+    apply_as_root(result, after, before)
+    SYSTEM_UNDO.write_text(json.dumps({'before': before, 'after': after, 'previous': str(previous), 'current': str(result)}))
 
 def write_flake(text):
     dest = FLAKE / EDITABLE
@@ -462,16 +455,7 @@ def undo():
         raise RuntimeError('The previous NixOS generation is no longer available.')
     say('Returning to the previous system…', BRASS)
     subprocess.run(['sudo', '-v'], check=True)
-    with system.Lock('oninix-spirit'):
-        if SYSTEM_PROFILE.resolve(strict=True) != current:
-            raise RuntimeError('The system changed while waiting. Run undo again.')
-        install_settings(change['before'])
-        try:
-            activate(previous)
-        except (OSError, subprocess.CalledProcessError):
-            install_settings(change['after'])
-            activate(current)
-            raise
+    apply_as_root(previous, change['before'], change['after'])
     SYSTEM_UNDO.unlink()
     record({'request': 'undo', 'summary': 'rolled back', 'agent': ''})
     say('Done. The previous system and its settings are back.')

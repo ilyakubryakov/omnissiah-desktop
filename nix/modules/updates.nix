@@ -3,7 +3,7 @@ let
   share = pkgs.callPackage ../pkgs/share.nix { inherit (config.oninix.desktop) monoIcons; };
 in
 lib.mkIf config.oninix.enable {
-  systemd.tmpfiles.rules = [ "f /run/oninix-system-update.lock 0666 root root -" ];
+  systemd.tmpfiles.rules = [ "d /run/oninix 0755 root root -" ];
 
   systemd.services.oninix-migrate = {
     description = "Run OniNix system state migrations";
@@ -11,20 +11,26 @@ lib.mkIf config.oninix.enable {
     after = [ "local-fs.target" ];
     restartTriggers = [ share ];
     serviceConfig = {
-      Type = "oneshot";
+      Type = "exec";
       RemainAfterExit = true;
-      ExecStart = "${share}/bin/oninix-migrate system";
-      SuccessExitStatus = "0 1";
+      ExecStart = "${pkgs.coreutils}/bin/timeout 300 ${share}/bin/oninix-migrate system";
+      TimeoutStartSec = "30s";
+      TimeoutStopSec = "10s";
+      SuccessExitStatus = "0 1 124";
       Nice = 15;
+      IOSchedulingClass = "idle";
     };
   };
   systemd.user.services.oninix-migrate = {
     description = "Run OniNix per-user state migrations";
     wantedBy = [ "default.target" ];
     serviceConfig = {
-      Type = "oneshot";
-      ExecStart = "${share}/bin/oninix-migrate user";
-      SuccessExitStatus = "0 1";
+      Type = "exec";
+      RemainAfterExit = true;
+      ExecStart = "${pkgs.coreutils}/bin/timeout 300 ${share}/bin/oninix-migrate user";
+      TimeoutStartSec = "30s";
+      TimeoutStopSec = "10s";
+      SuccessExitStatus = "0 1 124";
       Nice = 15;
     };
   };
