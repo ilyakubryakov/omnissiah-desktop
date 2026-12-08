@@ -52,7 +52,7 @@ def disk(path='/dev/vda', size=512 * GB, partitions=(), pttype='gpt', diskseq=7,
     parts = layout(list(partitions))
     return {'path': path, 'model': model, 'serial': serial, 'wwn': wwn, 'size': size, 'diskseq': diskseq,
             'ro': ro, 'pttype': pttype, 'fstype': '', 'mounted': mounted, 'holders': list(holders),
-            'live': live, 'removable': False, 'usb': False, 'signatures': [],
+            'live': live, 'removable': False, 'usb': False, 'signatures': [], 'members': 1,
             'table': table_of(parts, size), 'partitions': parts}
 
 
@@ -672,13 +672,17 @@ class Ancestry(unittest.TestCase):
             record.write_text('/dev/sdb1\n7\t4000\tSER1\tWWN1\n')
             with patch.object(m, 'BOOT_RECORD', record), patch.object(subprocess, 'run') as run:
                 run.return_value.stdout = '/dev/loop0\n'
-                recorded, sources = m.boot_sources()
+                recorded, sources, malformed = m.boot_sources()
+        self.assertFalse(malformed)
         self.assertEqual(recorded, [{'seq': 7, 'size': 4000, 'serial': 'SER1', 'wwn': 'WWN1'}])
         self.assertEqual(sources, ['/dev/sdb1', '/dev/loop0', '/dev/loop0'])
 
     def test_record_parser_ignores_junk(self):
-        self.assertEqual(m.parse_boot_record('junk\n\t\nx\ty\n'), ([], []))
+        self.assertEqual(m.parse_boot_record('junk\n\t\nx\ty\n'), ([], [], True))
         self.assertEqual(m.parse_boot_record('3\t100')[0], [{'seq': 3, 'size': 100, 'serial': '', 'wwn': ''}])
+        self.assertTrue(m.parse_boot_record('3\t100\nbroken\n')[2])
+        self.assertTrue(m.parse_boot_record('3\t0\n')[2])
+        self.assertEqual(m.parse_boot_record('/dev/sdb1\n\n'), ([], ['/dev/sdb1'], False))
 
     def test_recorded_disks_are_excluded_by_sequence_and_size(self):
         data = {'blockdevices': [{'name': 'sda', 'path': '/dev/sda', 'size': str(512 * 4000), 'type': 'disk',
@@ -689,15 +693,18 @@ class Ancestry(unittest.TestCase):
         inv = m.inventory_from_lsblk(data, lambda path: seqs[path], recorded=[{'seq': 7, 'size': 4000}])
         self.assertEqual([d['live'] for d in inv], [True, False])
         inv = m.inventory_from_lsblk(data, lambda path: seqs[path], recorded=[{'seq': 7, 'size': 4001}])
-        self.assertEqual([d['live'] for d in inv], [False, False])
+        self.assertEqual([d['live'] for d in inv], [True, False])
 
     def test_resolved_record_under_copy_to_ram_is_certain(self):
         with patch.object(Path, 'read_text', return_value='quiet copytoram'), \
-                patch.object(m, 'boot_sources', return_value=([{'seq': 7, 'size': 4000}], [])):
+                patch.object(m, 'boot_sources', return_value=([{'seq': 7, 'size': 4000}], [], False)):
             self.assertEqual(m.medium_state(), (set(), 'resolved', [{'seq': 7, 'size': 4000}]))
-        with patch.object(Path, 'read_text', return_value='quiet copytoram'), patch.object(m, 'boot_sources', return_value=([], [])):
+        with patch.object(Path, 'read_text', return_value='quiet copytoram'), patch.object(m, 'boot_sources', return_value=([], [], False)):
             self.assertEqual(m.medium_state(), (set(), 'ram_unresolved', []))
-        with patch.object(Path, 'read_text', return_value='quiet'), patch.object(m, 'boot_sources', return_value=([], [])):
+        with patch.object(Path, 'read_text', return_value='quiet copytoram'), \
+                patch.object(m, 'boot_sources', return_value=([{'seq': 7, 'size': 4000}], [], True)):
+            self.assertEqual(m.medium_state()[1], 'ram_unresolved')
+        with patch.object(Path, 'read_text', return_value='quiet'), patch.object(m, 'boot_sources', return_value=([], [], False)):
             self.assertEqual(m.medium_state(), (set(), 'boot_unresolved', []))
 
 
@@ -814,7 +821,8 @@ class InstallRecord(unittest.TestCase):
         good = '12345678-1234-1234-1234-123456789abc'
         for record in (None, {'version': 1, 'root_uuid': 'other'}, {'version': 2, 'root_uuid': good}, {'version': 1}):
             with self.subTest(record), tempfile.TemporaryDirectory() as folder, \
-                    patch.object(m, 'uuid_owners', return_value=['8:2']), \
+                    patch.object(m, 'uuid_owners', return_value=['8:2']), patch.object(m, 'open_anchor', return_value=FakeAnchor()), \
+                    patch.object(m, 'close_session'), \
                     patch.object(m, 'make_target', return_value=Path(folder)), patch.object(m, 'run') as runner, \
                     patch.object(m, 'read_record', return_value=record), patch.object(m, 'release_target') as release, \
                     patch.object(Path, 'read_text', return_value=''):
@@ -829,6 +837,7 @@ class InstallRecord(unittest.TestCase):
     def test_repair_refuses_a_btrfs_without_the_oninix_subvolume(self):
         good = '12345678-1234-1234-1234-123456789abc'
         with tempfile.TemporaryDirectory() as folder, patch.object(m, 'uuid_owners', return_value=['8:2']), \
+                patch.object(m, 'open_anchor', return_value=FakeAnchor()), patch.object(m, 'close_session'), \
                 patch.object(subprocess, 'run') as run, patch.object(m, 'make_target', return_value=Path(folder)), \
                 patch.object(Path, 'read_text', return_value=''), patch.object(m, 'release_target') as release, \
                 patch.object(m, 'run', side_effect=subprocess.CalledProcessError(32, ['mount'])):
@@ -1630,10 +1639,25 @@ class WriterReservation(unittest.TestCase):
                 (root / pid).mkdir()
                 (root / pid / 'comm').write_text(name + '\n')
             (root / 'self').mkdir()
-            self.assertEqual(REAL_EDITOR_SCAN(root), ['.gparted-wrapped', 'cfdisk', 'gparted'])
+            self.assertEqual(REAL_EDITOR_SCAN(root), ['cfdisk', 'gparted'])
             for pid in ('101', '103', '104'):
                 (root / pid / 'comm').write_text('bash\n')
             self.assertEqual(REAL_EDITOR_SCAN(root), [])
+
+    def test_the_packaged_gparted_is_found_by_its_executable_not_its_comm(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / '201').mkdir()
+            (root / '201' / 'comm').write_text('GThread\n')
+            (root / '201' / 'exe').symlink_to('/nix/store/abc-gparted-1.8.1/bin/gpartedbin')
+            (root / '202').mkdir()
+            (root / '202' / 'comm').write_text('bash\n')
+            (root / '202' / 'cmdline').write_bytes(b'/bin/bash\0/nix/store/x/bin/oninix-gparted\0')
+            (root / '203').mkdir()
+            (root / '203' / 'comm').write_text('x\n')
+            (root / '203' / 'exe').symlink_to('/nix/store/abc-util-linux/bin/.sfdisk-wrapped')
+            self.assertEqual(REAL_EDITOR_SCAN(root), ['gpartedbin', 'oninix-gparted', 'sfdisk'])
+            self.assertTrue({'gpartedbin', 'gparted-pkexec', 'cfdisk', 'parted', 'gdisk', 'fdisk', 'sfdisk'} <= m.PARTITION_EDITORS)
 
     def test_execute_refuses_while_an_editor_runs(self):
         answers = dict(whole(), fullname='A', user='a', hostname='h', timezone='UTC', layout='us', gpu='none',
@@ -1646,13 +1670,71 @@ class WriterReservation(unittest.TestCase):
         self.assertIn('gparted', str(caught.exception))
         install.assert_not_called()
 
-    def test_automount_is_masked_and_restored(self):
+    def automount_run(self, load='masked', active='inactive'):
         calls = []
-        with patch.object(subprocess, 'run', side_effect=lambda args, **k: calls.append(args)):
-            with REAL_INHIBIT():
-                calls.append('work')
-        self.assertEqual([call[1] if call != 'work' else call for call in calls], ['mask', 'work', 'unmask'])
-        self.assertTrue(all('--runtime' in call for call in calls if call != 'work'))
+        def run(args, **kwargs):
+            calls.append(args)
+            result = unittest.mock.Mock(returncode=0, stdout='')
+            if args[:2] == ['systemctl', 'show']:
+                result.stdout = (load if args[3] == 'LoadState' else active) + '\n'
+            return result
+        return calls, run
+
+    def inhibit(self, folder):
+        class Inhibit(REAL_INHIBIT):
+            CONTROL = Path(folder) / 'system.control'
+        return Inhibit
+
+    def test_automount_is_masked_through_the_control_directory_verified_and_restored(self):
+        calls, run = self.automount_run()
+        with tempfile.TemporaryDirectory() as folder, patch.object(subprocess, 'run', side_effect=run):
+            inhibit = self.inhibit(folder)
+            link = Path(folder) / 'system.control' / m.AUTOMOUNT_UNIT
+            with inhibit():
+                calls.append(['work'])
+                self.assertEqual(os.readlink(link), '/dev/null')
+            self.assertFalse(link.is_symlink())
+        kinds = [call[1] if call[0] == 'systemctl' else call[0] for call in calls]
+        self.assertEqual(kinds, ['daemon-reload', 'stop', 'show', 'show', 'work', 'daemon-reload'])
+
+    def test_automount_that_is_not_blocked_stops_the_install(self):
+        for load, active in (('loaded', 'inactive'), ('masked', 'active'), ('masked', 'activating')):
+            calls, run = self.automount_run(load, active)
+            with self.subTest(load=load, active=active), tempfile.TemporaryDirectory() as folder, \
+                    patch.object(subprocess, 'run', side_effect=run):
+                with self.assertRaises(m.PlanError) as caught:
+                    with self.inhibit(folder)():
+                        calls.append(['work'])
+                self.assertIn('not blocked', str(caught.exception))
+                self.assertNotIn(['work'], calls)
+                self.assertEqual(calls[-1][1], 'daemon-reload')
+                self.assertFalse((Path(folder) / 'system.control' / m.AUTOMOUNT_UNIT).is_symlink())
+        calls, run = self.automount_run('not-found', '')
+        with tempfile.TemporaryDirectory() as folder, patch.object(subprocess, 'run', side_effect=run):
+            with self.inhibit(folder)():
+                calls.append(['work'])
+
+    def test_automount_failure_to_run_systemctl_refuses(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(subprocess, 'run', side_effect=OSError('no systemctl')):
+            with self.assertRaises(m.PlanError):
+                with self.inhibit(folder)():
+                    pass
+            self.assertFalse((Path(folder) / 'system.control' / m.AUTOMOUNT_UNIT).is_symlink())
+
+    def test_inhibition_is_held_through_retry_and_released_on_completion_or_abandon(self):
+        sess = m.Session(Path('/nonexistent-session'), False)
+        released = []
+        sess.inhibit = unittest.mock.Mock(__exit__=lambda *a: released.append(True))
+        with patch.object(m, 'run_bootloader', side_effect=m.BootloaderFailed(sess, 'x')), patch.object(m, 'release_target'):
+            with self.assertRaises(m.BootloaderFailed):
+                m.retry_bootloader(sess)
+        self.assertEqual(released, [])
+        with patch.object(m, 'run_bootloader'), patch.object(m, 'release_target'):
+            m.retry_bootloader(sess)
+        self.assertEqual(released, [True])
+        released.clear()
+        m.close_session(sess)
+        self.assertEqual(released, [True])
 
     def test_scope_is_stated_in_every_plan(self):
         for answers, inv in ((whole(), inventory(disk())), (prepared(), inventory(windows_disk()))):
@@ -1761,15 +1843,15 @@ class RoundFour(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.object(m, 'uuid_owners', side_effect=[['8:2'], ['8:1']]), \
                 patch.object(Path, 'read_text', return_value=''), patch.object(m, 'make_target', return_value=Path(folder)), \
                 patch.object(m, 'run', side_effect=lambda args, **k: calls.append(args)), patch.object(m, 'read_record', return_value=record), \
-                patch.object(m, 'probe_node', side_effect=[root_probe, esp_probe]), patch.object(m, 'release_target'), \
-                patch.object(m, 'open_anchor') as anchors:
+                patch.object(m, 'blkid_probe', side_effect=[root_probe, esp_probe]), patch.object(m, 'release_target'), \
+                patch.object(m, 'open_anchor', return_value=FakeAnchor()) as anchors, patch.object(m, 'close_session'):
             with self.assertRaises(m.PlanError) as caught:
                 m.repair_boot(good)
         self.assertIn('do not match the install record', str(caught.exception))
         self.assertEqual(calls[0][:3], ['mount', '-o', 'ro,rescue=nologreplay,subvol=@'])
         self.assertEqual(calls[1][0], 'umount')
         self.assertEqual(len(calls), 2)
-        anchors.assert_not_called()
+        self.assertEqual(anchors.call_count, 2)
 
     def test_retry_keeps_the_anchors_until_it_completes_or_is_abandoned(self):
         sess = m.Session(Path('/nonexistent-session'), False)
@@ -1806,7 +1888,8 @@ class RoundFour(unittest.TestCase):
             m.write_record(sess)
             record = Path(folder) / m.INSTALL_RECORD
             self.assertEqual(record.stat().st_mode & 0o777, 0o600)
-            self.assertEqual(record.parent.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(record.parent.stat().st_mode & 0o777, 0o755)
+            self.assertEqual(record.parent.parent.stat().st_mode & 0o777, 0o755)
             self.assertEqual(m.read_record(Path(folder)), sess.identity())
             self.assertFalse((Path(folder) / 'etc/nixos/.oninix-install.json').exists())
 
@@ -1834,6 +1917,150 @@ class RoundFour(unittest.TestCase):
                 m.write_whole_disk(plan, m.Session(Path('/nonexistent-session'), False), lambda skip: events.append('guard'),
                                    lambda: events.append('consume'))
         self.assertEqual(events, ['guard', 'claim', 'consume', 'sfdisk'])
+
+
+class IntegrationFixes(unittest.TestCase):
+    def test_member_count_is_part_of_the_identity(self):
+        d = disk(partitions=[part('/dev/vda1', 100 * GB, 'btrfs', uuid='solo')])
+        plan = m.build_plan(whole(), inventory(d))
+        later = copy.deepcopy(inventory(d))
+        later['disks'][0]['partitions'][0]['members'] = 2
+        self.assertTrue(any('members' in change for change in m.plan_changes(plan, later)))
+        e = disk()
+        e['fstype'] = 'btrfs'
+        plan = m.build_plan(whole(), inventory(e))
+        later = copy.deepcopy(inventory(e))
+        later['disks'][0]['members'] = 2
+        self.assertTrue(any('members' in change for change in m.plan_changes(plan, later)))
+
+    def test_the_final_guard_reruns_the_whole_eligibility_check(self):
+        answers = dict(whole(), fullname='A', user='a', hostname='h', timezone='UTC', layout='us', gpu='none',
+                       laptop=False, features=[], virt='', wired_profiles=[], password='abcd', luks='')
+        plan = m.build_plan(answers, inventory(disk()))
+        later = inventory(disk())
+        seen = {}
+        def fake_install(plan_, answers_, work, sess, guard, consume):
+            seen['inventory'] = later
+            guard(None)
+        inventories = [inventory(disk()), later]
+        later['live_state'] = 'boot_unresolved'
+        with patch.object(m, 'wait_for_network'), patch.object(m, 'read_inventory', side_effect=inventories), \
+                patch.object(m, 'release_target'), patch.object(m, 'close_session'), \
+                patch.object(m, 'make_target', return_value=Path('/nonexistent-target')), patch.object(m, 'work_directory', return_value=FakeWork()), \
+                patch.object(m, 'install_to', side_effect=fake_install):
+            with self.assertRaises(SystemExit) as caught:
+                m.execute(plan, answers)
+        self.assertIn('running installer', str(caught.exception))
+
+    def test_a_recorded_disk_is_excluded_by_sequence_even_if_the_size_differs(self):
+        data = {'blockdevices': [{'name': 'sda', 'path': '/dev/sda', 'size': str(512 * 9000), 'type': 'disk',
+                                  'mountpoints': [None], 'children': []}]}
+        inv = m.inventory_from_lsblk(data, lambda path: 7, recorded=[{'seq': 7, 'size': 4000}])
+        self.assertTrue(inv[0]['live'])
+
+    def test_an_inconsistent_record_makes_the_boot_state_unresolved(self):
+        data = {'blockdevices': [{'name': 'sda', 'path': '/dev/sda', 'size': str(512 * 9000), 'type': 'disk',
+                                  'mountpoints': [None], 'children': []}]}
+        disks = m.inventory_from_lsblk(data, lambda path: 7, recorded=[{'seq': 7, 'size': 4000}])
+        for ram, state in ((True, 'ram_unresolved'), (False, 'boot_unresolved')):
+            with self.subTest(state), patch.object(m, 'inventory_from_lsblk', return_value=copy.deepcopy(disks)), \
+                    patch.object(m, 'read_table', return_value=None), patch.object(m, 'copytoram_requested', return_value=ram), \
+                    patch.object(m, 'medium_state', return_value=(set(), 'resolved', [{'seq': 7, 'size': 4000}])), \
+                    patch.object(subprocess, 'check_output', return_value='{"blockdevices": []}'), \
+                    patch.object(Path, 'read_text', return_value='boot-1'):
+                result = m.read_inventory(with_esp=False)
+            self.assertEqual(result['live_state'], state)
+            self.assertTrue(result['disks'][0]['live'])
+        with patch.object(m, 'inventory_from_lsblk', return_value=copy.deepcopy(disks)), patch.object(m, 'read_table', return_value=None), \
+                patch.object(m, 'medium_state', return_value=(set(), 'resolved', [{'seq': 7, 'size': 9000}])), \
+                patch.object(subprocess, 'check_output', return_value='{"blockdevices": []}'), patch.object(Path, 'read_text', return_value='boot-1'):
+            self.assertEqual(m.read_inventory(with_esp=False)['live_state'], 'resolved')
+
+    def test_a_malformed_record_is_unresolved(self):
+        with tempfile.TemporaryDirectory() as folder:
+            record = Path(folder) / 'rec'
+            record.write_text('10\\t7234656\\t\\t\\ngarbage\\n')
+            with patch.object(m, 'BOOT_RECORD', record), patch.object(subprocess, 'run') as run, \
+                    patch.object(m, 'copytoram_requested', return_value=True):
+                run.return_value.stdout = ''
+                self.assertEqual(m.medium_state()[1:], ('ram_unresolved', []))
+
+    def test_modes_do_not_depend_on_the_umask(self):
+        old = os.umask(0o077)
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                target = Path(folder)
+                etc = target / 'etc/nixos'
+                m.make_public_dirs(etc, target)
+                for name in m.CONFIG_FILES:
+                    (etc / name).write_text('x')
+                (etc / 'unrelated.nix').write_text('y')
+                m.set_config_modes(etc)
+                self.assertEqual((target / 'etc').stat().st_mode & 0o777, 0o755)
+                self.assertEqual(etc.stat().st_mode & 0o777, 0o755)
+                for name in m.CONFIG_FILES:
+                    self.assertEqual((etc / name).stat().st_mode & 0o777, 0o644, name)
+                sess = m.Session(target, False)
+                sess.root_uuid = 'r'
+                m.write_record(sess)
+                record = target / m.INSTALL_RECORD
+                self.assertEqual(record.stat().st_mode & 0o777, 0o600)
+                for directory in (record.parent, record.parent.parent, record.parent.parent.parent):
+                    self.assertEqual(directory.stat().st_mode & 0o777, 0o755, str(directory))
+        finally:
+            os.umask(old)
+
+    def test_every_config_file_the_installer_or_the_update_worker_reads_is_listed(self):
+        for name in ('flake.nix', 'flake.lock', 'disko.nix', 'settings.nix', 'hardware-configuration.nix', 'AGENTS.md', 'CLAUDE.md'):
+            self.assertIn(name, m.CONFIG_FILES)
+
+    def test_repair_opens_anchors_first_and_checks_esp_partuuid_before_any_rw_mount(self):
+        good = '12345678-1234-1234-1234-123456789abc'
+        record = {'version': 1, 'root_uuid': good, 'root_partuuid': 'rp', 'luks_uuid': '', 'esp_uuid': 'AAAA-BBBB',
+                  'esp_partuuid': 'ep', 'esp_mount': '/boot/efi', 'loader': 'OniNix-abcd1234'}
+        root_probe = {'TYPE': 'btrfs', 'UUID': good, 'PART_ENTRY_UUID': 'rp'}
+        esp_probe = {'PART_ENTRY_TYPE': m.ESP_TYPE, 'TYPE': 'vfat', 'UUID': 'AAAA-BBBB', 'PART_ENTRY_UUID': 'ep'}
+        events = []
+        def fake_run(args, **kwargs):
+            events.append(('mount-ro' if 'ro,rescue=nologreplay,subvol=@' in args else 'mount-rw') if args[0] == 'mount' else args[0])
+        def anchor(path, label, seq=None, size=None):
+            events.append('anchor ' + label)
+            return FakeAnchor(60 + len(events))
+        with tempfile.TemporaryDirectory() as folder, patch.object(m, 'uuid_owners', side_effect=[['8:2'], ['8:1']]), \
+                patch.object(Path, 'read_text', return_value=''), patch.object(m, 'make_target', return_value=Path(folder)), \
+                patch.object(m, 'run', side_effect=fake_run), patch.object(m, 'read_record', return_value=record), \
+                patch.object(m, 'open_anchor', side_effect=anchor), patch.object(m, 'close_session'), patch.object(m, 'release_target'), \
+                patch.object(m, 'blkid_probe', side_effect=lambda fd: root_probe if fd == 61 else esp_probe), \
+                patch.object(m, 'partuuid_unique', side_effect=lambda value: events.append('partuuid_unique')), \
+                patch.object(m, 'sys_read', return_value='1'), patch.object(m.os.path, 'realpath', return_value='/sys/block/vda/vda1'), \
+                patch.object(m, 'remember_mounts'), patch.object(m, 'run_bootloader', side_effect=lambda sess: events.append('bootloader')), \
+                patch.object(m, 'progress'):
+            m.repair_boot(good)
+        self.assertEqual(events[0], 'anchor the root device')
+        self.assertLess(events.index('anchor the root device'), events.index('mount-ro'))
+        self.assertLess(events.index('anchor the EFI partition'), events.index('mount-rw'))
+        self.assertLess(events.index('partuuid_unique'), events.index('mount-rw'))
+        self.assertLess(events.index('umount'), events.index('mount-rw'))
+
+    def test_repair_refuses_ambiguous_esp_partuuid_before_any_rw_mount(self):
+        good = '12345678-1234-1234-1234-123456789abc'
+        record = {'version': 1, 'root_uuid': good, 'root_partuuid': 'rp', 'luks_uuid': '', 'esp_uuid': 'AAAA-BBBB',
+                  'esp_partuuid': 'ep', 'esp_mount': '/boot/efi', 'loader': 'OniNix-abcd1234'}
+        root_probe = {'TYPE': 'btrfs', 'UUID': good, 'PART_ENTRY_UUID': 'rp'}
+        esp_probe = {'PART_ENTRY_TYPE': m.ESP_TYPE, 'TYPE': 'vfat', 'UUID': 'AAAA-BBBB', 'PART_ENTRY_UUID': 'ep'}
+        calls = []
+        with tempfile.TemporaryDirectory() as folder, patch.object(m, 'uuid_owners', side_effect=[['8:2'], ['8:1']]), \
+                patch.object(Path, 'read_text', return_value=''), patch.object(m, 'make_target', return_value=Path(folder)), \
+                patch.object(m, 'run', side_effect=lambda args, **k: calls.append(args)), patch.object(m, 'read_record', return_value=record), \
+                patch.object(m, 'open_anchor', side_effect=lambda *a, **k: FakeAnchor(70)), patch.object(m, 'close_session'), \
+                patch.object(m, 'release_target'), patch.object(m, 'blkid_probe', side_effect=[root_probe, esp_probe]), \
+                patch.object(subprocess, 'run') as sub:
+            sub.return_value.returncode = 0
+            sub.return_value.stdout = 'ep\\nEP\\n'
+            with self.assertRaises(m.PlanError) as caught:
+                m.repair_boot(good)
+        self.assertIn('ambiguous', str(caught.exception))
+        self.assertEqual([call[0] for call in calls], ['mount', 'umount'])
 
 
 if __name__ == '__main__':
