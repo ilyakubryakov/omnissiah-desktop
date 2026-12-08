@@ -31,7 +31,7 @@ let
         sys.exit(1)
   '';
   systemGame = "${gameActive} ${lib.escapeShellArg cfg.user.name}";
-  queue = scope: state: check: units:
+  queue = scope: state: check: units: retired:
     let
       ctl = "${systemctl}${lib.optionalString (scope == "user") " --user"}";
       defer = pkgs.writeShellScript "oninix-defer-${scope}" ''
@@ -77,16 +77,10 @@ let
         }
         queue="$1"
         trap disarm EXIT
-        known=( ${lib.escapeShellArgs units} )
         (
           ${pkgs.util-linux}/bin/flock 9 || exit
-          shopt -s nullglob
-          for marker in "$queue"/*; do
-            name=''${marker##*/}
-            for unit in "''${known[@]}"; do
-              [[ "$unit" == "$name" ]] && continue 2
-            done
-            ${pkgs.coreutils}/bin/rm -f -- "$marker"
+          for name in ${lib.escapeShellArgs retired}; do
+            ${pkgs.coreutils}/bin/rm -f -- "$queue/$name"
           done
         ) 9>"$queue.lock"
         for unit in ${lib.escapeShellArgs units}; do
@@ -138,10 +132,11 @@ let
     ++ lib.optional config.services.fwupd.enable "fwupd-refresh";
   scrub = config.services.btrfs.autoScrub;
   scrubUnits = lib.optionals scrub.enable (map (fs: "btrfs-scrub@${utils.escapeSystemdPath fs}") scrub.fileSystems);
-  systemQueue = queue "system" systemState systemGame (scheduled ++ scrubUnits);
+  systemQueue = queue "system" systemState systemGame (scheduled ++ scrubUnits) [ ];
   agentJobs = lib.optionals cfg.agents.enable [ "fleetwright-ledger" "fleetwright-search" ];
   userJobs = [ "oninix-update-check" ] ++ agentJobs;
-  userQueue = queue "user" userState "${gameActive}" userJobs;
+  retiredJobs = lib.optionals (!cfg.agents.enable) [ "fleetwright-ledger" "fleetwright-search" ];
+  userQueue = queue "user" userState "${gameActive}" userJobs retiredJobs;
 in
 lib.mkIf cfg.enable {
   systemd.services = lib.genAttrs scheduled (name: {

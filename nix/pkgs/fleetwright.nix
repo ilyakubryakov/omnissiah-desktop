@@ -40,6 +40,7 @@ stdenvNoCC.mkDerivation {
     mkdir -p $out/share/doc/fleetwright
     cp -r docs examples $out/share/doc/fleetwright/
     cp README.md LICENSE config.example.toml $out/share/doc/fleetwright/
+    ln -s ../../fleetwright/templates $out/share/doc/fleetwright/templates
     patchShebangs "$root/bin"
     for tool in "$root"/bin/*; do
       makeWrapper "$tool" "$out/bin/$(basename "$tool")" \

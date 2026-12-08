@@ -16,13 +16,11 @@ let
   codexPointer = "This is an OniNix computer. Before you change the system or use the notes vault, read ${system}/system.md. It is managed by the system and updated with OniNix.";
   job = name: description: command: {
     inherit description;
-    after = [ "oninix-agents-seed.service" ];
-    wants = [ "oninix-agents-seed.service" ];
     serviceConfig = {
       Type = "oneshot";
       ExecStart = "${fleetwright}/bin/${command}";
       UMask = "0077";
-      TimeoutStartSec = "20min";
+      TimeoutStartSec = "10min";
       Nice = 10;
       IOSchedulingClass = "idle";
       StandardOutput = "journal";
@@ -54,15 +52,17 @@ in
     };
     instructions.enable = lib.mkOption {
       type = lib.types.bool;
-      default = agents.enable;
-      defaultText = lib.literalExpression "config.oninix.agents.enable";
+      default = false;
       description = ''
-        System-wide instruction files for coding agents. With this on, OniNix owns
+        System-wide instruction files for coding agents. Off by default, so that updating never takes over
+        machine-wide agent policy: the installer writes `oninix.agents.instructions.enable = true;` when you choose
+        the AI set, and anyone else turns it on with that line. With this on, OniNix owns
         /etc/claude-code/CLAUDE.md, the skills oninix-system-change and oninix-fleet-workflow under
         /etc/claude-code/.claude/skills and /etc/codex/skills, and /etc/codex/config.toml. A hand-made file at
         one of those paths is replaced at activation and is not restored when this is turned off.
         To keep your own, set this to false, or define the same environment.etc entry in settings.nix:
-        your definition wins over OniNix's. A developer_instructions value in a user's ~/.codex/config.toml
+        your definition wins over OniNix's. An override that supplies only `text` or `source` still gets mode
+        0444, so the file is installed as a read-only copy; set `mode` in your entry to change that. A developer_instructions value in a user's ~/.codex/config.toml
         replaces the OniNix pointer.
       '';
     };
@@ -102,6 +102,7 @@ in
           wantedBy = [ "default.target" ];
           serviceConfig = {
             Type = "oneshot";
+            TimeoutStartSec = "2min";
             ExecStart = "${tool}/bin/oninix-agents seed";
             RemainAfterExit = true;
           };
