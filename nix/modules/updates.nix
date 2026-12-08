@@ -3,7 +3,7 @@ let
   share = pkgs.callPackage ../pkgs/share.nix { inherit (config.oninix.desktop) monoIcons; };
 in
 lib.mkIf config.oninix.enable {
-  systemd.tmpfiles.rules = [ "d /run/oninix 0755 root root -" ];
+  systemd.tmpfiles.rules = [ "d /run/oninix 0755 root root -" "d /var/lib/oninix 0755 root root -" ];
 
   systemd.services.oninix-migrate = {
     description = "Run OniNix system state migrations";
