@@ -516,6 +516,11 @@ class WorkerTests(SystemCase):
             system.sync_store()
         self.assertEqual(syncfs.call_count, 2)
 
+    def test_without_syncfs_the_whole_system_is_synced(self):
+        with patch.object(system.os, 'syncfs', None, create=True), patch.object(system.os, 'sync') as everything:
+            system.sync_store()
+        everything.assert_called_once()
+
     def test_a_lost_target_is_named_and_the_repair_command_is_printed(self):
         self.interrupt()
         shutil.rmtree(self.new)

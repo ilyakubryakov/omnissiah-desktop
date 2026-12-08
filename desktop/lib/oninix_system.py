@@ -472,16 +472,16 @@ def run_tool(name, *args):
         raise ToolError(f'{name} failed (exit {result.returncode})' + (': ' + ' | '.join(lines) if lines else ''))
 
 def sync_store():
+    if getattr(os, 'syncfs', None) is None:
+        os.sync()
+        return
     for path in (STORE, STORE.parent / 'var'):
         try:
             fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
         except OSError:
             continue
         try:
-            if hasattr(os, 'syncfs'):
-                os.syncfs(fd)
-            else:
-                subprocess.run([tool('sync'), '-f', str(path)], check=True, stdin=subprocess.DEVNULL)
+            os.syncfs(fd)
         finally:
             os.close(fd)
 
