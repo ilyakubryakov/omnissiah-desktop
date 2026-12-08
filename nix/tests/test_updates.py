@@ -625,20 +625,38 @@ class WorkerTests(SystemCase):
             self.apply(kind, proposal, **options)
         self.die_before = None
 
-    def test_keep_and_archive_say_when_etc_nixos_and_the_running_system_disagree(self):
-        for action in ('keep', 'archive'):
+    def test_keep_refuses_while_etc_nixos_disagrees_and_the_other_actions_say_what_they_did(self):
+        for action, code in (('keep', system.KEEP_EXIT), ('keep-anyway', 0), ('archive', 0)):
             with self.subTest(action):
                 self.interrupt_before_switch()
                 self.assertEqual((self.flake / 'settings.nix').read_text(), 'after')
                 self.assertEqual(self.profile.resolve(), self.old)
-                self.assertEqual(self.recover(action), 0)
+                self.assertEqual(self.recover(action), code)
                 if action == 'keep':
                     self.assertIn('already holds the new version', self.err)
+                    self.assertIn('Restore the old files first', self.err)
+                    self.assertEqual(self.unfinished(), 'interrupted')
+                    self.assertEqual(self.recover('restore'), 0)
+                elif action == 'keep-anyway':
+                    self.assertIn('left as it is', self.err)
                     self.assertIn('apply-system', self.err)
-                    self.assertIn('restore', self.err)
                 self.assertEqual(self.unfinished(), 'none')
                 (self.flake / 'settings.nix').write_text('before')
                 shutil.rmtree(self.root / 'var')
+
+    def test_the_interactive_menu_offers_restore_before_closing_a_record_that_disagrees(self):
+        self.interrupt_before_switch()
+        answers = iter(['k', 's'])
+        launches = []
+
+        def launch(args, data=None):
+            launches.append(args[2])
+            return (system.KEEP_EXIT if args[2] == 'keep' else 0), None
+
+        with patch.object(system, 'launch', side_effect=launch), patch.object(system.sys.stdin, 'isatty', return_value=True), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(system.recover_interactive(ask=lambda prompt: next(answers)), 'restore')
+        self.assertEqual(launches, ['keep', 'restore'])
 
     def test_restore_puts_the_files_back_without_touching_the_system(self):
         self.interrupt_before_switch()
@@ -647,13 +665,16 @@ class WorkerTests(SystemCase):
         self.assertEqual(stat.S_IMODE((self.flake / 'settings.nix').stat().st_mode), 0o600)
         self.assertEqual(self.calls, ['new'])
         self.assertEqual(self.journal()['resolution'], 'kept')
-        self.assertIn('running system', self.err)
+        self.assertIn('Restored: settings.nix.', self.err)
+        self.assertIn('running system was not touched', self.err)
+        self.assertNotIn('match', self.err)
 
     def test_restore_leaves_an_edited_file(self):
         self.interrupt_before_switch()
         (self.flake / 'settings.nix').write_text('mine')
         self.assertEqual(self.recover('restore'), 0)
         self.assertEqual((self.flake / 'settings.nix').read_text(), 'mine')
+        self.assertIn('Restored: nothing.', self.err)
         self.assertIn('edited since', self.err)
 
     def test_the_boundary_check_catches_edits_during_journal_publication_and_a_swapped_profile_target(self):
@@ -867,6 +888,67 @@ class WorkerTests(SystemCase):
         self.assertEqual(list((self.root / 'gcroots').glob('pending-*')).__len__(), 2)
         self.assertEqual(self.recover('restore'), 0)
         self.assertEqual((self.flake / 'settings.nix').read_text(), 'before')
+
+    def test_the_archive_token_is_revalidated_right_before_the_rename(self):
+        self.assertEqual(self.apply(), 0)
+        self.journal_path().write_text('{')
+        tokens = iter([('unknown', None, 'unknown-1-2-3-4'), ('unknown', None, 'unknown-1-2-3-5')])
+        with patch.object(system, 'load_journal_token', side_effect=lambda fd: next(tokens)):
+            self.assertEqual(self.recover('archive', 'unknown-1-2-3-4'), system.RECOVER_EXIT)
+        self.assertTrue(self.journal_path().exists())
+
+    def test_the_token_comes_from_the_object_that_was_classified(self):
+        self.assertEqual(self.apply(), 0)
+        self.journal_path().write_text('{')
+        state, record, token = system.describe_journal()
+        info = self.journal_path().stat()
+        self.assertEqual(token, system.token_of(info))
+
+    def test_a_backward_clock_cannot_stop_the_record_from_closing(self):
+        with patch.object(system.time, 'time', side_effect=lambda: 1000.0 if system.time.time.call_count > 3 else 5e8):
+            pass
+        record = self.good_journal()
+        late = dict(record, finished=None, resolution=None, started=record['started'] + 100000)
+        with patch.object(system.time, 'time', return_value=record['started']):
+            fd = system.open_state()
+            try:
+                system.close_record(fd, late, 'done')
+            finally:
+                os.close(fd)
+        self.assertGreaterEqual(self.journal()['finished'], self.journal()['started'])
+        self.assertTrue(system.valid_journal(self.journal()))
+
+    def test_a_failure_to_close_the_record_after_a_successful_switch_is_not_reported_as_nothing_changed(self):
+        original = system.close_record
+        calls = []
+
+        def failing(*args):
+            calls.append(1)
+            raise OSError(errno.EIO, 'injected')
+
+        with patch.object(system, 'close_record', side_effect=failing):
+            self.assertEqual(self.apply(), system.RECOVER_EXIT)
+        self.assertIn('new system is active', self.err)
+        self.assertIn('could not be closed', self.err)
+        self.assertNotIn('Nothing was switched', self.err)
+        self.assertEqual(self.profile.resolve(), self.new)
+
+    def test_the_gc_root_parent_is_synced_when_it_is_first_created(self):
+        synced = []
+        with patch.object(system, 'sync_path', side_effect=lambda path: synced.append(Path(path))):
+            system.pin(**{'pending-target': self.new})
+        self.assertIn(self.root, synced)
+        self.assertIn(self.root / 'gcroots', synced)
+
+    def test_only_the_workers_own_temporary_names_are_excluded(self):
+        (self.flake / '.settings.nix.0123abcd.oninix-new').write_text('leftover')
+        (self.flake / 'keep.oninix-new').write_text('mine')
+        (self.flake / 'sub').mkdir()
+        (self.flake / 'sub/.settings.nix.0123abcd.oninix-new').write_text('nested')
+        names = {item[0] for item in system.read_tree(os.open(self.flake, os.O_RDONLY), False)}
+        self.assertNotIn('.settings.nix.0123abcd.oninix-new', names)
+        self.assertIn('keep.oninix-new', names)
+        self.assertIn('sub/.settings.nix.0123abcd.oninix-new', names)
 
     def test_a_still_loaded_activation_unit_delays_automatic_go_back(self):
         self.fail_on = 'new'
@@ -1217,10 +1299,63 @@ class MaintenanceTests(SystemCase):
         with self.assertRaises(KeyboardInterrupt):
             self.apply('update', candidate, who='update')
         self.die_before = None
-        self.assertEqual(self.recover('keep'), 0)
+        self.assertEqual(self.recover('keep-anyway'), 0)
         self.upstream = 'b' * 40
         self.update(expect='b' * 40, assume_yes=True)
         self.assertEqual(self.sent[0][0], 'update')
+
+    def test_source_identity_prefers_content_hashes_and_names_the_unknown_case(self):
+        base = {'rev': 'a' * 40, 'narHash': 'sha256-x'}
+        write = lambda **fields: (self.old / 'etc/oninix/release.json').write_text(json.dumps({'releases': RELEASES['releases'], **fields}))
+        for root in (self.old,):
+            pass
+        self.point(self.old, 7)
+        write(revision='a' * 40, narHash='sha256-x')
+        self.assertEqual(system.source_state(base), 'applied')
+        write(revision='a' * 40, narHash='sha256-other')
+        self.assertEqual(system.source_state(base), 'pending')
+        write(revision='b' * 40, narHash='sha256-x')
+        self.assertEqual(system.source_state(base), 'applied')
+        write(revision='a' * 40)
+        self.assertEqual(system.source_state(base), 'applied')
+        write()
+        self.assertEqual(system.source_state(base), 'pending')
+        self.assertEqual(system.source_state({'type': 'path', 'path': './vendor'}), 'unknown')
+
+    def test_an_unidentifiable_input_is_rebuilt_to_be_sure_not_called_current(self):
+        lock = json.loads((self.flake / 'flake.lock').read_text())
+        lock['nodes']['oninix']['locked'] = {'type': 'path', 'path': './vendor', 'lastModified': 1}
+        (self.flake / 'flake.lock').write_text(json.dumps(lock))
+        self.upstream = 'a' * 40
+        with patch.object(maintenance, 'changed', return_value=False), patch.object(maintenance, 'revision', return_value='x'), \
+                patch.object(maintenance, 'oninix_input', return_value={'locked': lock['nodes']['oninix']['locked']}), \
+                patch.object(maintenance.sys.stdin, 'isatty', return_value=True), patch('builtins.input', return_value='y'):
+            output = self.update()
+        self.assertIn('cannot tell', output)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_different_configuration_is_applied_even_when_the_release_is_installed(self):
+        lock_file(self.flake / 'flake.lock', 'b' * 40)
+        self.assertEqual(self.apply(number=7), 0)
+        self.upstream = 'b' * 40
+        self.assertEqual(system.configuration_state(self.flake), 'same')
+        output = self.update()
+        self.assertIn('already at the newest', output)
+        self.assertIn('/etc/nixos matches the running system', output)
+        (self.flake / 'settings.nix').write_text('changed by hand or an interrupted spirit run')
+        self.assertEqual(system.configuration_state(self.flake), 'differs')
+        with patch.object(maintenance.sys.stdin, 'isatty', return_value=True), patch('builtins.input', return_value='y'):
+            output = self.update()
+        self.assertIn('differs from what the running system was built from', output)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_configuration_state_is_unknown_without_a_record_and_a_go_back_forgets_it(self):
+        self.assertEqual(system.configuration_state(self.flake), 'unknown')
+        self.assertEqual(self.apply(), 0)
+        self.point(self.new, 8)
+        self.assertEqual(system.configuration_state(self.flake), 'same')
+        system.forget_applied()
+        self.assertEqual(system.configuration_state(self.flake), 'unknown')
 
     def test_busy_and_failed_workers_are_reported(self):
         self.code = system.BUSY_EXIT
@@ -1431,6 +1566,17 @@ class LayerTests(SystemCase):
         self.assertFalse(any('/run/current-system' in part for part in seen[0]))
         with patch.object(system.shutil, 'which', return_value=None):
             self.assertEqual(system.layer_nix(), '/nix/var/nix/profiles/default/bin/nix')
+
+    def test_the_profile_directory_and_store_are_synced_before_the_layer_journal_goes(self):
+        profile = self.layer / 'profile'
+        system.layer_begin(profile, 'oninix-maintenance', self.flake / 'flake.lock', b'x')
+        order = []
+        with patch.object(system, 'sync_path', side_effect=lambda path: order.append(('dir', Path(path)))), \
+                patch.object(system, 'sync_store', side_effect=lambda: order.append(('store', None))):
+            system.layer_end(profile)
+        self.assertEqual(order[0], ('dir', self.layer))
+        self.assertEqual(order[1], ('store', None))
+        self.assertFalse(self.journal_exists())
 
     def test_a_layer_edit_made_during_the_upgrade_is_not_overwritten_by_the_rollback(self):
         original = self.fake_run
