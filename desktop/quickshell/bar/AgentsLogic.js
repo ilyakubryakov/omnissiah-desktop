@@ -19,9 +19,9 @@ function readStatus(text) {
 function readHarness(text) {
     try {
         const data = JSON.parse(text)
-        const flags = ["installed", "references", "instructions", "notesExist", "configInvalid"]
+        const flags = ["installed", "references", "claude", "codex", "notesExist", "configInvalid"]
         if (!flags.every(key => typeof data[key] === "boolean") || typeof data.notes !== "string") return null
-        return {installed: data.installed, references: data.references, instructions: data.instructions,
+        return {installed: data.installed, references: data.references, claude: data.claude, codex: data.codex,
                 notes: data.notes, notesExist: data.notesExist, configInvalid: data.configInvalid}
     } catch (_) { return null }
 }
@@ -31,9 +31,9 @@ function harnessNotes(harness) {
     return harness.notesExist ? harness.notes : harness.notes + " (not created yet)"
 }
 
-function harnessInstructions(harness) {
-    if (harness.instructions) return "Installed for Claude Code and Codex"
-    return harness.installed ? "Off. Add oninix.agents.instructions.enable = true; to settings.nix to turn them on" : "Off"
+function harnessInstructions(harness, cli) {
+    if (harness[cli]) return "Installed"
+    return harness.installed ? "Off. Set oninix.agents.instructions.enable to true in settings.nix" : "Off"
 }
 
 function harnessReferences(harness) {
