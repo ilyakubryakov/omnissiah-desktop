@@ -9,6 +9,7 @@ in
     ./desktop.nix
     ./hardware.nix
     ./features.nix
+    ./release.nix
     ./updates.nix
     ./maintenance.nix
     ./backup.nix

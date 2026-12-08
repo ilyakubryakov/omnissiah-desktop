@@ -1,0 +1,26 @@
+from pathlib import Path
+import re
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+CARD = (ROOT / "bar" / "UpdatesCard.qml").read_text()
+DATA = (ROOT / "shared" / "UpdatesData.qml").read_text()
+
+
+class UpdatesCardTests(unittest.TestCase):
+    def test_update_button_starts_the_update_itself(self):
+        button = re.search(r"UiButton\s*\{(?:(?!UiButton\s*\{).)*?text:\s*root\.updates\.sessionOpen.*?\n    \}", CARD, re.S)
+        self.assertIsNotNone(button)
+        self.assertRegex(button[0], r"onClicked:\s*\{[^}]*root\.updates\.launch\(\)")
+
+    def test_launch_runs_the_maintenance_helper(self):
+        self.assertRegex(DATA, r'launchProcess\.command\s*=\s*\[helper,\s*"launch"')
+        self.assertRegex(DATA, r"function launch\(\)")
+
+    def test_notes_sit_inside_a_scrolling_area(self):
+        match = re.search(r"Flickable\s*\{[^{}]*releaseNotes[^{}]*\{?.*?id:\s*notes", CARD, re.S)
+        self.assertIsNotNone(match)
+
+
+if __name__ == "__main__":
+    unittest.main()

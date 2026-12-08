@@ -9,6 +9,8 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+import oninix_migrate
+import oninix_system
 from oninix_health import CACHE, command, coredumps, crash_name, event_time_us, failed_units, report, tooling_crash
 from oninix_shell import state
 from oninix_files import atomic_write as atomic
@@ -110,6 +112,17 @@ def backups():
                 warnings.append(f'{label} last succeeded over {days} days ago')
     return ('warn', '. '.join(warnings)) if warnings else ('ok', 'Backup and restore test are on schedule')
 
+def updates():
+    note = oninix_system.unfinished_text()
+    if note:
+        return 'warn', note
+    failed = oninix_migrate.failures()
+    if failed:
+        scope, entry = failed[0]
+        return 'warn', (f'The {scope} migration {entry.get("id")} ({entry.get("name")}) failed: {entry.get("error")}. '
+                        'It runs again at the next boot or login.')
+    return 'ok', 'No interrupted update and no failed migration'
+
 def system_state():
     booted, active = (Path(f'/run/{kind}-system/kernel') for kind in ('booted', 'current'))
     if not active.exists():
@@ -180,7 +193,7 @@ def main():
     available, crashes = coredumps()
     checks = [('Units', units), ('Storage', storage), ('Disks', disks), ('Kernel', kernel),
               ('Crashes', lambda: crash_summary(available, crashes)), ('Backups', backups),
-              ('Reboot', system_state)]
+              ('Updates', updates), ('Reboot', system_state)]
     results = []
     now = int(time.time())
     for name, check in checks:

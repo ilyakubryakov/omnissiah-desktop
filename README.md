@@ -219,7 +219,26 @@ To remove the layer, sign out and run `./oninix-install uninstall` from the clon
 
 ## Updates and going back
 
-The panel checks the OniNix input about once a day. **Update** opens a terminal to update that input and rebuild. If a rebuild changes the system, the previous generation remains in GRUB until you remove it.
+I ship OniNix in releases, about every two weeks, with a hotfix in between when something is broken. The `main` branch moves only when I cut a release; the daily work happens in the `next` branch. So when the panel says an update is waiting, it is a new release. `cat /etc/os-release` shows which one I run (`ONINIX_VERSION`), and so does the Updates card in the panel.
+
+The panel checks the OniNix input about once a day. When a newer release is out, the card shows `OniNix 0.4 → 0.5` and a few plain lines about what changed. **Update** opens a terminal that prints the same lines and asks before it builds anything. It builds exactly the revision I just showed. If `main` moved while the terminal was open, it tells me and asks again instead of building something else. A system installed before release numbers existed shows up as `0.3 or earlier`. The terminal update, the machine spirit and the layer update share one lock. A second one stops at once and says who holds it.
+
+To go back, I pick an older generation in GRUB, or I run `sudo nix-env --profile /nix/var/nix/profiles/system --switch-generation N` and then `sudo /nix/var/nix/profiles/system/bin/switch-to-configuration switch` for generation N. A generation brings back the system and its configuration. It does not bring back what lives outside the system: my home folder, `/var/lib` data, settings written by a newer desktop, or database changes made by a program. OniNix keeps its own state changes small and recorded: `/var/lib/oninix/schema.json` and `~/.local/state/oninix/schema.json` list the migrations that already ran. They run once, in order, after an update or at login, and never block either. If one fails, `oninix-doctor` says so and it runs again next time. The previous generation stays in GRUB until you remove it. If a switch is interrupted or fails, `oninix-doctor`, the panel and the next update report it first. `sudo oninix-maintenance recover` shows the record, with its id, and offers six actions. Each one acts only on the record I was shown.
+
+- **retry**: switch to the system that was recorded. It only runs if `/etc/nixos` is still exactly what that system was built from.
+- **rebuild**: build the recorded change again, for example after a power cut lost the build, and switch only if the result is exactly the recorded system.
+- **back**: select the generation that ran before, the same one and not a copy, and put the old `flake.lock` or `settings.nix` back only if I have not touched that file since. Otherwise it leaves my file and says so.
+- **restore**: put the old `flake.lock` or `settings.nix` back, with the same guard, and do not touch the running system.
+- **keep**: close the record and change nothing else. If `/etc/nixos` already holds the new file while the running system is the old one, it says so. The next `sudo oninix-maintenance apply-system` then does the real work and applies what `/etc/nixos` says, because "already up to date" is decided from the running system and not from the lock file.
+- **archive**: set the record and its saved files aside together under a new name in `/var/lib/oninix`. Nothing is deleted and nothing else is changed.
+
+Both the old and the new system stay protected from garbage collection until the record is closed. If the old generation is already gone, I choose keep or restore. A change runs as one systemd unit, `oninix-system-apply`, so a second change cannot start while it is running, even if the terminal that started it is closed.
+
+Booting an older entry from GRUB, or switching generations by hand, only changes the running system and the profile. It does not restore `/etc/nixos`. After that I either update again, which applies what `/etc/nixos` says, or I put the files back myself from the saved copies, or with the restore action while the record is still open.
+
+If I booted an older entry from GRUB, the system profile and the running system differ and an update stops with an explanation. Either I reboot into the newest generation, or I run `sudo nix-env --profile /nix/var/nix/profiles/system --switch-generation N` for the generation I am running (the message names N), and then update.
+
+I can follow `next` instead of releases. In `/etc/nixos/flake.nix` I change the input to `inputs.oninix.url = "github:ilyakubryakov/omnissiah-desktop/next";` and update. Fair warning: `next` is where I work. It can be half finished or broken for a day, and the panel will offer a new revision whenever I push one. Going back to `main` is the same edit in reverse. Installs that point at the old `oninix` branch keep working.
 
 I use `oninix-doctor` to check failed services, disk health, crashes and backups. It leaves out crashes of headless browsers that agents use for screenshots and of programs built in `/tmp`, and `oninix-doctor --ack-crashes` marks what I've already looked at. `oninix-doctor --events` shows the last day of activity, and `/var/lib/oninix-maintenance/last-rebuild.txt` shows the package changes from my last switch.
 

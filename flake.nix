@@ -59,9 +59,25 @@
       systemCatchUp = config: firstWord config.systemd.services.oninix-game-catch-up.serviceConfig.ExecStart;
       catchUp = config: firstWord config.systemd.user.services.oninix-game-catch-up.serviceConfig.ExecStart;
       hasUnit = config: kind: name: builtins.hasAttr name config.systemd.user.${kind};
+      releases = (builtins.fromJSON (builtins.readFile ./nix/release.json)).releases;
+      evaluateSettings = file: (lib.nixosSystem {
+        inherit system;
+        modules = [
+          self.nixosModules.default
+          {
+            fileSystems."/" = { device = "/dev/disk/by-label/nixos"; fsType = "ext4"; };
+            boot.loader.grub.devices = [ "nodev" ];
+          }
+          file
+        ];
+      }).config.system.build.toplevel.drvPath;
+      demoConfig = self.nixosConfigurations.demo.config;
     in
     {
-      nixosModules.default = import ./nix/modules;
+      nixosModules.default = {
+        imports = [ ./nix/modules ];
+        oninix.sourceRevision = lib.mkDefault (self.rev or self.dirtyRev or self.narHash or "");
+      };
       nixosModules.oninix = self.nixosModules.default;
 
       templates.default = {
@@ -185,6 +201,20 @@
           assert gamingTitlebars.oninix.titlebars.x11MoveResizePatch;
           assert builtins.elem ./nix/pkgs/hyprland-x11-moveresize.patch patchedHyprland.patches;
           pkgs.writeText "oninix-gaming-titlebars-evaluated" (builtins.unsafeDiscardStringContext patchedHyprland.drvPath);
+        legacy-settings =
+          pkgs.writeText "oninix-legacy-settings-evaluated" (builtins.unsafeDiscardStringContext
+            (lib.concatMapStringsSep "\n" evaluateSettings [ ./nix/tests/settings-v0.3.nix ./nix/template/settings.nix ]));
+        release =
+          assert demoConfig.oninix.release.version == (builtins.head releases).version;
+          assert lib.hasInfix ''ONINIX_VERSION="${demoConfig.oninix.release.version}"'' demoConfig.environment.etc."os-release".text;
+          assert (builtins.fromJSON demoConfig.environment.etc."oninix/release.json".text).releases == releases;
+          assert demoConfig.systemd.services.oninix-migrate.serviceConfig.Type == "exec";
+          assert demoConfig.systemd.services.oninix-migrate.serviceConfig.RuntimeMaxSec == "330s";
+          assert demoConfig.systemd.services.oninix-migrate.serviceConfig.Restart == "on-failure";
+          assert demoConfig.systemd.services.oninix-migrate.serviceConfig.SuccessExitStatus == "0 1";
+          assert demoConfig.systemd.user.services.oninix-migrate.serviceConfig.Type == "exec";
+          assert demoConfig.systemd.user.services.oninix-migrate.serviceConfig.RuntimeMaxSec == "330s";
+          pkgs.writeText "oninix-release-evaluated" demoConfig.oninix.release.version;
       };
     };
 }

@@ -34,6 +34,9 @@ ColumnLayout {
         : level === "available" ? "No rush. You will be told when it is time to update."
         : "Checked daily. Nothing installs until you start an update."
 
+    readonly property string releaseLine: updates.release.headline || ""
+    readonly property var releaseNotes: level === "due" || level === "available" ? (updates.release.lines || []) : []
+
     function shortRef(value) { return /^[0-9a-f]{40}$/.test(value || "") ? value.slice(0, 7) : value || "" }
 
     component Divider: Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Colors.selection }
@@ -74,7 +77,26 @@ ColumnLayout {
         ColumnLayout {
             Layout.fillWidth: true; spacing: Shared.DesktopStyle.gapHair
             UiLabel { Layout.fillWidth: true; text: root.headline; color: root.tone; wrapMode: Text.Wrap; font.pixelSize: Shared.DesktopStyle.px(15); font.weight: Font.DemiBold }
+            Note { text: root.releaseLine; color: Colors.foreground }
             Note { text: root.subline; color: Colors.muted }
+            Note { text: root.updates.maintenance.unfinishedText || ""; color: Colors.statusWarning }
+        }
+    }
+
+    Flickable {
+        visible: root.releaseNotes.length > 0
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.min(notes.implicitHeight, root.maxHeight / 3)
+        contentWidth: width; contentHeight: notes.implicitHeight
+        clip: true; boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar {}
+        ColumnLayout {
+            id: notes
+            width: parent.width; spacing: Shared.DesktopStyle.space1
+            Repeater {
+                model: root.releaseNotes
+                Note { required property string modelData; text: "\u2022  " + modelData; color: Colors.muted }
+            }
         }
     }
 
@@ -85,7 +107,7 @@ ColumnLayout {
         glyph: "\u{F06B0}"
         text: root.updates.sessionOpen ? "Update session open" : root.layerMode ? "Update OniNix layer" : "Update OniNix"
         enabled: !root.busy
-        onClicked: root.updateRequested()
+        onClicked: { root.updates.launch(); root.updateRequested() }
     }
 
     Flickable {

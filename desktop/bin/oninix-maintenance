@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
+import argparse
 import fcntl
+import hashlib
 import json
 import os
 import shutil
@@ -11,6 +13,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+import oninix_release as release
+import oninix_system as system
 from oninix_files import atomic_write as atomic, read_json, write_json
 from oninix_notify import send
 
@@ -20,7 +24,7 @@ UPSTREAM = os.environ.get('ONINIX_UPSTREAM')
 STATE = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'oninix'
 CHECK = STATE / 'updates-check.json'
 SESSION = STATE / 'update-session.json'
-SYSTEM_PROFILE = Path('/nix/var/nix/profiles/system')
+WORK_DIR = Path(os.environ.get('ONINIX_UPDATE_WORK', '/run'))
 DAY = 24 * 60 * 60
 DUE_AGE_DAYS = 14
 RENOTIFY = 3 * DAY
@@ -78,6 +82,53 @@ def changed(locked, latest):
             return False
     return bool(revision(latest)) and revision(locked) != revision(latest)
 
+def flake_ref(locked):
+    kind = locked['type']
+    extra = '&narHash=' if kind == 'git' else '?narHash='
+    pin = extra + locked['narHash'] if locked.get('narHash') else ''
+    if kind == 'github':
+        return f"github:{locked['owner']}/{locked['repo']}/{locked['rev']}{pin}"
+    if kind == 'git':
+        return 'git+' + locked['url'] + '?rev=' + locked['rev'] + pin
+    if kind == 'path':
+        return 'path:' + locked['path'] + pin
+    raise ValueError('Unsupported update source')
+
+def source_releases(locked, offline=False):
+    try:
+        args = ['nix', 'flake', 'metadata', '--json', *(['--offline'] if offline else []), flake_ref(locked)]
+        result = subprocess.run(args, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        result.check_returncode()
+        data = json.loads(result.stdout)
+        if locked.get('narHash') and data.get('locked', {}).get('narHash') != locked['narHash']:
+            return None
+        return release.load_source(data['path'])
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        return None
+
+def installed_releases(locked):
+    return release.installed_releases(Path(os.environ.get('ONINIX_RELEASE_FILE', release.ETC_RELEASE))) \
+        or source_releases(locked, offline=True)
+
+def describe_release(locked, latest, newer):
+    installed_all = installed_releases(locked)
+    installed = release.newest(installed_all)
+    installed_version = installed['version'] if installed else None
+    candidate = None
+    candidate_all = None
+    if newer:
+        candidate_all = source_releases(latest)
+        candidate = release.newest(candidate_all)
+    candidate_version = candidate['version'] if candidate else None
+    value = {'installed': installed_version, 'installedDate': installed['date'] if installed else None,
+             'candidate': candidate_version, 'candidateDate': candidate['date'] if candidate else None,
+             'lines': release.lines_since(candidate_all, installed_version) if newer else []}
+    if newer:
+        value['headline'] = release.headline(installed_version, candidate_version, revision(locked), revision(latest))
+    else:
+        value['headline'] = 'OniNix ' + (installed_version or release.LEGACY)
+    return value
+
 def assess(item, now):
     if item['status'] == 'unknown':
         return {'level': 'error', 'count': 0, 'reasons': [], 'summary': item['detail'],
@@ -105,10 +156,13 @@ def check():
             latest = upstream(node)
             candidate = revision(latest)
             newer = changed(locked, latest)
-            item = {'name': 'OniNix', 'kind': 'release', 'status': 'available' if newer else 'current',
-                    'current': current[:12], 'latest': candidate[:12],
-                    'lockedAt': locked.get('lastModified') or None,
-                    'detail': current[:12] + (' → ' + candidate[:12] if newer else ' · No newer release')}
+            unapplied = not newer and not LAYER_PROFILE and not system.applied_here(locked)
+            info = describe_release(locked, latest, newer)
+            item = {'name': 'OniNix', 'kind': 'release', 'status': 'available' if newer or unapplied else 'current',
+                    'current': current[:12], 'latest': candidate[:12], 'latestRev': candidate,
+                    'lockedAt': locked.get('lastModified') or None, 'release': info,
+                    'detail': info['headline'] + (' · No newer release' if not newer and not unapplied else
+                                                  ' · The running system was not built from this release' if unapplied else '')}
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
             item = {'name': 'OniNix', 'kind': 'error', 'status': 'unknown',
                     'detail': 'Could not check the OniNix input. Check the machine flake, network and repository access.'}
@@ -128,7 +182,15 @@ def session_open():
         return False
 
 def status():
-    return {'sessionOpen': session_open(), 'checkRunning': False}
+    unfinished = (system.read_status() or {}).get('unfinished', 'none')
+    return {'sessionOpen': session_open(), 'checkRunning': False, 'unfinished': unfinished,
+            'unfinishedText': system.unfinished_text() or ''}
+
+def expected_revision():
+    for item in read_json(CHECK, {}).get('items', []):
+        if item.get('kind') == 'release' and item.get('status') == 'available':
+            return item.get('latestRev') or ''
+    return ''
 
 def launch():
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -140,64 +202,172 @@ def launch():
         if not terminal:
             return {'error': 'kitty is not installed'}
         script = (
-            'if sudo "$2" apply-system "$1"; then '
+            'if sudo "$2" apply-system "$1" ${3:+--expect "$3"}; then '
             'oninix-maintenance check >/dev/null; fi; '
             'read -r -p "Press Enter to close" _'
         )
         if LAYER_PROFILE:
-            script = ('oninix-maintenance apply-layer && oninix-maintenance check >/dev/null; '
+            script = ('oninix-maintenance apply-layer ${3:+--expect "$3"} && oninix-maintenance check >/dev/null; '
                       'read -r -p "Press Enter to close" _')
         process = subprocess.Popen(['systemd-run', '--user', '--scope', '--quiet', '--collect',
                                     '--unit=oninix-update', '--', terminal,
                                     '--class', 'oninix-update', '--title', 'OniNix update',
-                                    'bash', '-c', script, '_', str(FLAKE), str(Path(__file__).resolve())],
+                                    'bash', '-c', script, '_', str(FLAKE), str(Path(__file__).resolve()),
+                                    expected_revision()],
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                    start_new_session=True)
         write_json(SESSION, {'pid': process.pid, 'startedAt': time.time()})
         return {}
 
-def apply_system(flake):
+def plan_update(locked, candidate_file):
+    latest = oninix_input(candidate_file)['locked']
+    newer = changed(locked, latest)
+    info = describe_release(locked, latest, newer)
+    return {'newer': newer, 'latest': revision(latest), 'current': revision(locked), 'info': info}
+
+def show_plan(plan):
+    info = plan['info']
+    print(info['headline'], flush=True)
+    for line in info['lines']:
+        print('  - ' + line, flush=True)
+
+def confirm_plan(plan, expect, assume_yes):
+    if expect and expect != plan['latest']:
+        print(f'The upstream release changed since the last check (it showed {expect[:12]}, it is now {plan["latest"][:12]}).',
+              flush=True)
+        if assume_yes:
+            raise RuntimeError('Run the update again to review the new release.')
+    if assume_yes:
+        if not expect:
+            raise RuntimeError('--yes needs --expect with the revision you reviewed.')
+        return True
+    if not sys.stdin.isatty():
+        raise RuntimeError('Run the update from a terminal to confirm it.')
+    answer = input('Build and switch to this release? [y/N] ')
+    return answer.strip().lower() in ('y', 'yes')
+
+def pending_recovery():
+    return system.recover_interactive() is not None
+
+def apply_system(flake, expect=None, assume_yes=False):
     if os.geteuid() != 0:
         raise RuntimeError('Run sudo oninix-maintenance apply-system to update the system.')
+    if flake != system.FLAKE_DIR:
+        raise RuntimeError(f'The system is updated from {system.FLAKE_DIR} only.')
+    if pending_recovery():
+        return
+    problem = system.mismatch_text()
+    if problem:
+        raise RuntimeError(problem)
     file = flake / 'flake.lock'
-    with Path('/run/oninix-system-update.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        previous = SYSTEM_PROFILE.resolve(strict=True)
-        old = file.read_bytes()
-        mode = stat.S_IMODE(file.stat().st_mode)
-        with tempfile.TemporaryDirectory(prefix='oninix-update-', dir='/run') as directory:
-            work = Path(directory)
-            candidate = work / 'flake.lock'
-            result = work / 'system'
-            print(f'Resolving the OniNix input in {flake}', flush=True)
-            resolve_online([*resolve_input(flake, candidate), '--refresh'], report=True)
-            print('Building the OniNix system', flush=True)
-            target = f'path:{flake}#nixosConfigurations.oninix.config.system.build.toplevel'
-            subprocess.run(['nix', 'build', '--reference-lock-file', str(candidate),
-                            '--no-update-lock-file', '--out-link', str(result), target], check=True)
-            if file.read_bytes() != old or SYSTEM_PROFILE.resolve(strict=True) != previous:
-                raise RuntimeError('The system configuration changed during the update. Run the update again.')
-            updated = candidate.read_bytes()
-            if updated != old:
-                atomic(file, updated, mode=mode)
-            try:
-                subprocess.run(['nixos-rebuild', 'switch', '--store-path', str(result.resolve(strict=True))], check=True)
-            except (OSError, subprocess.SubprocessError):
-                if updated != old and SYSTEM_PROFILE.resolve(strict=True) == previous and file.read_bytes() == updated:
-                    atomic(file, old, mode=mode)
-                raise
+    digest, number = system.tree_digest(flake), system.generation()
+    with tempfile.TemporaryDirectory(prefix='oninix-update-', dir=WORK_DIR) as directory:
+        candidate = Path(directory) / 'flake.lock'
+        print(f'Resolving the OniNix input in {flake}', flush=True)
+        resolve_online([*resolve_input(flake, candidate), '--refresh'], report=True)
+        planned = candidate.read_bytes()
+        locked = oninix_input(file)['locked']
+        plan = plan_update(locked, candidate)
+    show_plan(plan)
+    if not plan['newer']:
+        if system.applied_here(locked):
+            print('OniNix is already at the newest release.')
+            return
+        print('The running system was not built from the release that /etc/nixos locks. I will apply what /etc/nixos says.')
+    if not confirm_plan(plan, expect, assume_yes):
+        print('Nothing was changed.')
+        return
+    print('Building and switching the OniNix system', flush=True)
+    code, _ = system.run_change('update', 'update', planned, number, digest)
+    if code == system.BUSY_EXIT:
+        raise RuntimeError('Another system change is running. Wait for it to finish, then try again.')
+    if code:
+        raise RuntimeError(f'The update did not complete (exit {code}).')
     print('Done. Retained generations are available in the boot menu.')
 
-def apply_layer():
-    with Path(LAYER_PROFILE).with_name('lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+def recover_command():
+    if LAYER_PROFILE:
+        with system.Lock('oninix-maintenance', Path(LAYER_PROFILE).with_name('lock')):
+            system.layer_restore(LAYER_PROFILE)
+        return
+    if os.geteuid() != 0:
+        raise RuntimeError('Run sudo oninix-maintenance recover.')
+    if system.recover_interactive() is None:
+        print('There is no unfinished update.')
+
+def tree_digest(root):
+    digest = hashlib.sha256()
+    root = Path(root)
+    for path in sorted(root.rglob('*')):
+        relative = path.relative_to(root)
+        if relative.parts[0] in ('.git', 'result') or relative == Path('flake.lock'):
+            continue
+        digest.update(str(relative).encode() + b'\0')
+        if path.is_symlink():
+            digest.update(os.readlink(path).encode())
+        elif path.is_file():
+            digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+def profile_layer_paths():
+    data = json.loads(subprocess.check_output(['nix', 'profile', 'list', '--json', '--profile', LAYER_PROFILE],
+                                              text=True, stdin=subprocess.DEVNULL))
+    return data['elements']['layer']['storePaths']
+
+def apply_layer(expect=None, assume_yes=False):
+    with system.Lock('oninix-maintenance', Path(LAYER_PROFILE).with_name('lock')):
+        system.layer_check(LAYER_PROFILE)
         file = FLAKE / 'flake.lock'
         old = file.read_bytes()
-        try:
-            subprocess.run(['nix', 'flake', 'update', 'oninix', '--flake', f'path:{FLAKE}'], check=True)
-            subprocess.run(['nix', 'profile', 'upgrade', '--profile', LAYER_PROFILE, 'layer'], check=True)
-        except (OSError, subprocess.SubprocessError):
-            atomic(file, old)
-            raise
+        mode = stat.S_IMODE(file.stat().st_mode)
+        with tempfile.TemporaryDirectory(prefix='oninix-update-') as directory:
+            work = Path(directory)
+            candidate = work / 'flake.lock'
+            resolve_online([*resolve_input(FLAKE, candidate), '--refresh'], report=True)
+            planned = candidate.read_bytes()
+            plan = plan_update(oninix_input(file)['locked'], candidate)
+            show_plan(plan)
+            if not plan['newer']:
+                print('OniNix is already at the newest release.')
+                return
+            if not confirm_plan(plan, expect, assume_yes):
+                print('Nothing was changed.')
+                return
+            digest = tree_digest(FLAKE)
+            snapshot = work / 'flake'
+            shutil.copytree(FLAKE, snapshot, symlinks=True, ignore=shutil.ignore_patterns('.git', 'result'))
+            atomic(snapshot / 'flake.lock', planned, mode=mode)
+            built_link = work / 'layer'
+            print('Building the OniNix layer', flush=True)
+            subprocess.run(['nix', 'build', '--no-update-lock-file', '--out-link', str(built_link),
+                            f'path:{snapshot}#layer'], check=True)
+            built = str(built_link.resolve(strict=True))
+            if tree_digest(FLAKE) != digest or file.read_bytes() != old:
+                raise RuntimeError('The layer flake changed during the update. Run the update again.')
+            number = system.layer_generation(LAYER_PROFILE)
+            system.layer_begin(LAYER_PROFILE, 'oninix-maintenance', file, planned)
+            try:
+                with system.interrupts_as_errors():
+                    atomic(file, planned, mode=mode, fsync=True, fsync_parent=True)
+                    subprocess.run(['nix', 'profile', 'upgrade', '--no-update-lock-file', '--profile', LAYER_PROFILE, 'layer'],
+                                   check=True)
+                    if profile_layer_paths() != [built]:
+                        raise RuntimeError('The profile does not match the release that was reviewed.')
+            except BaseException:
+                edited = not system.layer_guarded_restore(file, planned, old)
+                try:
+                    if system.layer_generation(LAYER_PROFILE) != number:
+                        system.layer_rollback(LAYER_PROFILE, number)
+                    if edited:
+                        print('The flake lock was edited during the update, so I left it as it is.', file=sys.stderr, flush=True)
+                    elif file.read_bytes() != old:
+                        raise RuntimeError('The flake lock was not restored.')
+                    system.layer_end(LAYER_PROFILE)
+                except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                    print(f'THE PROFILE COULD NOT BE ROLLED BACK to generation {number}: {error}. '
+                          f'Run: oninix-maintenance recover', file=sys.stderr, flush=True)
+                raise
+            system.layer_end(LAYER_PROFILE)
         print('OniNix profile updated. Log out and in to reload the desktop.')
 
 def daily():
@@ -227,6 +397,14 @@ def daily():
         if result.returncode == 0:
             write_json(reminder, {'notifiedAt': time.time()})
 
+def apply_arguments(args, positional):
+    parser = argparse.ArgumentParser(prog='oninix-maintenance', add_help=False)
+    if positional:
+        parser.add_argument('flake', nargs='?')
+    parser.add_argument('--expect')
+    parser.add_argument('--yes', action='store_true')
+    return parser.parse_args(args)
+
 def main(args):
     if args == ['status']:
         print(json.dumps(status()))
@@ -234,17 +412,29 @@ def main(args):
         print(json.dumps(check()))
     elif args[:1] == ['launch']:
         print(json.dumps(launch()))
-    elif args[:1] == ['apply-system'] and len(args) <= 2 and not LAYER_PROFILE:
+    elif args[:1] == ['apply-system'] and not LAYER_PROFILE:
+        options = apply_arguments(args[1:], True)
         try:
-            apply_system(Path(args[1]).resolve() if len(args) == 2 else FLAKE.resolve())
+            apply_system(Path(options.flake).resolve() if options.flake else FLAKE.resolve(), options.expect, options.yes)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             raise SystemExit(f'OniNix update failed: {error}') from error
-    elif args == ['apply-layer'] and LAYER_PROFILE:
-        apply_layer()
+    elif args[:1] == ['apply-layer'] and LAYER_PROFILE:
+        options = apply_arguments(args[1:], False)
+        try:
+            apply_layer(options.expect, options.yes)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            raise SystemExit(f'OniNix update failed: {error}') from error
+    elif args == ['publish-status'] and not LAYER_PROFILE:
+        raise SystemExit(system.main(['publish-status']))
+    elif args == ['recover']:
+        try:
+            recover_command()
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            raise SystemExit(f'OniNix recovery failed: {error}') from error
     elif args == ['daily']:
         daily()
     else:
-        raise SystemExit('Usage: oninix-maintenance status|check|launch|apply-system|daily')
+        raise SystemExit('Usage: oninix-maintenance status|check|launch|apply-system|recover|publish-status|daily')
 
 if __name__ == '__main__':
     main(sys.argv[1:])
