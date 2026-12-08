@@ -37,7 +37,8 @@
           extra
         ];
       };
-      agentsOn = agentSystem true { };
+      agentsOn = agentSystem true { oninix.agents.instructions.enable = true; };
+      agentsAiDefault = agentSystem true { };
       agentsOff = agentSystem false { };
       agentsForced = agentSystem false { oninix.agents.enable = true; };
       agentsExplicitOff = agentSystem true { oninix.agents.enable = false; };
@@ -48,8 +49,9 @@
       documentedOptions = lib.concatMap (span:
         let found = builtins.match "(oninix\\.[A-Za-z0-9.]+)" span; in lib.optional (found != null) (builtins.head found))
         (lib.splitString "`" (builtins.readFile ./nix/agents/reference/options.md));
-      agentsInstructionsOff = agentSystem true { oninix.agents.instructions.enable = false; };
+      agentsInstructionsOff = agentsAiDefault;
       agentsOwnFiles = agentSystem true {
+        oninix.agents.instructions.enable = true;
         environment.etc."codex/config.toml".text = "model = \"own\"\n";
         environment.etc."claude-code/CLAUDE.md".text = "own policy\n";
       };
@@ -124,6 +126,9 @@
           assert agentsOff.config.environment.etc ? "oninix/agents/system.md";
           assert lib.all (name: !(agentsInstructionsOff.config.environment.etc ? ${name})) [ "claude-code/CLAUDE.md" "codex/config.toml" "codex/skills/oninix-system-change/SKILL.md" ];
           assert hasUnit agentsInstructionsOff.config "timers" "fleetwright-search";
+          assert !agentsAiDefault.config.oninix.agents.instructions.enable;
+          assert agentsOn.config.oninix.agents.instructions.enable;
+          assert agentsOwnFiles.config.environment.etc."codex/config.toml".mode == "0444";
           assert agentsOwnFiles.config.environment.etc."codex/config.toml".text == "model = \"own\"\n";
           assert agentsOwnFiles.config.environment.etc."claude-code/CLAUDE.md".text == "own policy\n";
           assert !(lib.hasInfix "oninix-codex" (toString agentsOwnFiles.config.environment.etc."codex/config.toml".source));
@@ -137,23 +142,29 @@
           assert lib.all (name: hasUnit agentsForced.config "timers" name) jobs;
           assert sorted (lib.unique documentedOptions) == sorted (optionPaths [ "oninix" ] agentsOn.options.oninix);
           pkgs.writeText "oninix-agents-module-evaluated" (builtins.concatStringsSep "\n" (sorted documentedOptions));
-        agents-demo = (self.nixosConfigurations.demo.extendModules { modules = [ { oninix.agents.enable = true; } ]; }).config.system.build.toplevel;
+        agents-demo = (self.nixosConfigurations.demo.extendModules { modules = [ { oninix.agents.enable = true; oninix.agents.instructions.enable = true; } ]; }).config.system.build.toplevel;
         agents-game-defer =
           let
             retired = catchUp agentsOff.config;
             configured = catchUp agentsOn.config;
           in
           pkgs.runCommand "oninix-agents-game-defer" { nativeBuildInputs = [ pkgs.coreutils ]; } ''
-            queue=$TMPDIR/queue
+            queue=$TMPDIR/retired
             mkdir -p "$queue"
             : > "$queue/fleetwright-search"
-            : > "$queue/oninix-retired-job"
+            : > "$queue/fleetwright-ledger"
+            : > "$queue/btrfs-scrub@added-by-administrator"
             ${retired} "$queue" || true
             test ! -e "$queue/fleetwright-search"
-            test ! -e "$queue/oninix-retired-job"
-            : > "$queue/oninix-retired-job"
+            test ! -e "$queue/fleetwright-ledger"
+            test -e "$queue/btrfs-scrub@added-by-administrator"
+            queue=$TMPDIR/configured
+            mkdir -p "$queue"
+            : > "$queue/fleetwright-search"
+            : > "$queue/btrfs-scrub@added-by-administrator"
             ${configured} "$queue" || true
-            test ! -e "$queue/oninix-retired-job"
+            test -e "$queue/fleetwright-search"
+            test -e "$queue/btrfs-scrub@added-by-administrator"
             touch $out
           '';
         gaming-titlebars =

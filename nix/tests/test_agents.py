@@ -50,7 +50,20 @@ class Seeding(unittest.TestCase):
         docs.mkdir()
         (docs / 'AGENTS.md').write_text('agents\n')
         (docs / 'CLAUDE.md').write_text('claude\n')
+        lib = os.environ.get('ONINIX_TEST_FLEETWRIGHT_LIB')
+        if not lib:
+            stub = Path(temp.name) / 'stub-lib/fleetwright'
+            stub.mkdir(parents=True)
+            (stub / '__init__.py').write_text('')
+            (stub / 'config.py').write_text(
+                'import os, tomllib\nfrom pathlib import Path\n'
+                'def vault_path():\n'
+                '    try:\n        data = tomllib.loads(Path(os.environ["FLEETWRIGHT_CONFIG"] if os.environ.get("FLEETWRIGHT_CONFIG") else Path.home() / ".config/fleetwright/config.toml").read_text())\n'
+                '    except FileNotFoundError:\n        data = {}\n'
+                '    return Path(data.get("vault_path", "~/Vault")).expanduser()\n')
+            lib = str(stub.parent)
         self.env = {
+            'ONINIX_AGENTS_FLEETWRIGHT_LIB': lib,
             'PATH': os.environ['PATH'], 'HOME': str(self.home),
             'ONINIX_AGENTS_VAULT_TEMPLATE': str(vault), 'ONINIX_AGENTS_SUBAGENTS': str(subagents),
             'ONINIX_AGENTS_CONFIG_DOCS': str(docs),
@@ -114,6 +127,38 @@ class Seeding(unittest.TestCase):
         self.assertTrue((self.home / 'Elsewhere/README.md').is_file())
         self.assertFalse((self.home / 'Vault').exists())
         self.assertEqual(config.read_text(), 'vault_path = "~/Elsewhere"\n')
+
+    def test_existing_config_without_vault_path_uses_the_fleetwright_default(self):
+        (self.home / '.config/fleetwright').mkdir(parents=True)
+        (self.home / '.config/fleetwright/config.toml').write_text('default_agent = "codex"\n')
+        self.run_tool('seed', '--vault', '~/Custom')
+        self.assertTrue((self.home / 'Vault/README.md').is_file())
+        self.assertFalse((self.home / 'Custom').exists())
+
+    def test_invalid_config_is_reported_and_nothing_is_stamped(self):
+        (self.home / '.config/fleetwright').mkdir(parents=True)
+        (self.home / '.config/fleetwright/config.toml').write_text('vault_path = [\n')
+        result = self.run_tool('seed', check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('invalid Fleetwright config', result.stderr)
+        self.assertFalse((self.home / 'Vault').exists())
+        stamp = self.home / '.local/state/oninix/agents-seed.json'
+        done = json.loads(stamp.read_text())['items'] if stamp.exists() else {}
+        self.assertNotIn('fleetwright-config', done)
+        self.assertNotIn('vault', done)
+
+    def test_failed_write_leaves_no_partial_file(self):
+        tool = load_tool()
+        target = self.temp / 'publish'
+        target.mkdir()
+        with patch.object(tool.os, 'fsync', side_effect=OSError('disk')):
+            with self.assertRaises(OSError):
+                tool.write_exclusive(target / 'file.md', b'data', 0o644)
+        self.assertEqual(list(target.iterdir()), [])
+        self.assertTrue(tool.write_exclusive(target / 'file.md', b'data', 0o644))
+        self.assertFalse(tool.write_exclusive(target / 'file.md', b'other', 0o644))
+        self.assertEqual(sorted(path.name for path in target.iterdir()), ['file.md'])
+        self.assertEqual((target / 'file.md').read_bytes(), b'data')
 
     def test_seed_writes_valid_toml_for_unusual_paths(self):
         path = '~/Notes \U0001F4DD "x" \\ y'
@@ -198,6 +243,11 @@ class ControlStationStatus(unittest.TestCase):
             self.assertEqual(status['notes'], f'{home}/Notes')
             self.assertTrue(status['notesExist'])
             self.assertTrue(status['installed'])
+            self.assertFalse(status['configInvalid'])
+            (home / 'fleetwright/config.toml').write_text('vault_path = [\n')
+            with patch.dict(os.environ, {'XDG_CONFIG_HOME': str(home)}):
+                self.assertTrue(desktop_agents.harness()['configInvalid'])
+            (home / 'fleetwright/config.toml').write_text(f'vault_path = "{home}/Notes"\n')
             with patch.dict(os.environ, {'XDG_CONFIG_HOME': str(home / 'none')}), patch.object(desktop_agents.shutil, 'which', return_value=None):
                 status = desktop_agents.harness()
             self.assertEqual(status['notes'], '~/Vault')
