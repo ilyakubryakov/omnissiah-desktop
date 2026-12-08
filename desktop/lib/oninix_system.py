@@ -955,6 +955,10 @@ def rebuild(dir_fd, state_fd, record):
     close_record(state_fd, record, 'retry')
     write_applied(target, record['treeAfter'])
 
+def directory_part(state_fd):
+    info = os.fstat(state_fd)
+    return f'd{info.st_dev}-{info.st_ino}'
+
 def directory_token(base_fd):
     try:
         fd = os.open(TRANSACTION, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=base_fd)
@@ -968,9 +972,17 @@ def directory_token(base_fd):
     finally:
         os.close(fd)
 
+def consent_identity(base_fd, state_fd):
+    if state_fd is None:
+        return 'unknown', None, directory_token(base_fd)
+    state, record, token = load_journal_token(state_fd)
+    return state, record, (record['id'] if state == 'unfinished' else token or 'none') + '-' + directory_part(state_fd)
+
 def archive(base_fd, state_fd, expected):
-    state, record, token = load_journal_token(state_fd) if state_fd is not None else ('unknown', None, directory_token(base_fd))
-    if (record['id'] if state == 'unfinished' else token) != expected:
+    state, record, shown = consent_identity(base_fd, state_fd)
+    if state != 'none' and ('unknown-none' in shown or 'unobservable' in shown):
+        raise Refusal('I cannot identify the record reliably, so I will not set it aside.', RECOVER_EXIT)
+    if shown != expected:
         raise Refusal('The record changed since you looked at it.', RECOVER_EXIT)
     if state_fd is not None:
         held = os.fstat(state_fd)
@@ -997,11 +1009,10 @@ def recover_action(options):
         try:
             if activation_running():
                 raise Refusal('The system is still activating. Wait and try again.', RECOVER_EXIT)
-            state, record, token = ('unknown', None, directory_token(base_fd)) if state_fd is None else load_journal_token(state_fd)
+            state, record, shown = consent_identity(base_fd, state_fd)
             if state == 'none':
                 say('There is no unfinished update.')
                 return
-            shown = record['id'] if state == 'unfinished' else token
             if shown != options.id:
                 raise Refusal('The record changed since you looked at it.', RECOVER_EXIT)
             if options.action == 'archive':
@@ -1176,8 +1187,7 @@ def describe_journal():
         except Exception:
             return 'unknown', None, directory_token(base_fd)
         try:
-            state, record, token = load_journal_token(state_fd)
-            return state, record, token
+            return consent_identity(base_fd, state_fd)
         finally:
             os.close(state_fd)
     finally:
@@ -1205,7 +1215,7 @@ def recover_interactive(ask=None):
         prompt = ('[r] retry the same target, [w] rebuild the same change (if the target was lost), [b] go back to the previous '
                   'generation, [s] restore the files in /etc/nixos only, [k] keep the current system and close the record, '
                   '[a] set the record aside, anything else leaves it: ')
-        identity = record['id']
+        identity = observed
     if not sys.stdin.isatty():
         raise RuntimeError('Run sudo oninix-maintenance recover from a terminal.')
     action = choices.get(ask(prompt).strip().lower())

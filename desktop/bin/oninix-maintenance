@@ -76,6 +76,9 @@ def original_ref(original):
 def revision(node):
     return node.get('rev') or node.get('narHash', '').removeprefix('sha256-')
 
+def consent_token(node):
+    return node.get('narHash') or node.get('rev') or ''
+
 def changed(locked, latest):
     return system.identity_equal(locked, latest) is False
 
@@ -164,7 +167,7 @@ def check():
             info = describe_release(locked, latest, newer)
             status = 'available' if newer or unapplied else 'unverified' if unverified else 'current'
             item = {'name': 'OniNix', 'kind': 'release', 'status': status,
-                    'current': current[:12], 'latest': candidate[:12], 'latestRev': candidate,
+                    'current': current[:12], 'latest': candidate[:12], 'latestRev': consent_token(latest),
                     'lockedAt': locked.get('lastModified') or None, 'release': info,
                     'detail': info['headline'] + (' · The running system was not built from this release or this configuration' if unapplied else
                                                   ' · Cannot tell whether the running system matches /etc/nixos; rebuild to be sure' if unverified else
@@ -229,7 +232,7 @@ def plan_update(locked, candidate_file):
     latest = oninix_input(candidate_file)['locked']
     newer = changed(locked, latest)
     info = describe_release(locked, latest, newer)
-    return {'newer': newer, 'latest': revision(latest), 'current': revision(locked), 'info': info}
+    return {'newer': newer, 'latest': consent_token(latest), 'current': revision(locked), 'info': info}
 
 def show_plan(plan):
     info = plan['info']

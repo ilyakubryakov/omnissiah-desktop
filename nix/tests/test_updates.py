@@ -38,6 +38,7 @@ def load(name):
 maintenance, spirit, doctor = (load(name) for name in ('maintenance', 'spirit', 'doctor'))
 REAL_UNIT_STATE = system.unit_state
 
+B_TOKEN = 'sha256-bbbbbbbb'
 RELEASES = {'releases': [
     {'version': '0.5', 'date': '2026-12-21', 'notes': ['Five.']},
     {'version': '0.4', 'date': None, 'notes': ['Four a.', 'Four b.']},
@@ -168,10 +169,10 @@ class CheckTests(unittest.TestCase):
                 value = maintenance.check()
                 item = value['items'][0]
                 self.assertEqual(item['status'], 'available')
-                self.assertEqual(item['latestRev'], 'b' * 40)
+                self.assertEqual(item['latestRev'], 'sha256-y')
                 self.assertEqual(item['release']['headline'], 'OniNix 0.4 → 0.5')
                 self.assertEqual(item['release']['lines'], ['Five.'])
-                self.assertEqual(maintenance.expected_revision(), 'b' * 40)
+                self.assertEqual(maintenance.expected_revision(), 'sha256-y')
 
 
 class SystemCase(unittest.TestCase):
@@ -281,8 +282,7 @@ class SystemCase(unittest.TestCase):
 
     def recover(self, action, identity=None):
         if identity is None:
-            state, record, observed = system.describe_journal()
-            identity = record['id'] if record else observed
+            identity = system.describe_journal()[2]
         request = system.stage_request(None)
         with contextlib.redirect_stderr(io.StringIO()) as err:
             code = system.worker_main(['recover', '--action', action, '--id', identity, '--request', request])
@@ -470,7 +470,7 @@ class WorkerTests(SystemCase):
 
     def test_recovery_acts_only_on_the_record_that_was_shown(self):
         self.interrupt()
-        identity = self.journal()['id']
+        identity = system.describe_journal()[2]
         self.assertEqual(self.recover('back', '0' * 32), system.RECOVER_EXIT)
         self.assertEqual(self.recover('retry', 'unknown'), system.RECOVER_EXIT)
         self.assertEqual(self.recover('archive', '0' * 32), system.RECOVER_EXIT)
@@ -909,7 +909,7 @@ class WorkerTests(SystemCase):
         self.journal_path().write_text('{')
         state, record, token = system.describe_journal()
         info = self.journal_path().stat()
-        self.assertEqual(token, system.token_of(info))
+        self.assertTrue(token.startswith(system.token_of(info) + '-d'))
 
     def test_a_backward_clock_cannot_stop_the_record_from_closing(self):
         with patch.object(system.time, 'time', side_effect=lambda: 1000.0 if system.time.time.call_count > 3 else 5e8):
@@ -1168,6 +1168,42 @@ class WorkerTests(SystemCase):
         self.assertEqual(code, system.RECOVER_EXIT, self.err)
         self.assertIn('replaced', self.err)
         self.assertTrue((var / 'transaction/journal.json').exists())
+
+    def test_archive_consent_binds_the_transaction_directory_as_well_as_the_journal(self):
+        self.interrupt()
+        shown = system.describe_journal()[2]
+        self.assertRegex(shown, r'^[0-9a-f]{32}-d\d+-\d+$')
+        var = self.root / 'var'
+        (var / 'transaction').rename(var / 'moved-away')
+        (var / 'transaction').mkdir(mode=0o700)
+        for entry in (var / 'moved-away').iterdir():
+            os.link(entry, var / 'transaction' / entry.name)
+        self.assertEqual(self.recover('archive', shown), system.RECOVER_EXIT)
+        self.assertTrue((var / 'transaction/journal.json').exists())
+        self.assertEqual(self.recover('archive'), 0)
+
+    def test_archive_is_refused_when_there_is_no_reliable_identity(self):
+        self.assertEqual(self.apply(), 0)
+        self.journal_path().write_text('{')
+        base = os.open(self.root / 'var', os.O_RDONLY)
+        try:
+            with patch.object(system, 'consent_identity', return_value=('unknown', None, 'unknown-none')), \
+                    self.assertRaisesRegex(system.Refusal, 'cannot identify'):
+                system.archive(base, None, 'unknown-none')
+        finally:
+            os.close(base)
+
+    def test_an_existing_world_searchable_state_directory_is_accepted_and_never_tightened(self):
+        var = self.root / 'var'
+        var.mkdir()
+        var.chmod(0o755)
+        (var / 'install.json').write_text('{}')
+        (var / 'install.json').chmod(0o600)
+        self.assertEqual(self.apply(), 0)
+        self.assertEqual(stat.S_IMODE(var.stat().st_mode), 0o755)
+        self.assertEqual(stat.S_IMODE((var / 'transaction').stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((var / 'applied.json').stat().st_mode), 0o644)
+        self.assertEqual(stat.S_IMODE((var / 'install.json').stat().st_mode), 0o600)
 
     def test_a_still_loaded_activation_unit_delays_automatic_go_back(self):
         self.fail_on = 'new'
@@ -1466,7 +1502,7 @@ class MaintenanceTests(SystemCase):
         return out.getvalue()
 
     def test_the_shown_candidate_is_what_is_handed_to_the_worker(self):
-        output = self.update(expect='b' * 40, assume_yes=True)
+        output = self.update(expect=B_TOKEN, assume_yes=True)
         self.assertIn('OniNix 0.4 → 0.5', output)
         kind, who, proposal, number, digest = self.sent[0]
         self.assertEqual((kind, who, number, digest), ('update', 'update', 7, system.tree_digest(self.flake)))
@@ -1478,9 +1514,9 @@ class MaintenanceTests(SystemCase):
         with self.assertRaisesRegex(RuntimeError, '--expect'):
             self.update(assume_yes=True)
         with patch.object(maintenance.sys.stdin, 'isatty', return_value=False), self.assertRaisesRegex(RuntimeError, 'terminal'):
-            self.update(expect='b' * 40)
+            self.update(expect=B_TOKEN)
         with patch.object(maintenance.sys.stdin, 'isatty', return_value=True), patch('builtins.input', return_value='n'):
-            self.assertIn('Nothing was changed', self.update(expect='b' * 40))
+            self.assertIn('Nothing was changed', self.update(expect=B_TOKEN))
         self.assertEqual(self.sent, [])
 
     def test_no_newer_release_sends_nothing(self):
@@ -1522,7 +1558,7 @@ class MaintenanceTests(SystemCase):
         self.die_before = None
         self.assertEqual(self.recover('keep-anyway'), 0)
         self.upstream = 'b' * 40
-        self.update(expect='b' * 40, assume_yes=True)
+        self.update(expect=B_TOKEN, assume_yes=True)
         self.assertEqual(self.sent[0][0], 'update')
 
     def test_source_identity_prefers_content_hashes_and_names_the_unknown_case(self):
@@ -1623,13 +1659,61 @@ class MaintenanceTests(SystemCase):
         with patch.object(maintenance, 'CHECK', self.root / 'state/check.json'):
             self.assertEqual(maintenance.expected_revision(), '')
 
+    def test_the_same_revision_with_a_different_hash_is_reshown_and_reconfirmed(self):
+        self.mark_applied()
+        self.upstream = 'a' * 40
+        lock_file(self.flake / 'flake.lock', 'a' * 40)
+        original = self.resolve
+
+        def other_hash(args, report=False):
+            original(args, report)
+            path = Path(args[args.index('--output-lock-file') + 1])
+            data = json.loads(path.read_text())
+            data['nodes']['oninix']['locked']['narHash'] = 'sha256-changedcontent'
+            path.write_text(json.dumps(data))
+            return ''
+
+        with patch.object(maintenance, 'resolve_online', side_effect=other_hash):
+            with self.assertRaisesRegex(RuntimeError, 'Run the update again'):
+                self.update(expect='a' * 40, assume_yes=True)
+            self.assertEqual(self.sent, [])
+            self.update(expect='sha256-changedcontent', assume_yes=True)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_the_consent_token_is_the_hash_when_there_is_one_else_the_revision(self):
+        self.assertEqual(maintenance.consent_token({'rev': 'a' * 40, 'narHash': 'sha256-h'}), 'sha256-h')
+        self.assertEqual(maintenance.consent_token({'rev': 'a' * 40}), 'a' * 40)
+        self.assertEqual(maintenance.consent_token({'type': 'path'}), '')
+
+    def test_a_fresh_install_goes_unverified_then_a_confirmed_rebuild_makes_the_unprivileged_check_current(self):
+        var = self.root / 'var'
+        var.mkdir()
+        var.chmod(0o755)
+        (var / 'install.json').write_text('{}')
+        (var / 'install.json').chmod(0o600)
+        (self.new / 'etc/oninix/release.json').write_text(json.dumps({'releases': RELEASES['releases'], 'revision': 'a' * 40}))
+        latest = {'type': 'github', 'owner': 'o', 'repo': 'r', 'rev': 'a' * 40, 'narHash': 'sha256-aaaaaaaa'}
+
+        def check():
+            with patch.object(maintenance, 'FLAKE', self.flake), patch.object(maintenance, 'STATE', self.root / 'state'), \
+                    patch.object(maintenance, 'CHECK', self.root / 'state/check.json'), patch.object(maintenance, 'upstream', return_value=latest), \
+                    patch.object(os, 'geteuid', return_value=1000):
+                return maintenance.check()['items'][0]['status']
+
+        self.assertEqual(check(), 'unverified')
+        lock = (self.flake / 'flake.lock').read_bytes()
+        self.assertEqual(self.apply('update', lock, who='update'), 0)
+        self.assertEqual(stat.S_IMODE(var.stat().st_mode), 0o755)
+        self.assertEqual(stat.S_IMODE((var / 'applied.json').stat().st_mode) & 0o044, 0o044)
+        self.assertEqual(check(), 'current')
+
     def test_busy_and_failed_workers_are_reported(self):
         self.code = system.BUSY_EXIT
         with self.assertRaisesRegex(RuntimeError, 'Another system change'):
-            self.update(expect='b' * 40, assume_yes=True)
+            self.update(expect=B_TOKEN, assume_yes=True)
         self.code = 2
         with self.assertRaisesRegex(RuntimeError, 'did not complete'):
-            self.update(expect='b' * 40, assume_yes=True)
+            self.update(expect=B_TOKEN, assume_yes=True)
 
     def test_only_the_system_flake_directory_is_updated(self):
         with self.assertRaisesRegex(RuntimeError, 'only'):
@@ -1639,19 +1723,19 @@ class MaintenanceTests(SystemCase):
         self.current.unlink()
         self.current.symlink_to(self.new)
         with self.assertRaisesRegex(RuntimeError, 'Two ways forward'):
-            self.update(expect='b' * 40, assume_yes=True)
+            self.update(expect=B_TOKEN, assume_yes=True)
         self.assertEqual(self.sent, [])
 
     def test_unfinished_update_is_offered_before_the_no_update_exit(self):
         self.interrupt()
         self.upstream = 'a' * 40
-        identity = self.journal()['id']
+        identity = system.describe_journal()[2]
         with patch.object(system, 'launch', return_value=(0, None)) as launch, \
                 patch.object(maintenance.sys.stdin, 'isatty', return_value=True), \
                 patch('builtins.input', return_value='b'), contextlib.redirect_stdout(io.StringIO()) as out:
             maintenance.apply_system(self.flake)
         launch.assert_called_once_with(['recover', '--action', 'back', '--id', identity])
-        self.assertIn(identity, out.getvalue())
+        self.assertIn(self.journal()['id'], out.getvalue())
         self.assertIn('interrupted', out.getvalue())
         self.assertNotIn('already at the newest', out.getvalue())
         self.assertEqual(self.sent, [])
@@ -1748,7 +1832,7 @@ class LayerTests(SystemCase):
 
     def apply(self):
         with contextlib.redirect_stdout(io.StringIO()):
-            maintenance.apply_layer(expect='b' * 40, assume_yes=True)
+            maintenance.apply_layer(expect=B_TOKEN, assume_yes=True)
 
     def rev(self):
         return json.loads((self.flake / 'flake.lock').read_text())['nodes']['oninix']['locked']['rev']
