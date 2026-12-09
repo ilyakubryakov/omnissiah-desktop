@@ -5,7 +5,7 @@ import shutil
 
 from oninix_files import read_json, write_json
 
-AGENT_NAMES = {'claude': 'Claude Code', 'codex': 'Codex'}
+AGENT_NAMES = {'claude': 'Claude Code', 'codex': 'Codex', 'agy': 'Antigravity'}
 AGENTS = tuple(AGENT_NAMES)
 
 def config_path():

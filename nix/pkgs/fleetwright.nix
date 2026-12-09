@@ -2,13 +2,13 @@
 
 stdenvNoCC.mkDerivation {
   pname = "fleetwright";
-  version = "unstable-2026-12-08";
+  version = "unstable-2026-12-09";
 
   src = fetchFromGitHub {
     owner = "ilyakubryakov";
     repo = "fleetwright";
-    rev = "2b364ee63549d2756dd899993336508c06746785";
-    hash = "sha256-FYv3v7hd2KikxIN+Hme2NJxXbSBnDn3D6F91jLaEvSw=";
+    rev = "b863b007ade050e105265dc0e8d2a626d8d678c0";
+    hash = "sha256-Tmnrf84tuSdXeO0VqW0fBTyH9yUUMscl28gKkujGooc=";
   };
 
   nativeBuildInputs = [ makeWrapper ];

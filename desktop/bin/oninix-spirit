@@ -161,16 +161,75 @@ def limit_agent_files():
         soft = hard if soft == resource.RLIM_INFINITY else min(soft, hard)
         resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
 
-def output_tail(stream):
+def output_tail(stream, limit=4096):
     size = stream.seek(0, os.SEEK_END)
-    stream.seek(max(0, size - 4096))
+    stream.seek(max(0, size - limit))
     return stream.read().decode('utf-8', errors='replace').strip()
+
+AGENT_ENV_KEYS = {
+    'agy': ('GEMINI_API_KEY',),
+    'claude': ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'),
+    'codex': ('OPENAI_API_KEY',),
+}
+
+def agy_result_event(stream):
+    """Scan agy stream-json stdout for the final result event without truncating long lines."""
+    stream.seek(0)
+    last = None
+    for raw in stream:
+        line = raw.decode('utf-8', errors='replace').strip()
+        if not line.startswith('{'):
+            continue
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(ev, dict) and ev.get('event') == 'result' and isinstance(ev.get('result'), dict):
+            last = ev['result']
+    return last
+
+def agy_scope_file(home):
+    xdg_config = Path(os.environ.get('XDG_CONFIG_HOME') or home / '.config')
+    scope = xdg_config / 'antigravity' / 'credential-user-scope'
+    try:
+        return scope.is_file() and scope.stat().st_size > 0
+    except OSError:
+        return False
+
+def agy_file_oauth(home):
+    return next((home / rel for rel in ('.gemini/oauth_creds.json', '.gemini/antigravity-cli/antigravity-oauth-token')
+                 if (home / rel).is_file()), None)
+
+def agy_uses_api_key(home):
+    if not os.environ.get('GEMINI_API_KEY'):
+        return False
+    settings = home / '.gemini' / 'antigravity-cli' / 'settings.json'
+    if settings.is_file():
+        try:
+            if json.loads(settings.read_text()).get('modelProvider') == 'gemini':
+                return True
+        except (OSError, ValueError, AttributeError):
+            pass
+    return agy_file_oauth(home) is None
 
 def run_agent(name, request, before):
     prompt = (LAYER_PROMPT if LAYER_PROFILE else PROMPT).format(request=request)
     executable = str(Path(shutil.which(name)).resolve())
     home = Path.home()
     sandbox_home = '/agent-home'
+    agy_api_key = name == 'agy' and agy_uses_api_key(home)
+    file_oauth = agy_file_oauth(home) if name == 'agy' else None
+    if name == 'agy' and not agy_api_key and file_oauth is None:
+        alt = next((other for other in ('claude', 'codex') if shutil.which(other)), None)
+        switch_hint = f'switch agents with `oninix-spirit use {alt}`' if alt else 'configure another agent with `oninix-spirit use`'
+        if agy_scope_file(home):
+            raise RuntimeError(
+                'Antigravity Google OAuth is stored in the desktop keyring, which the Machine Spirit sandbox does not '
+                f'expose. Export GEMINI_API_KEY in the user environment or {switch_hint}.'
+            )
+        raise RuntimeError(
+            f'Antigravity is not signed in. Sign in with `agy`, export GEMINI_API_KEY, or {switch_hint}.'
+        )
     with tempfile.TemporaryDirectory(prefix='agent-', dir=STATE) as temp:
         root = Path(temp)
         agent_home = root / 'home'
@@ -178,15 +237,41 @@ def run_agent(name, request, before):
         job.mkdir()
         agent_home.mkdir()
         exact_write(job / EDITABLE, before)
-        auth = (Path(os.environ.get('CLAUDE_CONFIG_DIR', home / '.claude')) / '.credentials.json'
-                if name == 'claude' else Path(os.environ.get('CODEX_HOME', home / '.codex')) / 'auth.json')
-        auth_copy = agent_home / f'.{name}' / auth.name
-        auth_copy.parent.mkdir(mode=0o700)
+        if name == 'agy':
+            gemini_dir = agent_home / '.gemini'
+            gemini_dir.mkdir(mode=0o700, exist_ok=True)
+            auth = file_oauth or (home / '.gemini' / 'oauth_creds.json')
+            rel_auth = auth.relative_to(home)
+            auth_copy = agent_home / rel_auth
+            auth_copy.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+            inst = home / '.gemini' / 'antigravity-cli' / 'installation_id'
+            if inst.is_file():
+                inst_copy = gemini_dir / 'antigravity-cli' / 'installation_id'
+                inst_copy.parent.mkdir(mode=0o700, exist_ok=True)
+                inst_data = read_regular(inst.resolve(), AUTH_LIMIT)
+                if inst_data is not None:
+                    with os.fdopen(os.open(inst_copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as handle:
+                        handle.write(inst_data)
+        elif name == 'claude':
+            auth = Path(os.environ.get('CLAUDE_CONFIG_DIR', home / '.claude')) / '.credentials.json'
+            auth_copy = agent_home / '.claude' / auth.name
+        else:
+            auth = Path(os.environ.get('CODEX_HOME', home / '.codex')) / 'auth.json'
+            auth_copy = agent_home / '.codex' / auth.name
+        auth_copy.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
         initial = read_regular(auth.resolve(), AUTH_LIMIT) if auth.is_file() else None
         if initial is not None:
             with os.fdopen(os.open(auth_copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as handle:
                 handle.write(initial)
-        if name == 'claude':
+        stdin_text = prompt
+        if name == 'agy':
+            command = ['--print=', '--input-format', 'stream-json', '--output-format', 'stream-json',
+                       '--mode', 'accept-edits', '--disable-slash-commands']
+            if agy_api_key:
+                command += ['--settings', '{"modelProvider":"gemini"}']
+            stdin_text = json.dumps({'event': 'user', 'message': {'role': 'user', 'content': prompt}},
+                                    ensure_ascii=False) + '\n'
+        elif name == 'claude':
             command = ['-p', '--permission-mode', 'acceptEdits', '--tools', 'Read,Edit,Write',
                        '--strict-mcp-config', '--setting-sources', '']
         else:
@@ -217,7 +302,7 @@ def run_agent(name, request, before):
             sandbox += ['--ro-bind-try', path, path]
         for key in ('LANG', 'LC_ALL', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NIX_SSL_CERT_FILE',
                     'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'https_proxy', 'http_proxy', 'no_proxy',
-                    'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY'):
+                    *AGENT_ENV_KEYS.get(name, ())):
             if key in os.environ:
                 sandbox += ['--setenv', key, os.environ[key]]
         if not any(Path(executable).is_relative_to(directory) for directory in RUNTIME_PATHS):
@@ -229,10 +314,11 @@ def run_agent(name, request, before):
                 handle.write(b'\0'.join(os.fsencode(part) for part in sandbox) + b'\0')
             with tempfile.TemporaryFile(dir=root) as stdout, tempfile.TemporaryFile(dir=root) as stderr:
                 result = subprocess.run([*network, 'sh', '-c', 'wrapper=$1; shift; exec "$wrapper" --args 3 -- "$@" 3<"$0"',
-                                         str(args), bubblewrap, executable, *command], cwd=job, input=prompt,
+                                         str(args), bubblewrap, executable, *command], cwd=job, input=stdin_text,
                                         stdout=stdout, stderr=stderr, encoding='utf-8', timeout=900,
                                         preexec_fn=limit_agent_files)
                 detail = output_tail(stderr)
+                agy_res = agy_result_event(stdout) if name == 'agy' else None
                 message = output_tail(stdout)
         finally:
             try:
@@ -240,10 +326,23 @@ def run_agent(name, request, before):
             except (OSError, RuntimeError):
                 say('Could not save the agent login refresh. Sign in again if the next request fails.', CRIMSON)
         if result.returncode != 0:
+            if name == 'agy':
+                agy_err = str((agy_res or {}).get('error') or (agy_res or {}).get('response') or '').strip()
+                raise RuntimeError(terminal_text((agy_err or detail)[-600:]) or f'{name} failed')
             raise RuntimeError(terminal_text((detail or message)[-600:]) or f'{name} failed')
+        if name == 'agy':
+            if not agy_res:
+                raise RuntimeError('Antigravity ended without a final result event.')
+            status = str(agy_res.get('status') or '').upper()
+            if status != 'SUCCESS':
+                err = str(agy_res.get('error') or agy_res.get('response') or f'agy {status.lower() or "failed"}').strip()
+                raise RuntimeError(terminal_text(err[-600:]))
         proposal = read_regular(job / EDITABLE, PROPOSAL_LIMIT).decode('utf-8')
         if '\0' in proposal:
             raise RuntimeError(f'{EDITABLE} must be UTF-8 text without NUL bytes.')
+        if name == 'agy':
+            resp = str(agy_res.get('response') or '').strip()
+            return proposal, terminal_text(resp.splitlines()[-1][-600:]) if resp else 'Done.'
         lines = [line for line in message.splitlines() if line.strip()]
         return proposal, terminal_text(lines[-1][-600:]) if lines else 'Done.'
 
@@ -301,7 +400,7 @@ def ask(args):
     say('OniNix · the machine spirit listens')
     name = agent()
     if not name:
-        setup = 'Claude Code or Codex' if LAYER_PROFILE else 'Claude Code or Codex (the AI set)'
+        setup = 'Antigravity, Claude Code or Codex' if LAYER_PROFILE else 'Antigravity, Claude Code or Codex (the AI set)'
         say(f'No agent is set up. Install and sign in to {setup}, then try again.', CRIMSON)
         return 1
     request = request_text(args)
@@ -544,14 +643,17 @@ def undo():
 
 def login_state():
     home = Path.home()
+    agy_signed = agy_file_oauth(home) is not None or agy_uses_api_key(home)
     claude = Path(os.environ.get('CLAUDE_CONFIG_DIR', home / '.claude')) / '.credentials.json'
     codex = Path(os.environ.get('CODEX_HOME', home / '.codex')) / 'auth.json'
-    return {'agent': agent(), 'claude': {'installed': bool(shutil.which('claude')), 'signedIn': claude.is_file()},
+    return {'agent': agent(),
+            'agy': {'installed': bool(shutil.which('agy')), 'signedIn': agy_signed},
+            'claude': {'installed': bool(shutil.which('claude')), 'signedIn': claude.is_file()},
             'codex': {'installed': bool(shutil.which('codex')), 'signedIn': codex.is_file()}}
 
 def use(name):
-    if name not in ('claude', 'codex'):
-        raise SystemExit('Usage: oninix-spirit use claude|codex')
+    if name not in ('agy', 'claude', 'codex'):
+        raise SystemExit('Usage: oninix-spirit use agy|claude|codex')
     set_default(name)
     return 0
 
@@ -560,7 +662,8 @@ USAGE = '''Usage: oninix-spirit [REQUEST...]            ask the machine spirit f
                                          review and apply a complete settings.nix from FILE; --preview builds and shows the diffs only
        oninix-spirit undo                bring back the previous system and settings
        oninix-spirit set-timezone ZONE   change the time zone
-       oninix-spirit use claude|codex    choose the agent
+       oninix-spirit use agy|claude|codex
+                                         choose the agent
        oninix-spirit status              show agent logins'''
 
 def main(args):

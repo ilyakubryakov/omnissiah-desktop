@@ -6,7 +6,7 @@ All of these are on `PATH`. Most print their options with `--help`.
 |---|---|
 | `oninix-doctor` | Health check: failed services, disk, crashes, backups. `--events` shows the last day, `--json` is machine readable, `--ack-crashes` marks crashes as seen. |
 | `oninix-maintenance` | Update check and update flow. `status` and `check` only report. `sudo oninix-maintenance apply-system` updates and switches. |
-| `oninix-spirit` | Machine spirit: system change by request, `apply-settings FILE` (apply a prepared settings file, `--preview` to only look), `status`, `undo`, `use claude` or `use codex`, `set-timezone ZONE`. |
+| `oninix-spirit` | Machine spirit: system change by request, `apply-settings FILE` (apply a prepared settings file, `--preview` to only look), `status`, `undo`, `use agy`, `use claude` or `use codex`, `set-timezone ZONE`. |
 | `oninix-theme` | Palettes, metrics, icons and wallpaper. `list`, `set PALETTE`, `check`, `diff`. |
 | `oninix-display` | Monitor profiles and layout. |
 | `oninix-voice-profile` | Picks the Whisper model this machine can run. |
