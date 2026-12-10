@@ -8,7 +8,7 @@ import "AgentsLogic.js" as Logic
 
 ColumnLayout {
     id: root
-    spacing: Shared.DesktopStyle.space4
+    spacing: Shared.DesktopStyle.space6
     property var status: null
     property string error: ""
     property string pending: ""
@@ -126,7 +126,38 @@ ColumnLayout {
             }
         }
     }
-
+    SettingsGroup {
+        title: "Panel AI chip"
+        footer: "Choose which subscription quotas appear on the bar and which limit window they show."
+        SettingsRow {
+            title: "Panel quota window"
+            Segmented {
+                model: [{ id: "short", title: "5h" }, { id: "long", title: "7d" }, { id: "max", title: "Fullest" }]
+                current: ShellPrefs.aiChip.window
+                onChosen: id => { if (id !== current) ShellPrefs.setAiChip({ window: id }) }
+            }
+        }
+        Repeater {
+            model: PanelBriefing.chipProviders
+            SettingsRow {
+                id: chipSub
+                required property var modelData
+                readonly property bool pinned: ShellPrefs.aiChip.pinned.includes(modelData.id)
+                title: modelData.label
+                subtitle: pinned ? "Shown on the panel chip" : "Hidden from the panel chip"
+                UiSwitch {
+                    name: "Pin " + chipSub.modelData.label + " to panel"
+                    checked: chipSub.pinned
+                    onToggled: on => {
+                        const cur = ShellPrefs.aiChip.pinned || []
+                        const next = on ? (cur.includes(chipSub.modelData.id) ? cur : cur.concat([chipSub.modelData.id]))
+                            : cur.filter(id => id !== chipSub.modelData.id)
+                        ShellPrefs.setAiChip({ pinned: next })
+                    }
+                }
+            }
+        }
+    }
     SettingsGroup {
         title: "Budget"
         footer: "Usage is read from existing sign-ins. Unavailable or stale data is not treated as zero."
@@ -138,7 +169,7 @@ ColumnLayout {
                 readonly property var windows: Logic.quotaWindows(PanelBriefing.usage, modelData.id, PanelBriefing.clock)
                 title: modelData.name
                 subtitle: windows.length ? windows.map(w => PanelBriefing.period(w.windowMinutes) + " · " + Math.round(w.usedPercent) + "% used").join("  /  ")
-                    : PanelBriefing.provider(modelData.id).error || "Usage unavailable"
+                    : PanelBriefing.provider(Logic.usageId(modelData.id)).error || "Usage unavailable"
                 StatMeter {
                     visible: budget.windows.length > 0
                     label: "Used"

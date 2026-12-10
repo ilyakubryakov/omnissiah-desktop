@@ -19,32 +19,19 @@ Seg {
 
     extras: [
     Repeater {
-        model: chip.meters
+        model: chip.meters.length
         RowLayout {
             id: meter
-            required property var modelData
             required property int index
+            readonly property var entry: chip.meters[index] || ({glyph: "", value: "", fill: 0, color: Colors.foreground})
             spacing: Shared.DesktopStyle.space1
             Layout.leftMargin: index > 0 ? Shared.DesktopStyle.space1 : 0
-            ChipGlyph { text: meter.modelData.glyph; color: chip.glyphColor }
-            Item {
-                implicitWidth: meterText.implicitWidth
-                implicitHeight: meterText.implicitHeight
-                Text {
-                    id: meterText
-                    text: meter.modelData.value; color: meter.modelData.color
-                    font.family: Colors.textFont; font.pixelSize: chip.labelSize
-                    font.features: { "tnum": 1 }
-                }
-                Rectangle {
-                    anchors { left: parent.left; right: parent.right; top: meterText.bottom; topMargin: 1 }
-                    height: Shared.DesktopStyle.gapHair; color: Colors.outline
-                    Rectangle {
-                        height: parent.height; color: meter.modelData.color
-                        width: parent.width * Math.max(0, Math.min(1, meter.modelData.fill))
-                        Behavior on width { NumberAnimation { duration: Shared.DesktopStyle.normal } }
-                    }
-                }
+            ChipGlyph { text: meter.entry.glyph; color: chip.glyphColor }
+            QuotaBlocks { Layout.alignment: Qt.AlignVCenter; fill: meter.entry.fill }
+            Text {
+                text: meter.entry.value; color: meter.entry.color
+                font.family: Colors.textFont; font.pixelSize: chip.labelSize
+                font.features: { "tnum": 1 }
             }
         }
     },
@@ -52,12 +39,12 @@ Seg {
         visible: chip.dots.length > 0
         spacing: Shared.DesktopStyle.space1
         Repeater {
-            model: chip.dots
+            model: chip.dots.length
             Rectangle {
-                required property var modelData
+                required property int index
                 width: chip.dot; height: chip.dot; radius: width / 2
-                color: modelData
-                Behavior on color { ColorAnimation { duration: Shared.DesktopStyle.normal } }
+                color: chip.dots[index] ?? Colors.muted
+                Behavior on color { ColorAnimation { duration: Shared.DesktopStyle.fast; easing.type: Easing.OutCubic } }
             }
         }
     },
@@ -65,18 +52,19 @@ Seg {
         visible: chip.bars.length > 0
         spacing: Shared.DesktopStyle.gapHair
         Repeater {
-            model: chip.bars
+            model: chip.bars.length
             Rectangle {
-                required property var modelData
+                required property int index
+                readonly property var entry: chip.bars[index] || ({value: 0, color: Colors.accent})
                 width: Shared.DesktopStyle.space1; height: Shared.DesktopStyle.px(14)
                 radius: Math.min(width / 2, Shared.DesktopStyle.radiusPanel)
                 color: Colors.outline
                 Rectangle {
                     anchors.bottom: parent.bottom
                     width: parent.width; radius: parent.radius
-                    height: Math.max(Shared.DesktopStyle.gapHair, parent.height * Math.max(0, Math.min(1, modelData.value / 100)))
-                    color: modelData.color
-                    Behavior on height { NumberAnimation { duration: Shared.DesktopStyle.normal; easing.type: Easing.OutCubic } }
+                    height: Math.max(Shared.DesktopStyle.gapHair, parent.height * Math.max(0, Math.min(1, parent.entry.value / 100)))
+                    color: parent.entry.color
+                    Behavior on height { NumberAnimation { duration: Shared.DesktopStyle.fast; easing.type: Easing.OutCubic } }
                 }
             }
         }

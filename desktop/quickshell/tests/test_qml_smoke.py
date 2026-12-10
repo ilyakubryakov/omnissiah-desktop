@@ -32,7 +32,7 @@ class QmlSmokeTest(unittest.TestCase):
                 if (directory / "qmldir").exists():
                     continue
                 lines = []
-                for path in (p for p in files if p.parent == directory and p.name not in {"shell.qml"}):
+                for path in (p for p in files if p.parent == directory and p.name not in {"shell.qml", "restart-cover.qml"}):
                     kind = "singleton " if SINGLETON.search(path.read_text()) else ""
                     lines.append(f"{kind}{path.stem} {path.name}\n")
                 (directory / "qmldir").write_text("".join(lines))
@@ -60,6 +60,16 @@ class QmlSmokeTest(unittest.TestCase):
                     failures.append(f"{path.relative_to(source)}:{issue.get('line', '?')}: {message}")
             self.assertEqual(failures, [])
             self.assertEqual(result.returncode, 0, result.stderr)
+            scripts = sorted(source.rglob("*.js"))
+            if scripts:
+                result = subprocess.run([lint, "--silent", "--json", "-", *map(str, scripts)],
+                                        text=True, capture_output=True, timeout=40)
+                report = json.loads(result.stdout)
+                failures = [
+                    f"{Path(file['filename']).relative_to(source)}:{issue.get('line', '?')}: {issue['message']}"
+                    for file in report["files"] for issue in file["warnings"] if issue["id"] == "syntax"
+                ]
+                self.assertEqual(failures, [])
 
 if __name__ == "__main__":
     unittest.main()

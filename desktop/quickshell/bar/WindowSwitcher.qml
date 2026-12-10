@@ -12,14 +12,16 @@ import "SwitcherLogic.js" as Logic
 PanelWindow {
     id: root
     property bool opened: false
+    readonly property bool gaming: Shared.StationMode.gaming
+    onGamingChanged: if (gaming) opened = false
     property var windows: []
     property int selected: 0
     property string requestToken: ""
     property var releasedTokens: []
     screen: Shared.Screens.main
-    visible: opened && Shared.Screens.main !== null
-    readonly property var grid: Logic.layout(windows.length, screen ? screen.width : 1280,
-        screen ? screen.height : 800, n => Shared.DesktopStyle.px(n))
+    visible: opened && !gaming && screen !== null
+    readonly property var grid: Logic.layout(windows.length, screen ? screen.width : Shared.DesktopStyle.px(1280),
+        screen ? screen.height : Shared.DesktopStyle.px(800), n => Shared.DesktopStyle.px(n))
     implicitWidth: grid.width
     implicitHeight: grid.height
     color: "transparent"
@@ -30,6 +32,7 @@ PanelWindow {
     function newer(token, than) { return Logic.newer(token, than); }
     property string lastToken: ""
     function cycle(direction, token) {
+        if (gaming || !screen) return
         if (token && !opened && lastToken && !newer(token, lastToken))
             return;
         if (token && newer(token, lastToken))
@@ -104,7 +107,7 @@ PanelWindow {
             ? Qt.rgba(Colors.background.r, Colors.background.g, Colors.background.b, 0.86)
             : Colors.background
         border.color: Colors.accent
-        border.width: 1
+        border.width: Shared.DesktopStyle.stroke
         focus: true
         Keys.onEscapePressed: root.opened = false
         Keys.onReturnPressed: root.accept()
@@ -157,7 +160,7 @@ PanelWindow {
                     clip: true
                     radius: Shared.DesktopStyle.radiusControl
                     color: index === root.selected ? Colors.selection : Colors.lightBackground
-                    border.width: 1
+                    border.width: Shared.DesktopStyle.stroke
                     border.color: index === root.selected ? Colors.accent : Colors.selection
                     ColumnLayout {
                         anchors.fill: parent

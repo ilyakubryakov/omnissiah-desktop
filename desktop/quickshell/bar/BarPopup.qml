@@ -15,6 +15,12 @@ PanelWindow {
     property int cardWidth: Shared.DesktopStyle.cardDefault
     property bool opened: false
     property bool pinned: false
+    property var popupSection: null
+    property bool yielding: false
+    property bool retired: false
+    readonly property bool interactive: opened && !yielding && !blocked
+    readonly property var cardKeyboardFocus: interactive && pinned && focusOnPin ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+    readonly property bool catchesOutside: interactive && Popup.outsideCloses(root)
     property bool focusOnPin: true
     property bool catchBarClicks: false
     property bool suppressed: false
@@ -30,12 +36,17 @@ PanelWindow {
     readonly property bool engaged: triggerHovered || hover.hovered
     property real anchorX: 0
     property real anchorY: 0
-    function place(item) {
+    function anchorPosition(item) {
         const target = item || anchorItem
-        if (!target || !barWindow || !barWindow.contentItem) return false
+        if (!target || !barWindow?.contentItem) return null
         const point = target.mapToItem(barWindow.contentItem, 0, 0)
-        anchorX = point.x + target.width / 2
-        anchorY = point.y + target.height / 2
+        return Qt.point(point.x + target.width / 2, point.y + target.height / 2)
+    }
+    function place() {
+        const point = anchorPosition()
+        if (!point) return false
+        anchorX = point.x
+        anchorY = point.y
         return true
     }
     readonly property string sideEdge: barWindow && Dock.isVertical(barWindow.edge) ? barWindow.edge : ""
@@ -48,77 +59,163 @@ PanelWindow {
     readonly property int fittedWidth: Math.min(cardWidth, sideEdge || leftInset || rightInset
         ? Math.max(cardGap, screenWidth - 2 * cardGap - sideOffset - leftInset - rightInset)
         : Math.max(Shared.DesktopStyle.px(200), screenWidth - 2 * cardGap))
-    screen: barWindow.screen
-    anchors {
-        left: root.sideEdge !== "right"; right: root.sideEdge === "right"
-        top: !root.above || root.sideEdge !== ""; bottom: root.above && root.sideEdge === ""
-    }
+    screen: barWindow ? barWindow.screen : null
     readonly property int barClearance: root.barWindow && root.barWindow.popupClearance !== undefined
         ? root.barWindow.popupClearance
         : (root.barWindow ? root.barWindow.height : PanelStyle.barHeight) + PanelStyle.outerGap
+    readonly property int barDistance: barClearance + Shared.DesktopStyle.px(6)
+    readonly property int viewTop: sideEdge ? PanelStyle.topChromeHeight + cardGap : above ? cardGap : barDistance
+    readonly property int viewBottom: screenHeight - (above && !sideEdge ? barDistance : cardGap)
+    readonly property int targetLeft: sideEdge === "left" ? sideOffset
+        : sideEdge === "right" ? screenWidth - sideOffset - fittedWidth
+        : Math.round(Dock.cardLeft((barWindow?.margins.left ?? 0) + anchorX, fittedWidth,
+            screenWidth, cardGap + leftInset, cardGap + rightInset))
+    property var fromRect: null
+    readonly property int viewLeft: Math.floor(fromRect ? Math.min(targetLeft, fromRect.x) : targetLeft)
+    readonly property int viewRight: Math.ceil(fromRect ? Math.max(targetLeft + fittedWidth, fromRect.x + fromRect.width)
+        : targetLeft + fittedWidth)
+    anchors { left: true; right: true; top: true; bottom: true }
     margins {
-        left: root.sideEdge ? (root.sideEdge === "left" ? root.sideOffset : 0)
-            : Dock.cardLeft(root.barWindow.margins.left + root.anchorX, root.fittedWidth,
-                root.screenWidth, root.cardGap + root.leftInset, root.cardGap + root.rightInset)
-        right: root.sideEdge === "right" ? root.sideOffset : 0
-        top: root.sideEdge ? Dock.sidePopupTop(root.anchorY, root.implicitHeight, root.screenHeight,
-            PanelStyle.topChromeHeight + root.cardGap, root.cardGap)
-            : root.above ? 0 : root.barClearance + Shared.DesktopStyle.px(6)
-        bottom: !root.sideEdge && root.above ? root.barClearance + Shared.DesktopStyle.px(6) : 0
+        left: root.viewLeft; right: root.screenWidth - root.viewRight
+        top: root.viewTop; bottom: root.screenHeight - root.viewBottom
     }
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.namespace: "oninix-card"
-    WlrLayershell.keyboardFocus: pinned && focusOnPin ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
-    implicitWidth: fittedWidth
-    implicitHeight: column.implicitHeight + 2 * Shared.DesktopStyle.space4
+    WlrLayershell.keyboardFocus: cardKeyboardFocus
     color: "transparent"
-    visible: opened || conceal.running
+    visible: !blocked && !retired && (opened || body.opacity > 0)
+    mask: Region {
+        x: Math.floor(root.drawnRect.x - root.viewLeft)
+        y: Math.floor(root.drawnRect.y - root.viewTop)
+        width: root.interactive ? Math.ceil(root.drawnRect.x + root.drawnRect.width - root.viewLeft) - x : 0
+        height: root.interactive ? Math.ceil(root.drawnRect.y + root.drawnRect.height - root.viewTop) - y : 0
+    }
 
-    readonly property bool screenFullscreen: root.screen
+    readonly property bool blocked: Shared.StationMode.gaming || (root.screen
         ? Dock.isMonitorFullscreen(Hypr.clients, Hypr.monitors, root.screen.name)
-        : Shared.DesktopStyle.fullscreen
+        : Shared.DesktopStyle.fullscreen)
+    readonly property real contentHeight: Math.max(0,
+        Math.min(viewBottom - viewTop, column.implicitHeight + 2 * Shared.DesktopStyle.space4))
+    property real drawnHeight: contentHeight
+    onContentHeightChanged: if (opened && !yielding) drawnHeight = contentHeight
+    Behavior on drawnHeight {
+        enabled: root.interactive
+        NumberAnimation {
+            duration: Shared.DesktopStyle.reflow
+            easing.type: Easing.BezierSpline; easing.bezierCurve: Shared.DesktopStyle.easeOut
+        }
+    }
+    readonly property real targetTop: sideEdge ? Dock.sidePopupTop(anchorY, drawnHeight, screenHeight, viewTop, cardGap)
+        : above ? viewBottom - drawnHeight : viewTop
+    readonly property real growX: sideEdge ? (sideEdge === "left" ? 0 : body.width)
+        : Math.max(0, Math.min(body.width, (barWindow?.margins.left ?? 0) + anchorX - viewLeft - body.x))
+    readonly property real growY: sideEdge ? Math.max(0, Math.min(body.height, anchorY - viewTop - body.y))
+        : above ? body.height : 0
+    readonly property rect drawnRect: Qt.rect(viewLeft + body.x + growX * (1 - grow.xScale),
+        viewTop + body.y + growY * (1 - grow.yScale), body.width * grow.xScale, body.height * grow.yScale)
+    property real morphProgress: 1
+    property bool waitingForFrame: false
+    property bool animateReveal: true
+    function blend(from, to) { return from + (to - from) * morphProgress }
+    NumberAnimation {
+        id: morphRun
+        target: root; property: "morphProgress"; to: 1
+        duration: Shared.DesktopStyle.morph
+        easing.type: Easing.BezierSpline; easing.bezierCurve: Shared.DesktopStyle.easeOut
+    }
+    function startMorph() {
+        if (!waitingForFrame) return
+        waitingForFrame = false
+        morphFallback.stop()
+        PopupState.finishHandoff(root)
+        morphRun.start()
+    }
+    Connections {
+        target: body.Window.window
+        enabled: root.waitingForFrame
+        function onFrameSwapped() { root.startMorph() }
+    }
+    Timer { id: morphFallback; interval: Shared.DesktopStyle.morph; onTriggered: root.startMorph() }
+
     function reveal(pin, positionAnchor) {
-        if (screenFullscreen || !place(positionAnchor) || !PopupState.claim(root, pin || !hoverOpens)) return
+        if (blocked) return
+        const point = anchorPosition(positionAnchor)
+        if (!point) return
+        const section = PopupState.section(root, positionAnchor || anchorItem)
+        const from = PopupState.claim(root, pin || !hoverOpens, section)
+        if (from === false) return
+        anchorX = point.x
+        anchorY = point.y
         enter.stop()
         leave.stop()
-        conceal.stop()
+        popupSection = section
+        if (!opened || yielding) {
+            morphRun.stop()
+            fromRect = from
+            morphProgress = from ? 0 : 1
+            waitingForFrame = !!from
+            animateReveal = !from && !PopupState.instant
+            drawnHeight = contentHeight
+            retired = false
+            yielding = false
+        }
         pinned = pin
         opened = true
+        if (waitingForFrame) morphFallback.restart()
         touch()
         if (pin && focusOnPin) Qt.callLater(() => {
-            if (!root.pinned) return
+            if (!root.interactive || !root.pinned) return
             if (column.children.length) column.children[0].forceActiveFocus()
             else body.forceActiveFocus()
         })
     }
     function dismiss() {
+        if (waitingForFrame) {
+            waitingForFrame = false
+            morphFallback.stop()
+            PopupState.finishHandoff(root)
+        }
+        morphRun.stop()
         enter.stop()
         leave.stop()
+        if (!opened) return
+        animateReveal = !retired && !blocked && !PopupState.instant
         pinned = false
-        holding = false
         opened = false
+        holding = false
         suppressed = triggerHovered
     }
     function retire() {
+        retired = true
         dismiss()
-        conceal.stop()
+        yielding = false
     }
-    Component.onDestruction: if (PopupState.current === root) PopupState.current = null
+    function resumeHandoff() {
+        yielding = false
+        drawnHeight = contentHeight
+        if (fromRect && morphProgress < 1) morphRun.start()
+    }
+    Component.onDestruction: PopupState.forgotten(root)
     function togglePinned() { if (pinned) dismiss(); else reveal(true) }
-    onOpenedChanged: if (!opened) conceal.restart()
     onEngagedChanged: {
         touch()
         if (engaged) {
             leave.stop()
-            if (Popup.hoverMayOpen(root)) enter.restart()
+            if (!blocked && Popup.hoverMayOpen(root)) enter.restart()
         } else {
             enter.stop()
             suppressed = false
             if (!pinned && hoverOpens) leave.restart()
         }
     }
-    onScreenFullscreenChanged: if (screenFullscreen) root.dismiss()
+    onBlockedChanged: if (blocked) retire()
+    onYieldingChanged: if (yielding) {
+        enter.stop(); leave.stop()
+        waitingForFrame = false
+        morphFallback.stop()
+        morphRun.stop()
+    }
     Connections {
         target: root.sideEdge && root.opened ? root.anchorItem : null
         function onYChanged() { root.place() }
@@ -126,16 +223,16 @@ PanelWindow {
     Timer { id: enter; interval: 180; onTriggered: if (Popup.hoverMayOpen(root)) root.reveal(false) }
     Timer { id: leave; interval: 800; onTriggered: if (Popup.leaveCloses(root)) root.dismiss() }
     Timer { interval: 1000; repeat: true; running: root.opened && root.idleClose > 0; onTriggered: if (Popup.idleCloses(root, Date.now())) root.dismiss() }
-    Timer { id: conceal; interval: Shared.DesktopStyle.slow }
     readonly property bool dockCatcher: ShellLayout.isDock && !catchBarClicks
     Shared.ClickCatcher {
-        active: Popup.outsideCloses(root) && !root.dockCatcher
+        active: root.catchesOutside && !root.dockCatcher
         topInset: root.catchBarClicks ? 0 : PanelStyle.topChromeHeight
         bottomInset: root.catchBarClicks ? 0 : PanelStyle.bottomChromeHeight
         onClicked: root.dismiss()
     }
     Variants {
-        model: Popup.outsideCloses(root) && root.dockCatcher ? Quickshell.screens : []
+        model: root.catchesOutside && root.dockCatcher
+            ? Quickshell.screens : []
         PanelWindow {
             id: catcher
             required property var modelData
@@ -164,7 +261,12 @@ PanelWindow {
     }
     Rectangle {
         id: body
-        anchors.fill: parent
+        x: (root.fromRect ? root.blend(root.fromRect.x, root.targetLeft) : root.targetLeft) - root.viewLeft
+        y: (root.fromRect ? root.blend(root.fromRect.y, root.targetTop) : root.targetTop) - root.viewTop
+        width: root.fromRect ? root.blend(root.fromRect.width, root.fittedWidth) : root.fittedWidth
+        height: root.fromRect ? root.blend(root.fromRect.height, root.drawnHeight) : root.drawnHeight
+        clip: true
+        enabled: root.interactive
         radius: Shared.DesktopStyle.radiusWindow
         readonly property color surfaceBase: ShellLayout.blend(Colors.background, root.tone, ShellLayout.glassPopups ? 0.045 : 0.035)
         readonly property var glass: Colors.glass(surfaceBase, 0.86)
@@ -174,20 +276,35 @@ PanelWindow {
         border.width: Shared.DesktopStyle.stroke
         border.color: ShellLayout.glassPopups ? glass.edge : Colors.windowOutline
         opacity: root.opened ? 1 : 0
-        transform: Translate {
-            readonly property int distance: root.opened ? 0 : Shared.DesktopStyle.px(12)
-            x: root.sideEdge === "left" ? -distance : root.sideEdge === "right" ? distance : 0
-            y: root.sideEdge ? 0 : root.above ? distance : -distance
-            Behavior on x { NumberAnimation { duration: Shared.DesktopStyle.normal; easing.type: Easing.OutCubic } }
-            Behavior on y { NumberAnimation { duration: Shared.DesktopStyle.normal; easing.type: Easing.OutCubic } }
+        Behavior on opacity {
+            id: fade
+            enabled: root.animateReveal
+            NumberAnimation {
+                duration: fade.targetValue > 0 ? Shared.DesktopStyle.popupIn : Shared.DesktopStyle.popupOut
+                easing.type: Easing.OutCubic
+            }
         }
-        Behavior on opacity { NumberAnimation { duration: Shared.DesktopStyle.normal; easing.type: Easing.OutCubic } }
+        transform: Scale {
+            id: grow
+            origin.x: root.growX; origin.y: root.growY
+            property real factor: root.opened ? 1 : Shared.DesktopStyle.pressScale
+            xScale: factor; yScale: factor
+            Behavior on factor {
+                id: scaleMotion
+                enabled: root.animateReveal
+                NumberAnimation {
+                    duration: scaleMotion.targetValue === 1 ? Shared.DesktopStyle.popupIn : Shared.DesktopStyle.popupOut
+                    easing.type: Easing.BezierSpline; easing.bezierCurve: Shared.DesktopStyle.easeOut
+                }
+            }
+        }
         HoverHandler { id: hover; onPointChanged: root.touch() }
         Keys.onEscapePressed: root.dismiss()
         Keys.onPressed: event => { root.touch(); event.accepted = false }
         ColumnLayout {
             id: column
-            anchors { left: parent.left; right: parent.right; top: parent.top; margins: Shared.DesktopStyle.space4 }
+            x: Shared.DesktopStyle.space4; y: Shared.DesktopStyle.space4
+            width: Math.max(0, root.fittedWidth - 2 * Shared.DesktopStyle.space4)
             spacing: Shared.DesktopStyle.space3
         }
     }

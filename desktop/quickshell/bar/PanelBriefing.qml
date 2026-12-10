@@ -27,15 +27,29 @@ Singleton {
     property var usage: []
     property double clock: Date.now() / 1000
     readonly property var providers: [
-        { id: 'codex', label: 'Codex', glyph: '\u{EC81}' },
+        { id: 'google', label: 'Antigravity', glyph: '\u{F0674}' },
         { id: 'claude', label: 'Claude', glyph: '\u{EC82}' },
-        { id: 'opencode', label: 'OpenCode', glyph: '\u{F0121}' },
+        { id: 'codex', label: 'Codex', glyph: '\u{EC81}' },
         { id: 'ollama', label: 'Ollama', glyph: '\u{F06A9}' },
+        { id: 'opencode', label: 'OpenCode', glyph: '\u{F0121}' }
     ]
-    readonly property var chipProviders: providers.slice(0, 2)
+    readonly property var chipProviders: providers.filter(p => ['google', 'claude', 'codex'].includes(p.id))
     function provider(id) { return usage.find(p => p.id === id) || {} }
+    function visibleWindows(data) {
+        const windows = ((data && data.windows) || []).filter(w => !!w)
+        if (!windows.length) return []
+        const activeGroups = new Set(windows.filter(w => w.unused !== true).map(w => w.label || ''))
+        if (activeGroups.size) return windows.filter(w => activeGroups.has(w.label || ''))
+        const preferred = windows.some(w => w.label === 'Gemini') ? 'Gemini' : (windows[0].label || '')
+        return windows.filter(w => (w.label || '') === preferred)
+    }
     function tightest(data) {
         return (data.windows || []).reduce((best, w) => !best || w.usedPercent > best.usedPercent ? w : best, null)
+    }
+    function chipLimit(data, kind) {
+        const windows = visibleWindows(data)
+        const wanted = windows.filter(w => kind === 'long' ? w.windowMinutes >= 1440 : kind === 'short' ? w.windowMinutes > 0 && w.windowMinutes < 1440 : true)
+        return tightest({ windows: wanted.length ? wanted : windows })
     }
     function period(minutes) {
         if (!minutes) return 'Quota'
@@ -43,11 +57,19 @@ Singleton {
         if (minutes % 60 === 0) return (minutes / 60) + 'h'
         return minutes + 'm'
     }
+    function windowTitle(window) {
+        if (!window) return ''
+        const span = period(window.windowMinutes)
+        return !window.label || ['codex', 'All models'].includes(window.label) ? span : span + ' · ' + window.label
+    }
     function usageStale(data) {
         return stale(data, 300) || (data.windows || []).some(w => w.resetsAt && w.resetsAt <= clock)
     }
+    function chipStale(data, limit) {
+        return stale(data, 300) || !!(limit && limit.resetsAt && limit.resetsAt <= clock)
+    }
     function resetText(window) {
-        if (!window.resetsAt) return 'Reset time unavailable'
+        if (!window.resetsAt) return window.unused === true ? 'Starts on first use' : 'Reset time unavailable'
         const mins = Math.ceil((window.resetsAt - clock) / 60)
         if (mins <= 0) return 'Reset due · waiting for an update'
         const left = mins >= 1440 ? Math.floor(mins / 1440) + 'd ' + Math.floor(mins % 1440 / 60) + 'h'
@@ -58,7 +80,6 @@ Singleton {
     function stamp(data) { return data.updatedAt ? Qt.formatDateTime(new Date(data.updatedAt * 1000), 'dd MMM HH:mm') : 'Not checked yet' }
     function refresh() {
         if (wanted("ai") && !usageFetch.running) usageFetch.running = true
-        if (wanted("backups") && !backupFetch.running) backupFetch.running = true
     }
     onActiveChanged: if (active) refresh()
     Component.onCompleted: if (active) refresh()

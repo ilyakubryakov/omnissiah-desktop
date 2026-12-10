@@ -58,3 +58,16 @@ class NetworkIntegrationTests(unittest.TestCase):
         with patch.object(desktop, 'run', side_effect=[device, old, b'[]', b'none']), \
                 patch.object(Path, 'read_text', side_effect=FileNotFoundError):
             self.assertEqual(desktop.network_state()['primary'], 'eth0')
+
+    def test_popups_follow_the_server_without_marker_or_polling(self):
+        qml = (ROOT / 'quickshell/bar/NotificationPopups.qml').read_text()
+        data = (ROOT / 'quickshell/bar/DesktopData.qml').read_text()
+        self.assertIn('readonly property var rows: NotificationService.cards', qml)
+        for gone in ('oninix-mako-notify', 'FileView', 'Process', 'repeat: true', 'DesktopData.helper', 'notification-fullscreen'):
+            self.assertNotIn(gone, qml, gone)
+        for gone in ('notificationRead', 'readNotifications', '"notifications"].concat'):
+            self.assertNotIn(gone, data, gone)
+        self.assertIn('property var notifications: NotificationService.snapshot', data)
+
+if __name__ == '__main__':
+    unittest.main()

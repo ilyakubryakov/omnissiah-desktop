@@ -19,6 +19,28 @@ Singleton {
         return NotificationLogic.popupPrefs(value)
     }
     function setNotificationPopups(patch) { send("notification-popups", patch) }
+    property var savedAiChip: ({ pinned: [], window: "max" })
+    readonly property var aiChip: aiChipPreview(savedAiChip, [activeTask].concat(queue))
+    function aiChipPrefs(value) {
+        const pins = Array.isArray(value?.pinned) ? value.pinned : [value?.pinned]
+        return { pinned: ["codex", "claude", "google"].filter(id => pins.includes(id)),
+            window: ["max", "short", "long"].includes(value?.window) ? value.window : "max" }
+    }
+    function aiChipPreview(saved, tasks) {
+        let value = aiChipPrefs(saved)
+        for (const task of tasks) {
+            if (task?.[0] === "ai-chip") value = aiChipPrefs(Object.assign({}, value, task[1]))
+            if (task?.[0] === "ai-chip-pin") {
+                const {id, enabled} = task[1]
+                const pins = value.pinned.filter(pin => pin !== id)
+                if (enabled) pins.push(id)
+                value = aiChipPrefs({ pinned: pins, window: value.window })
+            }
+        }
+        return value
+    }
+    function setAiChip(patch) { send("ai-chip", patch) }
+    function setAiPin(id, enabled) { send("ai-chip-pin", { id: id, enabled: enabled }) }
     property var activeTask: null
     property var savedLaunchpad: null
     readonly property var launchpadSize: {
@@ -52,6 +74,8 @@ Singleton {
             savedLaunchpad = data.prefs.launchpad || null
         const popups = NotificationLogic.popupPrefs(data.prefs.notificationPopups)
         if (JSON.stringify(savedNotificationPopups) !== JSON.stringify(popups)) savedNotificationPopups = popups
+        const chip = aiChipPrefs(data.prefs.aiChip)
+        if (JSON.stringify(savedAiChip) !== JSON.stringify(chip)) savedAiChip = chip
         for (const key of ["looks", "devices"])
             if (JSON.stringify(root[key]) !== JSON.stringify(data[key])) root[key] = data[key]
         undoAvailable = !!data.undo; undoLabel = data.undoLabel || ""

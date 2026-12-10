@@ -1,5 +1,5 @@
 function groupbarHeight(client) {
-    return client.grouped && client.grouped.length > 1 ? 20 : 0;
+    return client.grouped && client.grouped.length > 0 ? 32 : 0;
 }
 
 function coversArea(windows, area, padding) {

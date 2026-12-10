@@ -43,7 +43,7 @@ Item {
         y: Shared.DesktopStyle.px(20)
         anchors.horizontalCenter: parent.horizontalCenter
         scale: tile.dropInto ? 1.1 : 1
-        Behavior on scale { NumberAnimation { duration: 120 } }
+        Behavior on scale { NumberAnimation { duration: Shared.DesktopStyle.control; easing.type: Easing.BezierSpline; easing.bezierCurve: Shared.DesktopStyle.easeOut } }
 
         LaunchpadIcon {
             visible: !tile.isFolder

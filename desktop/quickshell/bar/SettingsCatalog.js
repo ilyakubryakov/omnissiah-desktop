@@ -9,7 +9,7 @@ var pages = [
     {id:"themes", group:"personal", tone:"cyan", title:"Themes & wallpapers", glyph:"\u{F03D8}", keywords:"theme wallpaper colors light dark тема обои цвет светлая темная"},
     {id:"panels", group:"personal", tone:"cyan", title:"Panels & windows", glyph:"\u{F056E}", keywords:"gap gaps tiling panel rounding radius width height opacity appearance font metrics geometry spacing unit density focus ring native unified dock omarchy style blur glass border effects magnify гап отступ панели скругление длина высота прозрачность шрифт метрики геометрия радиус плотность док омарчи стиль лупа стекло эффекты"},
     {id:"apps", group:"personal", tone:"cyan", title:"Apps & icons", glyph:"\u{F003B}", keywords:"icons launchers pin applications tint monochrome duotone значки иконки приложения закрепить тон монохром дуотон"},
-    {id:"notifications", group:"personal", tone:"cyan", title:"Notifications", glyph:"\u{F009A}", keywords:"notifications popups toasts alerts delivery rules tier important quiet hidden ignored do not disturb mako уведомления всплывающие оповещения правила доставка тихие важные скрытые"},
+    {id:"notifications", group:"personal", tone:"cyan", title:"Notifications", glyph:"\u{F009A}", keywords:"notifications popups toasts alerts delivery rules tier important quiet hidden ignored do not disturb уведомления всплывающие оповещения правила доставка тихие важные скрытые"},
     {id:"modes", group:"work", tone:"yellow", title:"Work modes", glyph:"\u{F00D6}", keywords:"call meeting music record game focus режим звонок запись встреча работа"},
     {id:"calendars", group:"work", tone:"yellow", title:"Calendars", glyph:"\u{F00ED}", keywords:"google microsoft office calendar meeting календарь встречи аккаунт"},
     {id:"session", group:"work", tone:"yellow", title:"Session", glyph:"\u{F04C5}", keywords:"shortcuts capture recording autostart горячие клавиши запись автозапуск"},
@@ -19,19 +19,23 @@ var pages = [
 ]
 var items = {
     audio: [["Output", "volume speakers headphones громкость наушники колонки"], ["Microphone", "mic input gain микрофон вход"],
+            ["Noise cancelling", "rnnoise denoise microphone calls шумоподавление микрофон звонок"],
             ["System sounds", "event notification beeps системные звуки уведомления"],
             ["Applications", "app volume streams приложения потоки"]],
     network: [["Wi-Fi", "wireless wlan вайфай беспроводная"], ["Wired", "ethernet lan кабель проводная"],
               ["Bluetooth", "pair headset блютуз"], ["DNS provider", "dns cloudflare google dhcp resolver днс"],
               ["Advanced network settings", "nm nmtui сеть"]],
-    displays: [["Arrangement", "position layout monitors расположение мониторы"], ["Reset to defaults", "reset сброс"],
+    displays: [["Screens", "tv extended desk экран телевизор"],
+               ["Arrangement", "position layout monitors расположение мониторы"], ["Reset to defaults", "reset сброс"],
                ["Night light", "warm blue light schedule warmth ночной свет расписание"]],
     devices: [["Keyboard", "layout repeat раскладка клавиатура"], ["Mouse", "pointer speed мышь скорость"], ["Touchpad", "tap scroll тачпад"],
               ["Natural scrolling", "scroll direction прокрутка"], ["Printers", "print принтер печать"], ["Scanners", "scan сканер"]],
     power: [["Lock and sleep", "lock suspend блокировка сон"], ["Screen off", "dpms display off экран выключить"],
-            ["Keep awake", "caffeine inhibit не засыпать"], ["Battery", "charge батарея заряд"], ["Brightness", "яркость"]],
-    themes: [["Palette", "colors palette цвета палитра"], ["Light & dark", "schedule sun day night светлая темная расписание"],
-             ["Wallpaper", "wallpaper background обои фон"], ["Open wallpaper gallery", "gallery picker галерея"],
+            ["Keep awake", "caffeine inhibit не засыпать"], ["Battery", "charge health cycles батарея заряд здоровье"],
+            ["Charge to only 80%", "charge limit 80 top up лимит зарядки"], ["Brightness", "яркость"]],
+    themes: [["Palette", "colors palette цвета палитра"], ["Schedule", "light dark schedule sun day night светлая темная расписание"],
+             ["Wallpaper", "wallpaper background обои фон"], ["Dim & blur behind windows", "dim blur wallpaper windows затемнение размытие обои окна"],
+             ["Open wallpaper gallery", "gallery picker галерея"],
              ["Saved looks", "preset look сохраненный вид пресет"]],
     panels: [["Desktop style", "classic omarchy dock layout стиль док омарчи"],
              ["Dock visibility", "dock intellihide smart hide autohide док скрытие"],
@@ -46,7 +50,7 @@ var items = {
              ["Panel corners", "square soft rounded bar chips dock углы панели квадратные скругление"],
              ["App window corners", "square soft rounded shadow hyprland rounding углы окна приложений скругление тень"], ["Between tiled windows", "gaps гапы отступы"],
              ["Desktop cards", "widgets desktop виджеты карточки рабочий стол"],
-             ["Show Today card", "agenda calendar desktop widget"], ["Show music visualizer", "spectrum pinned desktop"]],
+             ["Show Today card", "agenda calendar desktop widget"], ["Show agent office", "agents bridge command office desktop widget"], ["Show music visualizer", "spectrum pinned desktop"]],
     notifications: [["Do not disturb", "dnd mute silence quiet hours не беспокоить тишина"],
                     ["Delivery rules", "tier important quiet hidden rule правила доставка важные тихие скрытые"],
                     ["Often ignored", "suggestions never opened make quiet игнорируемые предложения"],
@@ -63,6 +67,7 @@ var items = {
               ["Apps on workspaces", "workspace rules рабочие столы"], ["Default apps", "browser mail default по умолчанию браузер"]],
     agents: [["Accounts", "sign in sign-in login auth account subscription"],
              ["Budget", "usage quota limits"], ["Default agent", "system management antigravity agy claude codex"],
+             ["Panel quota window", "ai chip bar pin quota 5h 7d"],
              ["Local models", "llm ollama"]],
     system: [["Doctor", "diagnostics health failed services"], ["NixOS", "generation rebuild update"],
              ["Time zone", "timezone clock"], ["Voice and machine spirit", "dictation whisper system management"]],
@@ -88,7 +93,7 @@ function target(query) {
         [/gap|гап|отступ/, "Between tiled windows"], [/microphone|микрофон/, "Microphone"],
         [/volume|громкость|output|наушники/, "Output"],
         [/bluetooth/, "Bluetooth"], [/keyboard|расклад|клавиат/, "Keyboard"], [/wallpaper|обои/, "Wallpaper"],
-        [/battery|батаре/, "Battery"], [/idle|автоблок|засып|sleep/, "Lock and sleep"], [/backup|бэкап/, "NixOS"]]
+        [/battery|батаре/, "Battery"], [/idle|автоблок|засып|sleep/, "Lock and sleep"]]
     for (const pair of targets) if (pair[0].test(text)) return pair[1]
     return ""
 }

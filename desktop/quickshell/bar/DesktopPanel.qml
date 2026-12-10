@@ -16,6 +16,10 @@ FloatingWindow {
     signal toolRequested(string tool)
     property bool opened: false
     property bool presented: false
+    property bool instant: false
+    property bool openingFromKey: false
+    readonly property bool gaming: Shared.StationMode.gaming
+    onGamingChanged: if (gaming) close(true)
     property string page: "controls"
     property string section: "network"
     property string appearanceSection: "themes"
@@ -26,7 +30,7 @@ FloatingWindow {
         Math.ceil(Math.max(...Catalog.pages.map(page => navigationMetrics.advanceWidth(page.title))))
         + Shared.DesktopStyle.iconLarge + Shared.DesktopStyle.space4 + 2 * Shared.DesktopStyle.space2)
     screen: Shared.Screens.main
-    visible: Shared.Screens.main !== null && presented
+    visible: Shared.Screens.main !== null && presented && !gaming
     implicitWidth: Math.min(Shared.DesktopStyle.px(1080), screen ? screen.width - Shared.DesktopStyle.px(40) : Shared.DesktopStyle.px(1080))
     implicitHeight: Math.min(Shared.DesktopStyle.px(900), screen ? screen.height - Shared.DesktopStyle.px(80) : Shared.DesktopStyle.px(900))
     minimumSize: Qt.size(Math.min(Shared.DesktopStyle.px(760), implicitWidth), Math.min(Shared.DesktopStyle.px(560), implicitHeight))
@@ -56,27 +60,35 @@ FloatingWindow {
         focusText = target || ""; highlightY = -1; restoreScroll.restart()
         DesktopData.refresh()
     }
-    function show(which, focusTarget) {
+    function show(which, focusTarget, withoutMotion) {
+        if (gaming) return
         if (which === "guide") { openGuide(); return }
         if (which === "notifications") { DesktopData.notificationsRequested(); return }
-        PopupState.close(); hideDelay.stop(); presented = true
+        PopupState.close(); hideDelay.stop(); instant = !!withoutMotion; presented = true
         let key = which === "controls" ? (DesktopData.controlTab || ShellPrefs.ui.last || "network") : which === "appearance" ? "themes"
             : which === "notification-settings" ? "notifications" : which
         const target = which === "wallpaper" ? "Wallpaper" : focusTarget
         if (which === "wallpaper") key = "themes"
-        choose(key, target); opened = true; DesktopData.open = true; DesktopData.refresh(); DesktopData.error = ""
+        openingFromKey = instant
+        if (instant) { pageEnter.stop(); pageLoader.entrance = 1 }
+        choose(key, target)
+        openingFromKey = false
+        opened = true; DesktopData.open = true; DesktopData.refresh(); DesktopData.error = ""
         Hypr.refresh(); body.forceActiveFocus()
         const client = Hypr.clients.find(c => c.class === "org.quickshell" && Hypr.title(c) === root.title)
         if (client) Minimized.show(client)
     }
-    function close() {
+    function close(withoutMotion) {
         if (!opened) return
-        remember(); ShellPrefs.editingPanels = false; opened = false; hideDelay.restart(); DesktopData.open = false; DesktopData.controlTab = ""
+        instant = !!withoutMotion
+        remember(); ShellPrefs.editingPanels = false; opened = false; DesktopData.open = false; DesktopData.controlTab = ""
+        if (instant || !Shared.DesktopStyle.popupOut) presented = false
+        else hideDelay.restart()
         DesktopData.clips = []; CalendarAccounts.opened = false
     }
-    function toggle(which) {
-        if (opened && Hypr.active.class === "org.quickshell" && Hypr.active.title === title) close()
-        else show(which)
+    function toggle(which, withoutMotion) {
+        if (opened && Hypr.active.class === "org.quickshell" && Hypr.active.title === title) close(withoutMotion)
+        else show(which, "", withoutMotion)
     }
     function openGuide() { close(); guideRequested() }
     function findLabel(item, text) {
@@ -100,17 +112,17 @@ FloatingWindow {
         }
     }
     Timer { id: highlightDelay; interval: 2000; onTriggered: root.highlightY = -1 }
-    Timer { id: hideDelay; interval: Shared.DesktopStyle.fast; onTriggered: if (!root.opened) root.presented = false }
+    Timer { id: hideDelay; interval: Shared.DesktopStyle.popupOut; onTriggered: if (!root.opened) root.presented = false }
     IpcHandler {
         target: "desktop"
         function toggle(page: string): void {
-            if (page === "controls" && ControlCenterState.toggle()) return
-            if (page === "notifications") { DesktopData.notificationsToggleRequested(); return }
-            if (page === "overview" || page === "clipboard") { root.close(); root.toolRequested(page); return }
-            root.toggle(page === "settings" ? "controls" : page)
+            if (page === "controls" && PopupState.withoutMotion(() => ControlCenterState.toggle())) return
+            if (page === "notifications") { PopupState.withoutMotion(() => DesktopData.notificationsToggleRequested()); return }
+            if (page === "overview" || page === "clipboard") { root.close(true); root.toolRequested(page); return }
+            root.toggle(page === "settings" ? "controls" : page, true)
         }
-        function close(): void { root.close() }
-        function control(tab: string): void { root.show(tab) }
+        function close(): void { root.close(true) }
+        function control(tab: string): void { root.show(tab, "", true) }
     }
     Connections { target: ShellPrefs; function onReady() { root.scrollPositions = ShellPrefs.ui.scroll || ({}) } function onChanged() { if (root.opened && root.page === "appearance") DesktopData.readAppearance() } }
     Connections { target: PinnedApps; function onSettingsRequested() { root.show("apps") } }
@@ -123,7 +135,13 @@ FloatingWindow {
     FocusScope {
         id: body; anchors.fill: parent
         opacity: root.opened ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: Shared.DesktopStyle.fast } }
+        Behavior on opacity {
+            enabled: !root.instant
+            NumberAnimation {
+                duration: root.opened ? Shared.DesktopStyle.popupIn : Shared.DesktopStyle.popupOut
+                easing.type: Easing.OutCubic
+            }
+        }
         Keys.onEscapePressed: { if (search.text) search.clear(); else root.close() }
         Keys.onPressed: event => {
             if (root.opened && event.key === Qt.Key_F && (event.modifiers & Qt.ControlModifier)) {
@@ -213,9 +231,14 @@ FloatingWindow {
                     RowLayout {
                         Layout.fillWidth: true
                         UiLabel { text: Catalog.page(root.section).title; font.pixelSize: Shared.DesktopStyle.textHeadline; font.weight: Font.DemiBold; Layout.fillWidth: true }
-                        UiLabel { visible: DesktopData.busy || ShellPrefs.busy; text: "Saving…"; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.textSmall }
+                        UiLabel { visible: DesktopData.busy || ShellPrefs.busy || ShellLayout.busy; text: "Saving…"; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.textSmall }
                     }
-                    UiLabel { visible: DesktopData.error !== "" || ShellPrefs.error !== ""; text: DesktopData.error || ShellPrefs.error; color: Colors.statusUrgent; Layout.fillWidth: true }
+                    UiLabel {
+                        readonly property string bannerError: DesktopData.error || ShellPrefs.error || ShellLayout.error || LiveWallpaperData.actionError
+                        visible: bannerError !== ""
+                        text: bannerError
+                        color: Colors.statusUrgent; Layout.fillWidth: true
+                    }
                     RowLayout {
                         visible: root.page === "appearance" && ShellPrefs.undoAvailable
                         Layout.fillWidth: true
@@ -231,8 +254,12 @@ FloatingWindow {
                             id: pageLoader; width: scroll.availableWidth - Shared.DesktopStyle.px(12); active: root.presented
                             property real entrance: 1
                             opacity: entrance
-                            onLoaded: { pageEnter.restart(); restoreScroll.restart() }
-                            NumberAnimation { id: pageEnter; target: pageLoader; property: "entrance"; from: 0; to: 1; duration: Shared.DesktopStyle.fast }
+                            onLoaded: restoreScroll.restart()
+                            onSourceComponentChanged: if (root.opened && !root.openingFromKey) pageEnter.restart()
+                            NumberAnimation {
+                                id: pageEnter; target: pageLoader; property: "entrance"; from: 0; to: 1
+                                duration: Shared.DesktopStyle.control; easing.type: Easing.OutCubic
+                            }
                             sourceComponent: root.page === "appearance" ? appearance : root.page === "calendars" ? calendars : root.page === "modes" ? modes
                                 : root.page === "notifications" ? notificationSettings : controls
                             Rectangle {

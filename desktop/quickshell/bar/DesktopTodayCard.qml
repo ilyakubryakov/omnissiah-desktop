@@ -137,38 +137,54 @@ Rectangle {
                 spacing: 0
                 Repeater {
                     model: root.agenda
-                    RowLayout {
+                    Rectangle {
                         id: eventRow
                         required property var modelData
                         readonly property bool past: modelData.state === "past"
                         readonly property bool live: modelData.state === "now"
                         readonly property bool next: modelData.state === "next"
+                        readonly property color highlightTone: live ? Colors.statusAvailable : Colors.accent
                         Layout.fillWidth: true
-                        Layout.preferredHeight: Shared.DesktopStyle.px(27)
-                        spacing: Shared.DesktopStyle.px(8)
-                        UiLabel {
-                            Layout.preferredWidth: Shared.DesktopStyle.px(48)
-                            text: eventRow.modelData.start ? root.time(eventRow.modelData.start) : "All day"
-                            color: Colors.muted
-                            font.pixelSize: Shared.DesktopStyle.px(12)
-                            wrapMode: Text.NoWrap
-                        }
+                        Layout.preferredHeight: Shared.DesktopStyle.px(28)
+                        radius: Shared.DesktopStyle.radiusSmall
+                        color: live || next ? Qt.alpha(highlightTone, 0.14) : "transparent"
+
                         Rectangle {
-                            readonly property int size: Shared.DesktopStyle.px(6)
-                            Layout.preferredWidth: size
-                            Layout.preferredHeight: size
-                            radius: size / 2
-                            color: eventRow.live ? Colors.statusAvailable : eventRow.next ? Colors.accent
-                                : eventRow.past ? Colors.dim : Colors.muted
+                            visible: eventRow.live || eventRow.next
+                            anchors { left: parent.left; top: parent.top; bottom: parent.bottom; margins: Shared.DesktopStyle.px(4) }
+                            width: Shared.DesktopStyle.px(2)
+                            radius: Shared.DesktopStyle.radiusBadge
+                            color: eventRow.highlightTone
                         }
-                        UiLabel {
-                            Layout.fillWidth: true
-                            text: eventRow.modelData.title || "Untitled event"
-                            color: eventRow.past ? Colors.muted : Colors.foreground
-                            font.pixelSize: Shared.DesktopStyle.px(13)
-                            font.weight: eventRow.live || eventRow.next ? Font.DemiBold : Font.Normal
-                            wrapMode: Text.NoWrap
-                            elide: Text.ElideRight
+
+                        RowLayout {
+                            anchors { fill: parent; leftMargin: Shared.DesktopStyle.px(8); rightMargin: Shared.DesktopStyle.px(6) }
+                            spacing: Shared.DesktopStyle.px(8)
+                            UiLabel {
+                                Layout.preferredWidth: Shared.DesktopStyle.px(48)
+                                text: eventRow.modelData.start ? root.time(eventRow.modelData.start) : "All day"
+                                color: eventRow.live || eventRow.next ? Colors.foreground : Colors.muted
+                                font.pixelSize: Shared.DesktopStyle.px(12)
+                                font.weight: eventRow.live || eventRow.next ? Font.DemiBold : Font.Normal
+                                wrapMode: Text.NoWrap
+                            }
+                            Rectangle {
+                                readonly property int size: Shared.DesktopStyle.px(6)
+                                Layout.preferredWidth: size
+                                Layout.preferredHeight: size
+                                radius: size / 2
+                                color: eventRow.live ? Colors.statusAvailable : eventRow.next ? Colors.accent
+                                    : eventRow.past ? Colors.dim : Colors.muted
+                            }
+                            UiLabel {
+                                Layout.fillWidth: true
+                                text: eventRow.modelData.title || "Untitled event"
+                                color: eventRow.past ? Colors.muted : Colors.foreground
+                                font.pixelSize: Shared.DesktopStyle.px(13)
+                                font.weight: eventRow.live || eventRow.next ? Font.DemiBold : Font.Normal
+                                wrapMode: Text.NoWrap
+                                elide: Text.ElideRight
+                            }
                         }
                     }
                 }

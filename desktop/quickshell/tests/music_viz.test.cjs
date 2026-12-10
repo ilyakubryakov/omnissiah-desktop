@@ -173,8 +173,10 @@ assert.match(matrixPart, /fragmentShader: Qt\.resolvedUrl\("shaders\/music_viz\.
 assert.deepEqual(plain(viz.litPacked([0, 0.5, 1], 3, 4, 6)), [1, 2, 4, 0, 0, 0]);
 assert.equal(viz.litPacked([], 96, 8, 96).length, 96);
 assert.deepEqual(plain(viz.litPacked([1, 1, 1], 2, 4, 4)), [4, 4, 0, 0], 'columns beyond the grid stay dark');
-for (let slot = 0; slot < 6; slot++)
-    assert.match(viewSource, new RegExp('property matrix4x4 l' + slot + ': Qt\\.matrix4x4\\(\\.\\.\\.lit\\.slice\\(' + slot * 16 + ', ' + (slot + 1) * 16 + '\\)\\)'));
+for (let slot = 0; slot < 6; slot++) {
+    assert.match(viewSource, new RegExp('property matrix4x4 l' + slot + ':'));
+    assert.match(viewSource, new RegExp('l' + slot + ' = Qt\\.matrix4x4\\(\\.\\.\\.lit\\.slice\\(' + slot * 16 + ', ' + (slot + 1) * 16 + '\\)\\)'));
+}
 const shader = read('bar/shaders/music_viz.frag');
 const uniforms = shader.slice(shader.indexOf('uniform buf {'), shader.indexOf('};')).split('\n')
     .map(line => line.match(/^\s+(?:mat4|vec4|float) (\w+);/)).filter(Boolean).map(match => match[1]).filter(name => !name.startsWith('qt_'));

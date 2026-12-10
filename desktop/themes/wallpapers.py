@@ -16,7 +16,7 @@ REPO = Path(__file__).resolve().parent.parent
 STATE = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state'))) / 'theme'
 CONFIG = STATE / 'wallpapers.json'
 EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp'}
-EMBLEM = REPO / 'dotfiles/.config/fastfetch/mechanicus.ans'
+EMBLEM = REPO / 'fastfetch/mechanicus.ans'
 FALLBACK = Path(os.environ.get('XDG_CACHE_HOME', str(Path.home() / '.cache'))) / 'oninix/fallback-wallpaper'
 ANSI = ['dark_background', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white',
         'muted', 'bright_red', 'bright_green', 'bright_yellow', 'bright_blue',
@@ -153,10 +153,12 @@ def local_path(value, directory=False):
 def apply(path):
     path = local_path(path)
     if os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
-        result = subprocess.run(['hyprctl', 'hyprpaper', 'wallpaper', ',' + str(path)],
-                                capture_output=True, text=True, timeout=12)
-        if result.returncode or result.stdout.strip().lower() not in {'', 'ok'}:
-            raise RuntimeError('The wallpaper service could not apply this image')
+        sys.path.insert(0, str(REPO / 'lib'))
+        import oninix_wallpaper
+        try:
+            oninix_wallpaper.set(path)
+        except (OSError, ValueError):
+            raise RuntimeError('The wallpaper could not be saved for the panel') from None
         link = Path.home() / '.cache/hyprlock-wall'
         link.parent.mkdir(parents=True, exist_ok=True)
         temporary = link.with_name('.hyprlock-wall-' + str(os.getpid()))

@@ -87,6 +87,7 @@ Singleton {
         if (c.includes("spotify")) return "\u{F04C7}"
         if ((c.includes("1password") || c.includes("onepassword"))) return "\u{F0881}"
         if (c.includes("okular")) return "\u{F0219}"
+        if (c.includes("antigravity")) return "\u{F0674}"
         if (c.includes("claude")) return "\u{EC82}"
         if (c.includes("chatgpt") || c.includes("codex")) return "\u{EC81}"
         if (c.includes("steam")) return "\u{F04D3}"

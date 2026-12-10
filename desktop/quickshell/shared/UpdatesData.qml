@@ -49,7 +49,7 @@ Singleton {
         onLoaded: { try { root.result = JSON.parse(text()) } catch (_) { root.error = "Update check cache unreadable" } }
     }
     Timer {
-        interval: root.checking ? 5000 : 60000; running: true; repeat: true; triggeredOnStart: true
+        interval: root.checking ? 5000 : 60000; running: PowerState.screenOn || root.checking; repeat: true; triggeredOnStart: true
         onTriggered: { root.clock = Date.now() / 1000; if (!statusProcess.running) statusProcess.running = true }
     }
     Process {

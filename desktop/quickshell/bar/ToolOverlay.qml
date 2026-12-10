@@ -9,14 +9,16 @@ PanelWindow {
     id: root
     property string title: ""
     property bool opened: false
+    readonly property bool gaming: Shared.StationMode.gaming
+    onGamingChanged: if (gaming) close()
     property int cardWidth: Shared.DesktopStyle.px(960)
     property int cardHeight: Shared.DesktopStyle.px(720)
     default property alias content: body.data
-    function open() { PopupState.close(); opened = true }
+    function open() { if (!gaming && screen) { PopupState.close(); opened = true } }
     function close() { opened = false }
     function toggle() { opened ? close() : open() }
     screen: Shared.Screens.main
-    visible: (opened || fade.running) && Shared.Screens.main !== null
+    visible: opened && !gaming && screen !== null
     anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Ignore
     color: "transparent"
@@ -24,11 +26,8 @@ PanelWindow {
     WlrLayershell.namespace: "oninix-tool"
     WlrLayershell.keyboardFocus: opened ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     Rectangle {
-        id: shade
         anchors.fill: parent
         color: Qt.alpha(Colors.darkBackground, 0.55)
-        opacity: root.opened ? 1 : 0
-        Behavior on opacity { NumberAnimation { id: fade; duration: Shared.DesktopStyle.fast } }
         MouseArea { anchors.fill: parent; onClicked: root.close() }
     }
     FocusScope {
@@ -37,8 +36,6 @@ PanelWindow {
         width: Math.min(root.cardWidth, root.width - Shared.DesktopStyle.px(80))
         height: Math.min(root.cardHeight, root.height - Shared.DesktopStyle.px(120))
         focus: root.opened
-        opacity: shade.opacity
-        scale: 0.97 + 0.03 * shade.opacity
         Keys.onEscapePressed: root.close()
         Rectangle {
             anchors.fill: parent

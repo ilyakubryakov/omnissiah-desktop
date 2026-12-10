@@ -108,16 +108,13 @@ class GameModeTests(unittest.TestCase):
 
     def test_manual_game_mode_offers_return_to_normal(self):
         self.mode({'name': 'game', 'since': 10})
-        result = desktop.subprocess.CompletedProcess([], 0, '', '')
         with patch.object(desktop, 'GAME_QUIET_SECONDS', 0), patch.object(desktop, 'profile') as profile, \
                 patch.object(desktop, 'games_running', return_value=False), \
-                patch.object(desktop.subprocess, 'run', return_value=result) as notify:
+                patch.object(desktop.oninix_notify, 'wait_action', return_value=None) as offer:
             desktop.game_closed()
         profile.assert_not_called()
-        notify.assert_called_once()
-        command = notify.call_args.args[0]
-        self.assertEqual(command[0], 'notify-send')
-        self.assertIn('--action=default=Return to Normal', command)
+        offer.assert_called_once()
+        self.assertEqual(offer.call_args.kwargs['actions'], {'default': 'Return to Normal'})
 
     def test_returns_after_quiet_period(self):
         self.mode({'name': 'game', 'auto': {'from': 'music', 'at': 1}})
@@ -137,11 +134,11 @@ class GameModeTests(unittest.TestCase):
             desktop.game_closed()
         profile.assert_not_called()
 
-    def test_offer_expires_and_is_dismissed(self):
+    def test_offer_expires_without_switching_profile(self):
         self.mode({'name': 'call', 'since': 10})
-        timeout = desktop.subprocess.TimeoutExpired('notify-send', 1, output=b'42\n')
-        with patch.object(desktop.subprocess, 'run', side_effect=timeout), \
-                patch.object(desktop, 'run') as run, patch.object(desktop, 'profile') as profile:
+        with patch.object(desktop.oninix_notify, 'wait_action', return_value=None) as offer, \
+                patch.object(desktop, 'profile') as profile:
             desktop.game_offer('game', session=('call', 10))
         profile.assert_not_called()
-        run.assert_called_once_with(['makoctl', 'dismiss', '-n', '42'])
+        self.assertEqual(offer.call_args.kwargs['timeout'], desktop.GAME_OFFER_SECONDS)
+        self.assertEqual(offer.call_args.kwargs['urgency'], 'critical')

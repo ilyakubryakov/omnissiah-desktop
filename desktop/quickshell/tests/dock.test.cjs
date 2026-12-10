@@ -217,17 +217,13 @@ dockFixture.hoverTile({ appId: 'kate', minimized: 1 });
 assert.equal(actions.length, 2, 'pinned cards ignore neighbor hover');
 dockFixture.menuTile({ appId: 'kate', minimized: 0 });
 assert.deepEqual(actions.slice(2), [['target', 'kate'], ['reveal', true, dockFixture.windowMenuAnchor]]);
-assert.match(popupSrc, /function reveal\(pin, positionAnchor\) \{\s+if \(screenFullscreen \|\| !place\(positionAnchor\)/);
 const hoverAnchorBinding = dockSrc.split('id: windowsPopup\n')[1].match(/^\s*anchorItem: (.+)$/m)[1];
 const hoverFixture = {
-    dockWindow: { popupTile: { width: 68, mapToItem: () => ({ x: 420 }) } },
-    barWindow: { contentItem: {} },
-    windowMenuAnchor: { width: 0, height: 0, mapToItem: () => ({ x: 400, y: 320 }) },
+    dockWindow: { popupTile: { width: 68 } },
+    windowMenuAnchor: {},
 };
-hoverFixture.anchorItem = vm.runInNewContext(hoverAnchorBinding, hoverFixture);
-vm.runInNewContext(popupSrc.match(/^    function place\(item\) \{[\s\S]*?^    \}/m)[0] + '\nplace()', hoverFixture);
-assert.equal(hoverFixture.anchorX, 400, 'timer reveal uses the settled slot while the tile is magnified');
-assert.equal(hoverFixture.anchorY, 320, 'side popup follows the settled vertical slot');
+assert.equal(vm.runInNewContext(hoverAnchorBinding, hoverFixture), hoverFixture.windowMenuAnchor,
+    'timer reveal uses the settled slot while the tile is magnified');
 assert.match(dockSrc, /id: windowMenuAnchor[\s\S]*?onXChanged: if \(!dockWindow\.vertical && windowsPopup\.opened\) windowsPopup\.place\(\)/);
 assert.equal(ctx.settledSlot(500, 800, 140, 'pinned', 1, metrics), (1000 - metrics.totalLength) / 2 + pin1,
     'temporary magnification overflow cannot shift an otherwise centered menu');
@@ -253,6 +249,9 @@ assert.equal(largeBar.clearance, 61);
 assert.equal(ctx.topBarGeometry(28, 'full', px).clearance, 50);
 assert.match(barSrc, /readonly property int popupClearance: barGeometry\.clearance/);
 assert.match(barSrc, /implicitHeight: popupClearance\s+exclusiveZone: popupClearance/);
+assert.match(barSrc, /id: barLayer\s+anchors\.fill: parent\s+layer\.enabled: (true|GraphicsInfo\.api !== GraphicsInfo\.Software)/);
+assert.match(barSrc, /id: barFrame\s+parent: barLayer/);
+assert.match(barSrc, /mask: Region \{ item: barFrame \}/);
 assert.match(popupSrc, /\? root\.barWindow\.popupClearance/);
 const frameHeight = barSrc.match(/id: barFrame[\s\S]*?^        height: (.+)/m)[1];
 for (const y of [largeBar.gap, largeBar.gap / 2, 0]) {

@@ -45,7 +45,7 @@ PanelWindow {
             spacing: Shared.DesktopStyle.space3
             RowLayout {
                 Layout.fillWidth: true
-                UiLabel { text: root.stateData.phase === "recording" ? "\u{F036C}" : "\u{F030C}"; font.family: Colors.iconFont; color: Colors.accent; font.pixelSize: Shared.DesktopStyle.px(20) }
+                UiIcon { text: root.stateData.phase === "recording" ? "\u{F036C}" : "\u{F030C}"; color: Colors.accent; size: Shared.DesktopStyle.iconLarge }
                 VoiceLine {
                     visible: root.compact
                     Layout.fillWidth: true

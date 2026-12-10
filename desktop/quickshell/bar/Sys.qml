@@ -20,10 +20,56 @@ Singleton {
     property real memUsedGiB: 0
     property real diskTotalGiB: 0
     property real diskUsedGiB: 0
+    readonly property var loadAvg1: null
+    readonly property var cpuFreqGhz: null
+    readonly property var cpuTctl: null
+    readonly property string cpuTctlLabel: "Pkg"
+    readonly property var cpuTccd: null
+    readonly property string cpuTccdLabel: "Core"
+    readonly property bool cpuTjmaxKnown: false
+    readonly property int cpuTjmax: 95
+    readonly property var disks: []
+
+    readonly property int historyMax: Shared.PowerState.onBattery ? 24 : 60
+    property double lastSampleAt: 0
+    property var cpuHistory: []
+    property var memHistory: []
+    property var tempHistory: []
+    property var gpuHistory: []
+    property var vramHistory: []
+
+    function clearHistory() {
+        cpuHistory = []
+        memHistory = []
+        tempHistory = []
+        gpuHistory = []
+        vramHistory = []
+        lastSampleAt = 0
+    }
+
+    function pushSample(list, value) {
+        if (typeof value !== "number" || !isFinite(value) || value < 0) return list
+        const next = list.length >= historyMax ? list.slice(list.length - historyMax + 1) : list.slice()
+        next.push(value)
+        return next
+    }
+
+    function recordHistory(cpuVal, memVal, tempVal, gpuLoadVal, vramPctVal) {
+        const now = Date.now()
+        if (lastSampleAt > 0 && now - lastSampleAt > 20000) clearHistory()
+        lastSampleAt = now
+        cpuHistory = pushSample(cpuHistory, cpuVal)
+        memHistory = pushSample(memHistory, memVal)
+        tempHistory = pushSample(tempHistory, tempVal)
+        gpuHistory = pushSample(gpuHistory, gpuLoadVal)
+        vramHistory = pushSample(vramHistory, vramPctVal)
+    }
 
     property var lastIdle: 0
     property var lastTotal: 0
     function rounded(value) { return Number.isFinite(value) ? Math.round(value) : -1 }
+
+    onSamplingChanged: if (!sampling) clearHistory()
 
     Timer {
         interval: 2000
@@ -56,6 +102,8 @@ Singleton {
                 root.cpu = Math.round(100 * (1 - (idle - root.lastIdle) / (total - root.lastTotal)))
             root.lastIdle = idle
             root.lastTotal = total
+            if (root.sampling && root.cpu >= 0)
+                root.recordHistory(root.cpu, root.mem, root.temp, root.gpu.load ?? -1, root.gpu.vramPct ?? -1)
         }
     }
 

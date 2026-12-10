@@ -108,4 +108,10 @@ function load(source, names, context) {
     assert.match(network, /text: "Connection settings"/);
 }
 
-console.log('OniNix panel: reserved-strip dismissal, bottom groups and audio chips passed');
+{
+    const shell = fs.readFileSync(__dirname + '/../shell.qml', 'utf8');
+    assert.equal((shell.match(/Hyprland\.refreshMonitors\(/g) || []).length, 1);
+    assert.match(shell, /shell\.workMonitors\.some\(shell\.dpmsOn\) \? 5000 : 10000/);
+}
+
+console.log('OniNix panel: reserved-strip dismissal, bottom groups, audio chips and DPMS polling passed');

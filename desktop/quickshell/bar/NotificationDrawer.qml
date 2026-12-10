@@ -10,49 +10,90 @@ import "../shared" as Shared
 PanelWindow {
     id: root
     property bool opened: false
+    property bool instant: false
+    readonly property bool gaming: Shared.StationMode.gaming
+    onGamingChanged: if (gaming) close(true)
     property var targetScreen: Shared.Screens.main
-    screen: targetScreen || Shared.Screens.main
-    visible: (opened || conceal.running) && (targetScreen !== null || Shared.Screens.main !== null)
+    readonly property var activeScreen: targetScreen || Shared.Screens.main
+    screen: activeScreen
+    visible: !gaming && (opened || conceal.running) && activeScreen !== null
     anchors { top: true; bottom: true; left: true; right: true }
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.namespace: "oninix-notifications"
     WlrLayershell.keyboardFocus: opened ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-    function show() {
+    mask: Region { item: root.opened ? backdrop : null }
+    function show(withoutMotion) {
+        if (gaming) return
+        instant = !!withoutMotion
         const focused = Hyprland.focusedMonitor ? Hyprland.focusedMonitor.name : ""
-        targetScreen = Quickshell.screens.find(s => s.name === focused) || Shared.Screens.main
+        const choices = Quickshell.screens
+        targetScreen = choices.find(s => s.name === focused) || choices.find(s => s === Shared.Screens.main) || choices[0] || null
+        if (!targetScreen) return
         PopupState.close(); DesktopData.error = ""; opened = true
         DesktopData.refresh(); acknowledge.restart()
-        Qt.callLater(() => content.forceActiveFocus())
+        Qt.callLater(() => { if (root.opened) content.forceActiveFocus() })
     }
-    function toggle() { if (opened) opened = false; else show() }
-    onOpenedChanged: { DesktopData.notificationsOpen = opened; if (!opened) conceal.restart() }
-    Timer { id: conceal; interval: Shared.DesktopStyle.slow }
-    Timer { id: acknowledge; interval: 100; onTriggered: { if (DesktopData.busy) restart(); else if (root.opened) DesktopData.act("mark-seen") } }
-    IpcHandler { target: "notifications"; function toggle(): void { root.toggle() } function close(): void { root.opened = false } }
-    MouseArea { anchors.fill: parent; onClicked: root.opened = false }
+    function close(withoutMotion) {
+        instant = !!withoutMotion
+        if (instant) conceal.stop()
+        opened = false
+    }
+    function toggle(withoutMotion = PopupState.instant) { if (opened) close(withoutMotion); else show(withoutMotion) }
+    onOpenedChanged: {
+        DesktopData.notificationsOpen = opened
+        if (opened) conceal.stop()
+        else if (!instant && Shared.DesktopStyle.popupOut > 0) conceal.restart()
+    }
+    Timer { id: conceal; interval: Shared.DesktopStyle.popupOut }
+    Timer { id: acknowledge; interval: 100; onTriggered: if (root.opened) NotificationService.markSeen() }
+    IpcHandler { target: "notifications"; function toggle(): void { root.toggle(true) } function close(): void { root.close(true) } }
+    MouseArea { id: backdrop; anchors.fill: parent; enabled: root.opened; onClicked: root.close() }
     Rectangle {
         id: surface
-        readonly property int edge: PanelStyle.barHeight + PanelStyle.outerGap + Shared.DesktopStyle.space2
+        readonly property int topEdge: PanelStyle.topChromeHeight + Shared.DesktopStyle.space2
+        readonly property int bottomChrome: ShellLayout.isDock
+            ? (ShellLayout.dockPosition === "bottom"
+                ? Math.max(Shared.DesktopStyle.px(10), ShellLayout.dockClearanceFor(root.activeScreen?.name ?? "")) : 0)
+            : PanelStyle.barHeight + PanelStyle.outerGap
+        readonly property int bottomEdge: bottomChrome + Shared.DesktopStyle.space2
         readonly property int chrome: header.implicitHeight + column.spacing + 2 * Shared.DesktopStyle.cardPadding
-        readonly property int tallest: Math.max(Shared.DesktopStyle.px(240), root.height - 2 * edge)
-        readonly property int leftDockInset: ShellLayout.dockEdgeClearanceFor(root.screen?.name, "left")
-        readonly property int rightDockInset: ShellLayout.dockEdgeClearanceFor(root.screen?.name, "right")
+        readonly property int tallest: Math.max(Shared.DesktopStyle.px(240), root.height - topEdge - bottomEdge)
+        readonly property int leftDockInset: ShellLayout.dockEdgeClearanceFor(root.activeScreen?.name, "left")
+        readonly property int rightDockInset: ShellLayout.dockEdgeClearanceFor(root.activeScreen?.name, "right")
         width: Math.min(Shared.DesktopStyle.px(440), Math.max(Shared.DesktopStyle.px(8),
             root.width - leftDockInset - rightDockInset - Shared.DesktopStyle.space6))
         height: Math.min(tallest, chrome + Math.ceil(center.implicitHeight))
-        anchors { top: parent.top; right: parent.right; rightMargin: surface.rightDockInset + Shared.DesktopStyle.space2; topMargin: edge }
+        anchors { top: parent.top; right: parent.right; rightMargin: surface.rightDockInset + Shared.DesktopStyle.space2; topMargin: topEdge }
+        enabled: root.opened
         MouseArea { anchors.fill: parent }
         radius: Shared.DesktopStyle.radiusCard
         color: Colors.surface; border.width: Shared.DesktopStyle.stroke; border.color: Colors.windowOutline
         opacity: root.opened ? 1 : 0
-        transform: Translate { x: root.opened ? 0 : surface.width + Shared.DesktopStyle.space3; Behavior on x { NumberAnimation { duration: Shared.DesktopStyle.slow; easing.type: Easing.OutCubic } } }
-        Behavior on opacity { NumberAnimation { duration: Shared.DesktopStyle.normal; easing.type: Easing.OutCubic } }
+        transform: Translate {
+            x: root.opened ? 0 : Shared.DesktopStyle.px(24)
+            Behavior on x {
+                id: slide
+                enabled: !root.instant
+                NumberAnimation {
+                    duration: slide.targetValue === 0 ? Shared.DesktopStyle.popupIn : Shared.DesktopStyle.popupOut
+                    easing.type: Easing.BezierSpline; easing.bezierCurve: Shared.DesktopStyle.easeOut
+                }
+            }
+        }
+        Behavior on opacity {
+            id: fade
+            enabled: !root.instant
+            NumberAnimation {
+                duration: fade.targetValue > 0 ? Shared.DesktopStyle.popupIn : Shared.DesktopStyle.popupOut
+                easing.type: Easing.OutCubic
+            }
+        }
         FocusScope {
             id: content
             anchors.fill: parent
-            Keys.onEscapePressed: root.opened = false
+            Keys.onEscapePressed: root.close()
             ColumnLayout {
                 id: column
                 anchors.fill: parent; anchors.margins: Shared.DesktopStyle.cardPadding; spacing: Shared.DesktopStyle.space2
@@ -64,7 +105,7 @@ PanelWindow {
                         subtle: true; glyph: "\u{F0493}"; Accessible.name: "Notification settings"
                         onClicked: center.settingsRequested("")
                     }
-                    UiButton { subtle: true; glyph: "\u{F0156}"; Accessible.name: "Close notifications"; onClicked: root.opened = false }
+                    UiButton { subtle: true; glyph: "\u{F0156}"; Accessible.name: "Close notifications"; onClicked: root.close() }
                 }
                 ScrollView {
                     id: messages
@@ -73,8 +114,8 @@ PanelWindow {
                     NotificationCenter {
                         id: center
                         width: messages.availableWidth
-                        onActionInvoked: root.opened = false
-                        onSettingsRequested: target => { root.opened = false; DesktopData.notificationSettingsRequested(target) }
+                        onActionInvoked: root.close()
+                        onSettingsRequested: target => { root.close(); DesktopData.notificationSettingsRequested(target) }
                     }
                 }
             }

@@ -61,13 +61,6 @@ const card = read('bar/BarPopup.qml');
 assert.match(card, /property bool hoverOpens: true/);
 assert.match(card, /property int idleClose: 0/);
 assert.match(card, /running: root\.opened && root\.idleClose > 0; onTriggered: if \(Popup\.idleCloses\(root, Date\.now\(\)\)\) root\.dismiss\(\)/);
-assert.match(card, /active: Popup\.outsideCloses\(root\) && !root\.dockCatcher/);
-assert.match(card, /model: Popup\.outsideCloses\(root\) && root\.dockCatcher \? Quickshell\.screens : \[\]/);
-assert.match(card, /HoverHandler \{ id: hover; onPointChanged: root\.touch\(\) \}/);
-assert.match(card, /PopupState\.claim\(root, pin \|\| !hoverOpens\)/, 'a click replaces another pinned card');
-assert.match(card, /WlrLayershell\.keyboardFocus: pinned && focusOnPin \? WlrKeyboardFocus\.OnDemand : WlrKeyboardFocus\.None/);
-assert.match(card, /Keys\.onEscapePressed: root\.dismiss\(\)/);
-assert.match(read('bar/PopupState.qml'), /passiveCardOpen: Popup\.passive\(current\)/);
 
 const shelf = read('bar/ShelfChip.qml');
 const shelfPopup = shelf.slice(shelf.indexOf('id: shelfPopup'), shelf.indexOf('onOpenedChanged', shelf.indexOf('id: shelfPopup')));

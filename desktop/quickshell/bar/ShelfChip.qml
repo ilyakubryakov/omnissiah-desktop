@@ -34,6 +34,8 @@ StatusChip {
     property string feedback: ""
     property bool failed: false
     property real now: 0
+    property var previewData: null
+    property string filterText: ""
 
     visible: !!barWindow && !Shared.StationMode.gaming
     readonly property int itemCount: view.items.length
@@ -49,6 +51,23 @@ StatusChip {
     onClicked: {
         if (shelfPopup.opened) shelfPopup.dismiss()
         else shelfPopup.reveal(false)
+    }
+
+    Connections {
+        target: DesktopData
+        function onShelfToggleRequested() {
+            if (!root.visible || !root.barWindow) return
+            if (shelfPopup.opened) {
+                shelfPopup.dismiss()
+                return
+            }
+            const focused = Hypr.monitors.find(m => m.focused)
+            const mainName = Shared.Screens.main ? Shared.Screens.main.name : ""
+            const targetScreen = focused && focused.name ? focused.name : mainName
+            const myScreen = root.barWindow.screen ? root.barWindow.screen.name : ""
+            if (targetScreen && myScreen && myScreen !== targetScreen) return
+            shelfPopup.reveal(false)
+        }
     }
 
     function notice(message, error) {
@@ -107,8 +126,21 @@ StatusChip {
     function closePanel(keepOpen = false) {
         panel = ""
         target = null
+        previewData = null
         confirmation = null
-        if (!keepOpen && page === "shelf" && !selecting) shelfPopup.reveal(false)
+        if (!keepOpen && page === "shelf" && !selecting && !filterText) shelfPopup.reveal(false)
+    }
+
+    function openPreview(item) {
+        if (!item) return
+        target = item
+        previewData = null
+        panel = "preview"
+        focusPanel(previewBack)
+        run(["preview", item.id], { silent: true, done: result => {
+            if (panel === "preview" && target && target.id === item.id)
+                previewData = result.preview || null
+        } })
     }
 
     function ask(message, label, accept) {
@@ -446,12 +478,15 @@ StatusChip {
                 root.page = "shelf"
                 root.panel = ""
                 root.target = null
+                root.previewData = null
                 root.confirmation = null
                 root.selected = []
                 root.selecting = false
                 root.matches = []
                 root.history = []
                 root.searched = false
+                root.filterText = ""
+                filterField.clear()
                 searchField.clear()
                 root.notice("", false)
                 list.contentY = 0
@@ -468,6 +503,7 @@ StatusChip {
                 spacing: Shared.DesktopStyle.cardSpacing
 
                 CardHeader {
+                    Layout.fillWidth: true
                     glyph: "\u{F0C3F}"
                     title: "Shelf"
                     note: Shelf.nearCapacity(root.view.capacity) ? root.view.capacity.max_items + " max" : ""
@@ -505,10 +541,40 @@ StatusChip {
                     }
                 }
 
+                ShelfField {
+                    id: filterField
+                    visible: root.page === "shelf" && root.panel === "" && !root.selecting
+                        && (root.view.items.length >= 4 || root.filterText.length > 0)
+                    placeholderText: "Filter shelf items…"
+                    maximumLength: 160
+                    TapHandler {
+                        onTapped: root.focusPanel(filterField)
+                    }
+                    onTextChanged: {
+                        shelfPopup.touch()
+                        root.filterText = text
+                    }
+                    onActiveFocusChanged: {
+                        shelfPopup.touch()
+                        if (!shelfPopup.opened) return
+                        if (activeFocus) shelfPopup.reveal(true)
+                        else if (!text && root.panel === "" && root.page === "shelf" && !root.selecting)
+                            shelfPopup.reveal(false)
+                    }
+                }
+
                 RowLayout {
                     Layout.fillWidth: true
                     visible: root.selecting && root.panel === ""
                     UiLabel { text: root.selected.length + " selected"; color: Colors.dim; Layout.fillWidth: true }
+                    ShelfButton {
+                        text: "Zip"
+                        hint: "Bundle the selected items into a .zip archive on the shelf"
+                        enabled: !root.job && root.selected.length >= 1
+                        onClicked: root.run(["zip"].concat(root.selected), {
+                            success: "Archive added to shelf.", timeout: "60s", done: () => root.endSelection()
+                        })
+                    }
                     ShelfButton {
                         text: "Stack…"
                         hint: "Group the selected items into a stack"
@@ -613,11 +679,185 @@ StatusChip {
                     }
                 }
 
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: root.panel === "preview" && !!root.target
+                    spacing: Shared.DesktopStyle.spaceUnit
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        ShelfButton {
+                            id: previewBack
+                            text: "Back"
+                            hint: "Close preview"
+                            onClicked: root.closePanel()
+                        }
+                        UiLabel {
+                            Layout.fillWidth: true
+                            text: root.target ? root.target.name : ""
+                            wrapMode: Text.NoWrap
+                            elide: Text.ElideMiddle
+                        }
+                        UiLabel {
+                            text: root.target ? Shelf.formatBytes(root.target.size) : ""
+                            color: Colors.dim
+                            font.pixelSize: Shared.DesktopStyle.px(11)
+                            font.features: ({ "tnum": 1 })
+                        }
+                        ShelfButton {
+                            glyph: "\u{F018F}"
+                            hint: "Copy"
+                            subtle: true
+                            enabled: !root.job && !!root.target
+                            onClicked: root.run(["copy", root.target.id], { success: "Copied." })
+                        }
+                        ShelfButton {
+                            glyph: "\u{F03CC}"
+                            hint: "Open in default app"
+                            subtle: true
+                            visible: !!root.target && !Shelf.isStack(root.target)
+                            onClicked: {
+                                if (root.target && root.target.uri) Qt.openUrlExternally(root.target.uri)
+                                shelfPopup.dismiss()
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Shared.DesktopStyle.px(240)
+                        visible: !!root.target && root.target.kind === "image"
+                        radius: Shared.DesktopStyle.radiusControl
+                        color: Colors.darkBackground
+                        clip: true
+                        Image {
+                            anchors.fill: parent
+                            anchors.margins: Shared.DesktopStyle.px(4)
+                            source: root.panel === "preview" && root.target && root.target.kind === "image"
+                                ? Shelf.thumbnailUrl(root.target) : ""
+                            fillMode: Image.PreserveAspectFit
+                            asynchronous: true
+                            cache: true
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.min(Shared.DesktopStyle.px(240), Math.max(Shared.DesktopStyle.px(72), previewTextEdit.contentHeight + Shared.DesktopStyle.px(16)))
+                        visible: !!root.previewData && root.previewData.text !== null && root.previewData.text !== undefined
+                        radius: Shared.DesktopStyle.radiusControl
+                        color: Colors.darkBackground
+                        clip: true
+                        Flickable {
+                            anchors.fill: parent
+                            anchors.margins: Shared.DesktopStyle.px(8)
+                            contentWidth: width
+                            contentHeight: previewTextEdit.contentHeight
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                            TextEdit {
+                                id: previewTextEdit
+                                width: parent.width
+                                readOnly: true
+                                selectByMouse: true
+                                wrapMode: TextEdit.Wrap
+                                color: Colors.foreground
+                                selectionColor: Colors.accent
+                                font.family: Colors.iconFont
+                                font.pixelSize: Shared.DesktopStyle.px(12)
+                                text: root.previewData && root.previewData.text ? root.previewData.text : ""
+                            }
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        visible: !!root.previewData && root.previewData.kind === "stack"
+                        spacing: Shared.DesktopStyle.px(4)
+                        Repeater {
+                            model: root.previewData && Array.isArray(root.previewData.members) ? root.previewData.members : []
+                            RowLayout {
+                                id: stackMember
+                                required property var modelData
+                                Layout.fillWidth: true
+                                UiLabel {
+                                    Layout.fillWidth: true
+                                    text: stackMember.modelData.name
+                                    wrapMode: Text.NoWrap
+                                    elide: Text.ElideMiddle
+                                }
+                                UiLabel {
+                                    text: Shelf.formatBytes(stackMember.modelData.size)
+                                    color: Colors.dim
+                                    font.pixelSize: Shared.DesktopStyle.px(11)
+                                    font.features: ({ "tnum": 1 })
+                                }
+                            }
+                        }
+                    }
+
+                    UiLabel {
+                        Layout.fillWidth: true
+                        visible: !!root.previewData && root.previewData.blocked === "sensitive"
+                        text: "Preview hidden because this item looks sensitive. Copy or open explicitly."
+                        color: Colors.dim
+                    }
+
+                    UiLabel {
+                        Layout.fillWidth: true
+                        visible: !!root.previewData && root.previewData.truncated
+                        text: "Showing first 32 KB."
+                        color: Colors.dim
+                        font.pixelSize: Shared.DesktopStyle.px(11)
+                    }
+
+                    UiLabel {
+                        Layout.fillWidth: true
+                        visible: !!root.previewData && root.previewData.kind === "file"
+                            && !root.previewData.blocked && root.previewData.text === null
+                        text: (root.previewData && root.previewData.mime ? root.previewData.mime + " · " : "")
+                            + "Binary file. Use Open to view in the default application."
+                        color: Colors.dim
+                    }
+                }
+
                 Flow {
                     Layout.fillWidth: true
                     visible: root.panel === "menu" && !!root.target
                     spacing: Shared.DesktopStyle.spaceUnit
                     enabled: !root.job
+                    ShelfButton {
+                        text: "Preview"
+                        hint: "Quick inline preview inside the shelf"
+                        onClicked: root.openPreview(root.target)
+                    }
+                    ShelfButton {
+                        text: "Copy path"
+                        hint: "Copy the file path to the clipboard"
+                        onClicked: root.itemAction("copy-path", "Path copied.")
+                    }
+                    ShelfButton {
+                        text: "Optimize (1920px)"
+                        hint: "Resize large picture to max 1920px and strip metadata"
+                        visible: root.target && root.target.kind === "image"
+                        onClicked: {
+                            const id = root.target.id
+                            root.run(["optimize", id, "--max", "1920"], {
+                                timeout: "65s",
+                                done: result => {
+                                    root.closePanel()
+                                    root.notice("Optimized (" + Shelf.formatBytes(result.before)
+                                        + " -> " + Shelf.formatBytes(result.after) + ").", false)
+                                }
+                            })
+                        }
+                    }
+                    ShelfButton {
+                        text: root.target && Shelf.isStack(root.target) ? "Zip stack" : "Zip"
+                        hint: "Create a compressed .zip archive on the shelf"
+                        onClicked: root.itemAction("zip", "Archive added to shelf.", "60s")
+                    }
                     ShelfButton {
                         text: "Text from image"
                         hint: "Copy recognized text and add it to the shelf"
@@ -634,7 +874,7 @@ StatusChip {
                         hint: "Open in Swappy and add the saved edit"
                         visible: root.target && root.target.kind === "image"
                         onClicked: {
-                            Quickshell.execDetached([root.helper, "edit", root.target.id])
+                            Quickshell.execDetached(["oninix-app", root.helper, "edit", root.target.id])
                             shelfPopup.dismiss()
                         }
                     }
@@ -673,7 +913,7 @@ StatusChip {
 
                         Repeater {
                             model: !list.visible || root.panel !== "" ? [] : root.page === "shelf"
-                                ? Shelf.tiles(root.view)
+                                ? Shelf.filterTiles(Shelf.tiles(root.view), root.filterText)
                                 : root.searched ? root.view.items.filter(item => root.matches.includes(item.id)) : []
                             ShelfTile { }
                         }
@@ -706,7 +946,6 @@ StatusChip {
                                 }
                             }
                         }
-
 
                         UiLabel {
                             Layout.fillWidth: true
@@ -779,6 +1018,7 @@ StatusChip {
         Drag.onDragFinished: {
             tile.Drag.active = false
             root.finishDrag()
+            if (shelfPopup.opened) root.run(["list"], { silent: true })
         }
 
         HoverHandler { id: tileHover }
@@ -798,17 +1038,16 @@ StatusChip {
                 }
             }
             drag.onActiveChanged: {
-                if (!drag.active || root.job || root.dragId || controlPressed) return
+                if (!drag.active || root.dragId || controlPressed) return
                 root.dragId = tile.modelData.id
                 root.syncHolding()
-                if (!root.handOff(tile.modelData, fresh => {
-                    if (!dragArea.pressed) {
-                        root.finishDrag()
-                        return
-                    }
-                    tile.dragItem = fresh
-                    tile.Drag.active = true
-                }, () => root.finishDrag(), true)) root.finishDrag()
+                tile.dragItem = tile.modelData
+                Quickshell.execDetached([root.helper, "handed", tile.modelData.id, "--quiet"])
+                Qt.callLater(() => {
+                    if (root.dragId !== tile.modelData.id) return
+                    if (dragArea.pressed) tile.Drag.active = true
+                    else root.finishDrag()
+                })
             }
             property bool controlPressed: false
             onPressed: mouse => { controlPressed = !!(mouse.modifiers & Qt.ControlModifier) }
@@ -894,10 +1133,22 @@ StatusChip {
                 spacing: 0
                 enabled: !root.job
                 ShelfButton {
+                    glyph: "\u{F0208}"
+                    hint: "Quick preview"
+                    subtle: true
+                    onClicked: root.openPreview(tile.modelData)
+                }
+                ShelfButton {
                     glyph: "\u{F018F}"
                     hint: "Copy"
                     subtle: true
                     onClicked: root.run(["copy", tile.modelData.id], { success: "Copied." })
+                }
+                ShelfButton {
+                    glyph: "\u{F0339}"
+                    hint: "Copy path"
+                    subtle: true
+                    onClicked: root.run(["copy-path", tile.modelData.id], { success: "Path copied." })
                 }
                 ShelfButton {
                     glyph: tile.modelData.pinned ? "\u{F0403}" : "\u{F0930}"

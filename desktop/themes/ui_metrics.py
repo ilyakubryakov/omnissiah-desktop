@@ -34,7 +34,6 @@ def application_defaults():
     return {
         'font_family': effective['font_family'],
         'font_size': size,
-        'mako_radius': effective['window_rounding'],
         'fuzzel_font_size': size + 1,
         'lock_caption_size': size + 1,
         'lock_label_size': size + 2,

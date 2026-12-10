@@ -14,32 +14,35 @@ ColumnLayout {
     property string owner: ""
     property string editingKey: ""
     property bool editingWholeApp: false
+    property bool historyUnavailable: false
     signal editRequested(string key)
     signal scopeRequested(bool wholeApp)
     signal toggled()
     signal actionInvoked()
     Layout.fillWidth: true
     spacing: Shared.DesktopStyle.space1
-    function clear() { for (const part of Logic.chunks(stack.ids, 200)) DesktopData.act("dismiss", part) }
+    function clear() { NotificationService.dismiss(stack.ids, false) }
 
     Item {
         id: pile
         visible: root.single || !root.expanded
+        readonly property int peek: Shared.DesktopStyle.px(Logic.DECK_PEEK)
         Layout.fillWidth: true
-        implicitHeight: top.implicitHeight + root.edges * Shared.DesktopStyle.space1
+        implicitHeight: top.implicitHeight + root.edges * peek
         Repeater {
             model: root.edges
             Rectangle {
                 required property int index
                 readonly property int level: root.edges - index
-                x: level * Shared.DesktopStyle.space2
-                width: pile.width - 2 * x
-                height: Shared.DesktopStyle.space4
-                y: pile.height - (root.edges - level) * Shared.DesktopStyle.space1 - height
+                width: pile.width
+                height: Math.max(Shared.DesktopStyle.space4, top.implicitHeight)
+                y: level * pile.peek
+                scale: Math.max(0.7, 1 - level * Logic.DECK_SHRINK)
+                transformOrigin: Item.Top
                 radius: Shared.DesktopStyle.radiusCard
                 color: Colors.surfaceRaised
                 border.width: Shared.DesktopStyle.stroke; border.color: Colors.outline
-                opacity: level === 1 ? 0.8 : 0.55
+                opacity: level === 1 ? Logic.DECK_SECOND_OPACITY : Logic.DECK_FADE
             }
         }
         NotificationBody {
@@ -52,6 +55,7 @@ ColumnLayout {
             stackCount: root.single ? 0 : root.stack.count
             expandable: !root.single
             delivery: true
+            historyUnavailable: root.historyUnavailable
             editing: Logic.rowEdited(root.stack.rows[0], root.owner, root.editingKey)
             wholeApp: root.editingWholeApp
             onEditRequested: open => root.editRequested(open ? Logic.editorKey(root.owner, root.stack.rows[0].notification.id) : "")
@@ -68,7 +72,8 @@ ColumnLayout {
         SectionLabel { text: root.stack.title + " · " + root.stack.count; color: Colors.foreground }
         UiButton { subtle: true; size: "small"; text: "Show less"; onClicked: root.toggled() }
         UiButton {
-            subtle: true; size: "small"; text: "Clear"; enabled: !DesktopData.busy
+            subtle: true; size: "small"; text: "Clear"
+            enabled: !root.historyUnavailable || root.stack.ids.every(id => NotificationService.entryOf(id))
             Accessible.name: "Clear " + root.stack.count + " notifications from " + root.stack.title
             onClicked: root.clear()
         }
@@ -83,6 +88,7 @@ ColumnLayout {
             live: modelData.live
             showSender: false
             delivery: true
+            historyUnavailable: root.historyUnavailable
             editing: Logic.rowEdited(modelData, root.owner, root.editingKey)
             wholeApp: root.editingWholeApp
             onEditRequested: open => root.editRequested(open ? Logic.editorKey(root.owner, modelData.notification.id) : "")

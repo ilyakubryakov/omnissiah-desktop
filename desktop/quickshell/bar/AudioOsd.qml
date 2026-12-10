@@ -7,26 +7,36 @@ import "../shared" as Shared
 PanelWindow {
     id: root
     screen: Shared.Screens.main
-    visible: hide.running && Shared.Screens.main !== null
+    visible: hide.running && Shared.Screens.main !== null && !Shared.StationMode.gaming
     anchors { bottom: true }
     property var dictationOsd: null
     margins.bottom: PanelStyle.osdInset
         + (dictationOsd?.visible && dictationOsd.screen === root.screen
-           ? dictationOsd.implicitHeight + Shared.DesktopStyle.spaceUnit * 2 : 0)
-    implicitWidth: Shared.DesktopStyle.px(360)
-    implicitHeight: Shared.DesktopStyle.px(94)
+           ? dictationOsd.implicitHeight + Shared.DesktopStyle.space2 : 0)
+    implicitWidth: card.implicitWidth
+    implicitHeight: card.implicitHeight
     exclusionMode: ExclusionMode.Ignore
     color: "transparent"
     focusable: false
     mask: Region { }
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.namespace: "oninix-audio-osd"
-    property string kind: ""
+    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+
+    property string kind: "Output"
     property string device: ""
     property real volume: 0
     property bool muted: false
     property real quietUntil: 0
     property real quietVolume: -1
+
+    function showLevel(nextKind, nextLevel, nextMuted) {
+        kind = nextKind
+        volume = nextLevel
+        muted = !!nextMuted
+        if (!Shared.StationMode.gaming) hide.restart()
+    }
+
     FileView {
         id: quiet
         path: Quickshell.env("XDG_RUNTIME_DIR") ? Quickshell.env("XDG_RUNTIME_DIR") + "/oninix-duck-quiet" : ""
@@ -53,39 +63,19 @@ PanelWindow {
         onTriggered: {
             const ducking = root.kind === "Output" && Date.now() / 1000 < root.quietUntil
                 && (root.quietVolume < 0 || Math.abs(root.volume - root.quietVolume) < 0.02)
-            if (!ducking) hide.restart()
+            if (!ducking && !Shared.StationMode.gaming) hide.restart()
         }
     }
     Timer { id: hide; interval: 1200 }
-    Rectangle {
+
+    OsdCard {
+        id: card
         anchors.fill: parent
-        color: ShellLayout.glassPopups
-            ? Qt.rgba(Colors.background.r, Colors.background.g, Colors.background.b, 0.84)
-            : Colors.background
+        kind: root.kind
+        level: root.volume
+        muted: root.muted
+        animated: root.visible
         radius: Shared.DesktopStyle.radiusCard
         border.color: Colors.windowOutline
-        border.width: Shared.DesktopStyle.stroke
-        Column {
-            anchors.fill: parent; anchors.margins: Shared.DesktopStyle.space4
-            spacing: Shared.DesktopStyle.space2
-            Text {
-                width: parent.width
-                text: root.kind + "  " + (root.muted ? "Muted" : Math.round(root.volume * 100) + "%")
-                color: root.muted ? Colors.statusUrgent : Colors.foreground
-                font.family: Colors.textFont; font.pixelSize: Shared.DesktopStyle.textTitle
-            }
-            Text {
-                width: parent.width; elide: Text.ElideRight
-                text: root.device; color: Colors.muted
-                font.family: Colors.textFont; font.pixelSize: Shared.DesktopStyle.px(12)
-            }
-            Rectangle {
-                width: parent.width; height: Shared.DesktopStyle.px(3); color: Colors.lightBackground
-                Rectangle {
-                    width: parent.width * (root.muted ? 0 : Math.min(1, Math.max(0, root.volume)))
-                    height: parent.height; color: Colors.accent
-                }
-            }
-        }
     }
 }

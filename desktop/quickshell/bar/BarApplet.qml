@@ -64,8 +64,8 @@ Item {
                     id: trayIcon
                     required property var modelData
                     visible: trayState.shown
-                    readonly property int iconSize: Math.round((Colors.fontSize + Shared.DesktopStyle.px(2)) * 0.8)
-                    implicitWidth: Colors.fontSize + Shared.DesktopStyle.px(4)
+                    readonly property int iconSize: Math.max(Shared.DesktopStyle.iconSmall, Colors.fontSize + Shared.DesktopStyle.gapHair)
+                    implicitWidth: iconSize + Shared.DesktopStyle.space1
                     implicitHeight: root.slotHeight
                     readonly property string glyph: {
                         const k = ((trayIcon.modelData.id || "") + " " + (trayIcon.modelData.title || "") + " "
@@ -77,8 +77,8 @@ Item {
                             return "\u{F00AF}"
                         }
                         if (k.includes("nextcloud")) {
-                            if (ic.includes("state-sync")) return "\u{F063F}"
-                            if (ic.includes("state-ok")) return "\u{F0160}"
+                            if (ic.includes("state-sync")) return "\u{F12D6}"
+                            if (ic.includes("state-ok")) return "\u{F12CC}"
                             if (ic.includes("state-offline")) return "\u{F0164}"
                             if (ic.includes("state-pause")) return "\u{F0163}"
                             if (ic.includes("state-error") || ic.includes("state-warning")) return "\u{F09E0}"
@@ -95,7 +95,7 @@ Item {
                         appClass: trayIcon.modelData.id || ""
                         glyph: trayIcon.glyph
                         glyphColor: trayMenu.open && trayMenu.item === trayIcon.modelData ? Colors.bright : Colors.foreground
-                        iconSize: Colors.fontSize + Shared.DesktopStyle.px(2)
+                        iconSize: Math.round(trayIcon.iconSize / foundScale)
                     }
                     Image {
                         visible: !traySymbol.hasSymbol
@@ -183,7 +183,7 @@ Item {
         Seg {
             id: batterySeg
             readonly property var battery: (DesktopData.controls.laptop || {}).battery
-            glyph: battery && battery.status === "Charging" ? "\u{F0084}" : "\u{F0079}"
+            glyph: battery && battery.status === "Charging" ? "\u{F089F}" : "\u{F008E}"
             label: battery ? battery.percent + "%" : "--"
             tint: battery && battery.percent <= 15 && battery.status === "Discharging" ? Colors.red : Colors.foreground
             onClicked: powerPopup.togglePinned()
@@ -203,7 +203,7 @@ Item {
     Component {
         id: recording
         Seg {
-            glyph: "\u{F044A}"
+            glyph: "\u{F0EC3}"
             tint: Colors.red
             onClicked: Hypr.exec(StatusState.scripts + "screenrecord.sh")
         }
@@ -211,18 +211,19 @@ Item {
     Component {
         id: awake
         Seg {
+            glyph: "\u{F06CA}"
             toolTip: "Keep awake"
+            tint: Colors.accent
             onClicked: StatusState.toggleAwake()
         }
     }
-
 
     Component {
         id: capture
         Seg {
             id: captureSeg
             readonly property var cap: DesktopData.controls.capture || ({ mode: "region", key: "SUPER+SHIFT+S" })
-            glyph: cap.mode === "video" ? "\u{F0567}" : cap.mode === "screen" ? "\u{F0E51}" : "\u{F0100}"
+            glyph: cap.mode === "video" ? "\u{F0BDC}" : cap.mode === "screen" ? "\u{F0E51}" : "\u{F0D5D}"
             tint: captureMenu.open ? Colors.accent : Colors.foreground
             toolTip: captureMenu.open ? "" : "Capture · " + ({ region: "area or window", screen: "whole screen", video: "video" })[cap.mode]
                 + " · " + captureMenu.pretty(cap.key)
@@ -247,14 +248,14 @@ Item {
                 DropdownRow { header: true; label: captureMenu.pretty(captureMenu.cap.key) + " captures" }
                 DropdownRow { glyph: "\u{F0A6D}"; label: "Area or window"; current: captureMenu.cap.mode === "region"; detail: current ? "\u{F012C}" : ""; onClicked: captureMenu.pick("mode", "region") }
                 DropdownRow { glyph: "\u{F0E51}"; label: "Whole screen"; current: captureMenu.cap.mode === "screen"; detail: current ? "\u{F012C}" : ""; onClicked: captureMenu.pick("mode", "screen") }
-                DropdownRow { glyph: "\u{F0567}"; label: "Video recording"; current: captureMenu.cap.mode === "video"; detail: current ? "\u{F012C}" : ""; onClicked: captureMenu.pick("mode", "video") }
+                DropdownRow { glyph: "\u{F0BDC}"; label: "Video recording"; current: captureMenu.cap.mode === "video"; detail: current ? "\u{F012C}" : ""; onClicked: captureMenu.pick("mode", "video") }
                 DropdownRow { header: true; label: "Options" }
                 DropdownRow { glyph: captureMenu.cap.audio === "yes" ? "\u{F0132}" : "\u{F0131}"; label: "Record system audio"; current: captureMenu.cap.audio === "yes"; onClicked: captureMenu.flip("audio") }
                 DropdownRow { glyph: captureMenu.cap.mic === "yes" ? "\u{F0132}" : "\u{F0131}"; label: "Record microphone"; current: captureMenu.cap.mic === "yes"; onClicked: captureMenu.flip("mic") }
                 DropdownRow { glyph: captureMenu.cap.pointer === "yes" ? "\u{F0132}" : "\u{F0131}"; label: "Show pointer"; current: captureMenu.cap.pointer === "yes"; onClicked: captureMenu.flip("pointer") }
                 DropdownRow { header: true; label: "Now" }
                 DropdownRow {
-                    glyph: StatusState.recording ? "\u{F044A}" : "\u{F0100}"
+                    glyph: StatusState.recording ? "\u{F0667}" : "\u{F0D5D}"
                     label: StatusState.recording ? "Stop recording" : "Capture"
                     onClicked: captureMenu.now("")
                 }
@@ -285,7 +286,7 @@ Item {
             id: micSeg
             readonly property var input: Shared.AudioState.input
             readonly property var node: Shared.AudioState.source
-            glyph: input && !input.muted ? "\u{F036C}" : "\u{F036D}"
+            glyph: input && !input.muted ? "\u{F036E}" : "\u{F036D}"
             tint: !input ? Colors.muted : input.muted ? Colors.foreground : Colors.accent
             toolTip: !input ? "No microphone"
                 : "Microphone · " + (input.muted ? "muted" : Math.round(input.volume * 100) + "%")
@@ -301,8 +302,9 @@ Item {
         id: notifications
         Seg {
             id: notificationSeg
-            glyph: "\u{F009A}"
-            badge: DesktopData.unreadCount === 0 ? "transparent" : DesktopData.controls.dnd ? Colors.muted : Colors.statusUrgent
+            glyph: DesktopData.controls.dnd ? "\u{F0A91}" : "\u{F009C}"
+            badge: DesktopData.unreadCount > 0 ? (DesktopData.controls.dnd ? Colors.muted : Colors.statusUrgent)
+                : DesktopData.notifications.degraded ? Colors.statusWarning : "transparent"
             tint: DesktopData.controls.dnd ? Colors.muted : Colors.foreground
             onClicked: { notificationPopup.dismiss(); root.bar.openPanel("notifications") }
             BarPopup {
@@ -310,8 +312,6 @@ Item {
                 anchorItem: notificationSeg; barWindow: root.bar
                 triggerHovered: notificationSeg.hovered && !DesktopData.notificationsOpen
                 cardWidth: Shared.DesktopStyle.cardDefault
-                onOpenedChanged: if (opened) DesktopData.readNotifications()
-                Timer { interval: 5000; repeat: true; running: notificationPopup.opened; onTriggered: DesktopData.readNotifications() }
                 NotificationCard { Layout.fillWidth: true; onDetailsRequested: root.bar.openPanel("notifications") }
             }
         }
@@ -322,7 +322,7 @@ Item {
             id: volSeg
             readonly property var sink: Pipewire.defaultAudioSink
             readonly property var audio: sink ? sink.audio : null
-            glyph: audio && audio.muted ? "\u{F0581}" : "\u{F057E}"
+            glyph: audio && audio.muted ? "\u{F075F}" : "\u{F057E}"
             label: audio ? Math.round(audio.volume * 100) + "%" : "--"
             tabular: true
             tint: audio && audio.muted ? Colors.muted : Colors.foreground

@@ -29,7 +29,7 @@ Item {
         appClass: button.byClass ? button.appId.slice(6) : button.entry ? button.entry.startupClass || button.entry.name : button.appId
         appId: button.entry ? button.appId : ""
         glyph: Hypr.icon(appClass)
-        iconSize: Math.max(Shared.DesktopStyle.px(16), Colors.fontSize + Shared.DesktopStyle.px(2))
+        iconSize: Math.round(Math.max(Shared.DesktopStyle.iconSmall, Colors.fontSize + Shared.DesktopStyle.gapHair) / foundScale)
         glyphColor: IconTint.panelColor(host.group, button.tone)
     }
     readonly property string badge: Minimized.badge(appId)

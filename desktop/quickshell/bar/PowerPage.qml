@@ -3,8 +3,10 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Io
 import "../shared" as Shared
 import "BarItemsLogic.js" as Items
+import "BatteryLogic.js" as Battery
 
 ColumnLayout {
     id: root
@@ -13,6 +15,45 @@ ColumnLayout {
     readonly property bool powerChip: Items.powerChipPlaced(ShellPrefs.layouts, "primary", ShellLayout.isDock)
     readonly property bool keepAwake: StatusState.awake
     readonly property var idleChoices: [0, 1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120]
+    readonly property string batteryHelper: "oninix-battery"
+    property var batteryStatus: null
+    readonly property var chargeLimit: batteryStatus?.charge_limit || ({})
+    property string limitError: ""
+    function refreshBattery() {
+        if (root.laptop && !batteryRead.running && !limitAction.running) batteryRead.running = true
+    }
+    function changeLimit(op) {
+        if (limitAction.running) return
+        limitError = ""
+        limitAction.lastOut = ""
+        limitAction.lastErr = ""
+        limitAction.exitCode = -1
+        limitAction.command = [root.batteryHelper, "limit", op]
+        limitAction.running = true
+    }
+    Component.onCompleted: refreshBattery()
+    onVisibleChanged: if (visible) refreshBattery()
+    Process {
+        id: batteryRead
+        command: [root.batteryHelper, "status", "--json"]
+        stdout: StdioCollector { onStreamFinished: { const d = DesktopData.parse(text); if (d && typeof d.present === "boolean") root.batteryStatus = d } }
+    }
+    Process {
+        id: limitAction
+        property string lastOut: ""
+        property string lastErr: ""
+        property int exitCode: -1
+        stdout: StdioCollector { onStreamFinished: limitAction.lastOut = text.trim() }
+        stderr: StdioCollector { onStreamFinished: limitAction.lastErr = text.trim() }
+        onExited: code => { limitAction.exitCode = code }
+        onRunningChanged: if (!running) Qt.callLater(() => {
+            const parsed = DesktopData.parse(limitAction.lastOut)
+            if (parsed && parsed.error) root.limitError = parsed.error
+            else if (limitAction.exitCode !== 0) root.limitError = limitAction.lastErr || "Could not update charge limit."
+            else root.limitError = ""
+            root.refreshBattery()
+        })
+    }
     function idleLabel(m) {
         return m === 0 ? "Never" : m < 60 ? m + " min" : (m / 60) + " h";
     }
@@ -26,8 +67,13 @@ ColumnLayout {
             : "Screen off keeps apps running. Move the mouse or press a key to wake the displays."
         SettingsRow {
             title: "Keep awake"
-            subtitle: "Pauses automatic lock, screen off and sleep. Switch it in the Control Center."
-            UiLabel { text: root.keepAwake ? "On" : "Off"; color: root.keepAwake ? Colors.onText : Colors.muted }
+            subtitle: "Pauses automatic lock, screen off and sleep until turned off."
+            UiSwitch {
+                name: "Keep awake"
+                checked: root.keepAwake
+                enabled: !DesktopData.busy
+                onToggled: DesktopData.act("keep-awake")
+            }
         }
         SettingsRow {
             visible: !root.powerChip
@@ -78,12 +124,40 @@ ColumnLayout {
         footer: "Balanced is the everyday profile. Use Performance for demanding work, or Power saver to extend battery life. Closing the lid suspends the laptop."
         SettingsRow {
             title: "Battery"
+            subtitle: {
+                const h = (DesktopData.settings || {}).battery || {}
+                if (h.health === null || h.health === undefined) return ""
+                return "Health " + h.health + "% of design capacity" + (h.cycles !== null && h.cycles !== undefined ? " · " + h.cycles + " cycles" : "")
+            }
             UiLabel {
                 color: Colors.muted
+                font.features: { "tnum": 1 }
                 text: {
                     const b = (DesktopData.controls.laptop || {}).battery;
                     return b ? b.percent + "% · " + b.status : "Unavailable";
                 }
+            }
+        }
+        SettingsRow {
+            visible: root.chargeLimit.supported === true
+            title: "Charge to only 80%"
+            subtitle: root.limitError || Battery.limitDescription(root.chargeLimit)
+            UiSwitch {
+                name: "Charge to only 80%"
+                checked: Battery.limitIs80(root.chargeLimit)
+                enabled: root.chargeLimit.writable === true && !limitAction.running && !root.chargeLimit.top_up
+                onToggled: on => root.changeLimit(on ? "on" : "off")
+            }
+        }
+        SettingsRow {
+            visible: root.chargeLimit.supported === true
+            title: "One-time full charge"
+            subtitle: "Temporarily charge to 100% before returning to the limit."
+            UiButton {
+                text: root.chargeLimit.top_up ? "Cancel top-up" : "Top up to 100% once"
+                enabled: root.chargeLimit.writable === true && !limitAction.running
+                    && (!!root.chargeLimit.top_up || (root.chargeLimit.once === true && !root.chargeLimit.pending_reboot && root.chargeLimit.limit !== 100))
+                onClicked: root.changeLimit(root.chargeLimit.top_up ? "cancel" : "once")
             }
         }
         SettingsRow {
@@ -106,14 +180,20 @@ ColumnLayout {
                     id: powerBrightness
                     Layout.preferredWidth: Shared.DesktopStyle.px(250)
                     from: 5; to: 100; stepSize: 1
-                    value: DesktopData.brightnessTarget >= 0 ? DesktopData.brightnessTarget : (DesktopData.controls.laptop || {}).brightness ?? 50
                     enabled: (DesktopData.controls.laptop || {}).brightness != null
                     Accessible.name: "Display brightness"
                     onMoved: DesktopData.setBrightness(Math.round(value))
+                    Binding {
+                        target: powerBrightness; property: "value"
+                        value: DesktopData.brightnessTarget >= 0 ? DesktopData.brightnessTarget : (DesktopData.controls.laptop || {}).brightness ?? 50
+                        when: !powerBrightness.pressed
+                        restoreMode: Binding.RestoreNone
+                    }
                 }
                 UiLabel {
                     Layout.preferredWidth: Shared.DesktopStyle.px(46)
                     horizontalAlignment: Text.AlignRight
+                    font.features: { "tnum": 1 }
                     color: Colors.muted
                     text: Math.round(powerBrightness.value) + "%"
                 }

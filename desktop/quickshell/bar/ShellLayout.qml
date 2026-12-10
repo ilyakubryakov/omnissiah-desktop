@@ -7,6 +7,7 @@ Singleton {
     id: root
     property var state: ({})
     property bool missing: true
+    property bool loaded: false
     readonly property string layout: (state.layout || Quickshell.env("ONINIX_DESKTOP_STYLE")) === "omarchy" ? "omarchy" : "classic"
     readonly property bool isDock: layout === "omarchy"
     readonly property string dockVisibility: ["smart", "always", "autohide"].includes(state.dockVisibility) ? state.dockVisibility : "smart"
@@ -25,6 +26,7 @@ Singleton {
     readonly property string dockTelemetry: ["auto", "quiet", "full", "compact"].includes(state.dockTelemetry) ? state.dockTelemetry : "auto"
     readonly property bool dockGlassPopups: state.dockGlassPopups !== false
     readonly property bool glassPopups: isDock && dockGlassPopups
+    readonly property bool wallpaperDimOnWindows: state.wallpaperDimOnWindows === true
     property var dockClearances: ({})
     function setDockClearance(screenName, owner, depth, edge = "bottom") {
         if (!screenName) return
@@ -192,6 +194,7 @@ Singleton {
     }
     property var queue: []
     property string error: ""
+    readonly property bool busy: writer.running || queue.length > 0
     function change(args) {
         queue = queue.concat([args])
         pump()
@@ -227,7 +230,8 @@ Singleton {
             root.missing = false
             try { root.state = JSON.parse(text()) || ({}) }
             catch (_) { root.error = "Invalid shell settings; using defaults"; root.state = ({}) }
+            root.loaded = true
         }
-        onLoadFailed: { root.missing = true; root.state = ({}) }
+        onLoadFailed: { root.missing = true; root.state = ({}); root.loaded = true }
     }
 }

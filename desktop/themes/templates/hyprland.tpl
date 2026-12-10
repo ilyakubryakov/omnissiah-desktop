@@ -15,12 +15,14 @@ hl.config({
 			border_locked_inactive = "rgb({{light_background:hex}})",
 		},
 		groupbar = {
-			text_color = "rgb({{background:hex}})",
+			text_color = "rgb({{foreground:hex}})",
 			text_color_inactive = "rgb({{muted:hex}})",
+			text_color_locked_active = "rgb({{foreground:hex}})",
+			text_color_locked_inactive = "rgb({{muted:hex}})",
 			col = {
-				active = "rgb({{accent:hex}})",
+				active = "rgb({{selection:hex}})",
 				inactive = "rgb({{dark_background:hex}})",
-				locked_active = "rgb({{red:hex}})",
+				locked_active = "rgb({{selection:hex}})",
 				locked_inactive = "rgb({{dark_background:hex}})",
 			},
 		},

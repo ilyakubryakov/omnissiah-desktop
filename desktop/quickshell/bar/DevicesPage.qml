@@ -12,9 +12,8 @@ ColumnLayout {
     readonly property var input: s.input || ({ layouts: "us" })
     readonly property int sliderWidth: Shared.DesktopStyle.px(300)
     readonly property var layoutChoices: [["us", "English"], ["ru", "Russian"], ["ua", "Ukrainian"], ["lt", "Lithuanian"], ["de", "German"], ["pl", "Polish"], ["fr", "French"], ["es", "Spanish"]]
-    readonly property var onOff: [{id: "yes", title: "On"}, {id: "no", title: "Off"}]
     function setInput(key, value) { DesktopData.act("input-set", [key, String(value)]) }
-    function launch(command) { Qt.callLater(() => Quickshell.execDetached(command)) }
+    function launch(command) { Qt.callLater(() => Quickshell.execDetached(["oninix-app", ...command])) }
 
     UiLabel { visible: !root.s.input; text: "Loading…"; color: Colors.muted }
 
@@ -65,11 +64,11 @@ ColumnLayout {
         SettingsRow {
             title: "Natural scrolling"
             subtitle: "Content follows the wheel, as on a touch screen"
-            Segmented {
-                model: root.onOff
-                current: root.input.mouse_natural === "yes" ? "yes" : "no"
+            UiSwitch {
+                name: "Mouse natural scrolling"
+                checked: root.input.mouse_natural === "yes"
                 enabled: !DesktopData.busy
-                onChosen: id => root.setInput("mouse_natural", id)
+                onToggled: on => root.setInput("mouse_natural", on ? "yes" : "no")
             }
         }
     }
@@ -84,36 +83,20 @@ ColumnLayout {
         }
         SettingsRow {
             title: "Natural scrolling"
-            Segmented {
-                model: root.onOff
-                current: root.input.natural === "yes" ? "yes" : "no"
+            UiSwitch {
+                name: "Touchpad natural scrolling"
+                checked: root.input.natural === "yes"
                 enabled: !DesktopData.busy
-                onChosen: id => root.setInput("natural", id)
+                onToggled: on => root.setInput("natural", on ? "yes" : "no")
             }
         }
         SettingsRow {
             title: "Tap to click"
-            Segmented {
-                model: root.onOff
-                current: root.input.tap === "yes" ? "yes" : "no"
+            UiSwitch {
+                name: "Tap to click"
+                checked: root.input.tap === "yes"
                 enabled: !DesktopData.busy
-                onChosen: id => root.setInput("tap", id)
-            }
-        }
-    }
-
-    SettingsGroup {
-        visible: !!root.s.battery
-        title: "Battery"
-        SettingsRow {
-            title: {
-                const b = root.s.battery || {}
-                return b.health !== null && b.health !== undefined ? "Health " + b.health + "% of design capacity" : "Health unknown"
-            }
-            subtitle: {
-                const b = root.s.battery || {}
-                return (b.cycles !== null && b.cycles !== undefined ? b.cycles + " cycles · " : "")
-                    + (b.limit ? "Charging stops at " + b.limit + "%." : "This laptop's firmware does not offer a charge limit to Linux.")
+                onToggled: on => root.setInput("tap", on ? "yes" : "no")
             }
         }
     }

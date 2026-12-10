@@ -38,14 +38,18 @@ PanelWindow {
         refresh.running = true
         Qt.callLater(() => search.forceActiveFocus())
     }
-    function close() { shown = false; hideDelay.restart() }
+    function close() {
+        shown = false
+        if (Shared.DesktopStyle.popupOut > 0) hideDelay.restart()
+        else presented = false
+    }
     function toggle() { if (shown) close(); else open() }
     function copyKeys(keys) {
         Quickshell.execDetached(["wl-copy", "--", keys])
         copied = keys; copiedDelay.restart()
     }
     onBlocksChanged: if (scroll.contentItem) scroll.contentItem.contentY = 0
-    Timer { id: hideDelay; interval: Shared.DesktopStyle.fast; onTriggered: sheet.presented = false }
+    Timer { id: hideDelay; interval: Shared.DesktopStyle.popupOut; onTriggered: if (!sheet.shown) sheet.presented = false }
     Timer { id: copiedDelay; interval: 1600; onTriggered: sheet.copied = "" }
     FileView {
         id: file
@@ -67,7 +71,7 @@ PanelWindow {
         anchors.fill: parent
         color: Qt.rgba(Bar.Colors.background.r, Bar.Colors.background.g, Bar.Colors.background.b, 0.42)
         opacity: sheet.shown ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: Shared.DesktopStyle.fast } }
+        Behavior on opacity { NumberAnimation { duration: sheet.shown ? Shared.DesktopStyle.popupIn : Shared.DesktopStyle.popupOut; easing.type: Easing.OutCubic } }
         MouseArea { anchors.fill: parent; onClicked: sheet.close() }
     }
     Rectangle {
@@ -77,8 +81,8 @@ PanelWindow {
         radius: Shared.DesktopStyle.radiusWindow
         color: Bar.Colors.background; border.width: 1; border.color: Bar.Colors.windowOutline
         opacity: sheet.shown ? 1 : 0
-        transform: Translate { y: sheet.shown ? 0 : Shared.DesktopStyle.px(14); Behavior on y { NumberAnimation { duration: Shared.DesktopStyle.normal; easing.type: Easing.OutCubic } } }
-        Behavior on opacity { NumberAnimation { duration: Shared.DesktopStyle.fast } }
+        transform: Translate { y: sheet.shown ? 0 : Shared.DesktopStyle.px(14); Behavior on y { NumberAnimation { duration: sheet.shown ? Shared.DesktopStyle.popupIn : Shared.DesktopStyle.popupOut; easing.type: Easing.OutCubic } } }
+        Behavior on opacity { NumberAnimation { duration: sheet.shown ? Shared.DesktopStyle.popupIn : Shared.DesktopStyle.popupOut; easing.type: Easing.OutCubic } }
         MouseArea { anchors.fill: parent }
         Keys.onEscapePressed: { if (search.text) search.clear(); else sheet.close() }
         Keys.onPressed: event => {

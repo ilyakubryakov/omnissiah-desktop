@@ -2,15 +2,30 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Quickshell
+import Quickshell.Io
 import Quickshell.Services.Pipewire
 import "../shared" as Shared
 
 ColumnLayout {
     id: root
     property bool studioExpanded: false
+    property var denoise: ({})
+    property string denoiseError: ""
     spacing: Shared.DesktopStyle.space6
     readonly property int sliderWidth: Shared.DesktopStyle.px(300)
     readonly property var nodes: Pipewire.nodes.values.filter(n => n.audio)
+    Process {
+        id: denoiseRead
+        running: true
+        command: ["oninix-audio", "denoise", "status"]
+        stdout: StdioCollector { onStreamFinished: { try { root.denoise = JSON.parse(text) } catch (_) { root.denoise = {} } } }
+    }
+    Process {
+        id: denoiseToggle
+        stdout: StdioCollector { onStreamFinished: { try { const d = JSON.parse(text); root.denoiseError = d.error || ""; if (!d.error) root.denoise = d } catch (_) { root.denoiseError = "Could not switch noise cancelling" } } }
+    }
+    onVisibleChanged: if (visible && !denoiseRead.running && !denoiseToggle.running) denoiseRead.running = true
     PwObjectTracker {
         objects: root.nodes
     }
@@ -44,17 +59,24 @@ ColumnLayout {
         readonly property var audio: node?.audio ?? null
         spacing: Shared.DesktopStyle.space2
         UiSlider {
+            id: volSlider
             Layout.preferredWidth: root.sliderWidth - Shared.DesktopStyle.px(52)
             from: 0; to: 1; stepSize: 0.01
-            value: volume.audio?.volume ?? 0
             enabled: !!volume.audio
             tint: volume.audio?.muted ? Colors.muted : Colors.accent
             onMoved: if (volume.audio) volume.audio.volume = value
             Accessible.name: "Volume " + (volume.node?.description || "")
+            Binding {
+                target: volSlider; property: "value"
+                value: volume.audio?.volume ?? 0
+                when: !volSlider.pressed
+                restoreMode: Binding.RestoreNone
+            }
         }
         UiLabel {
             Layout.preferredWidth: Shared.DesktopStyle.px(46)
             horizontalAlignment: Text.AlignRight
+            font.features: { "tnum": 1 }
             text: volume.audio ? Math.round(volume.audio.volume * 100) + "%" : "—"
             color: Colors.muted
         }
@@ -100,6 +122,21 @@ ColumnLayout {
             Loader {
                 active: !!Pipewire.defaultAudioSource
                 sourceComponent: VolumeControl { node: Pipewire.defaultAudioSource }
+            }
+        }
+        SettingsRow {
+            visible: root.denoise.available === true
+            title: "Noise cancelling"
+            subtitle: root.denoiseError || (root.denoise.on ? "Calls use Mic (denoised); raw input stays available for recording" : "Remove keyboard, fan and room noise from calls")
+            UiSwitch {
+                name: "Microphone noise cancelling"
+                checked: !!root.denoise.on
+                enabled: !denoiseRead.running && !denoiseToggle.running
+                onToggled: on => {
+                    root.denoiseError = ""
+                    denoiseToggle.command = ["oninix-audio", "denoise", on ? "on" : "off"]
+                    denoiseToggle.running = true
+                }
             }
         }
     }

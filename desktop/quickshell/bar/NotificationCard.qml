@@ -13,8 +13,8 @@ ColumnLayout {
     readonly property var rows: Logic.preview(Logic.stacks(DesktopData.notifications.current || [], DesktopData.notifications.history || [], now), 3)
     CardHeader { glyph: "\u{F009A}"; title: "Notifications" }
     UiLabel {
-        visible: !!DesktopData.notifications.error || root.rows.length === 0
-        text: DesktopData.notifications.error || "No notifications"
+        visible: root.rows.length === 0 || DesktopData.notifications.degraded === true
+        text: DesktopData.notifications.historyUnavailable === true ? "History is unavailable" : "No notifications"
         Layout.fillWidth: true; font.pixelSize: Shared.DesktopStyle.textLabel; color: Colors.muted
     }
     Repeater {

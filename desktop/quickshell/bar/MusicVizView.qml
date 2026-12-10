@@ -208,12 +208,26 @@ Item {
                     x: -reach; y: -reach
                     width: matrix.width + 2 * reach; height: matrix.height + 2 * reach
                     readonly property var lit: Viz.litPacked(view.levels, view.grid.columns, view.grid.rows, 96)
-                    property matrix4x4 l0: Qt.matrix4x4(...lit.slice(0, 16))
-                    property matrix4x4 l1: Qt.matrix4x4(...lit.slice(16, 32))
-                    property matrix4x4 l2: Qt.matrix4x4(...lit.slice(32, 48))
-                    property matrix4x4 l3: Qt.matrix4x4(...lit.slice(48, 64))
-                    property matrix4x4 l4: Qt.matrix4x4(...lit.slice(64, 80))
-                    property matrix4x4 l5: Qt.matrix4x4(...lit.slice(80, 96))
+                    property string _litKey: ""
+                    property matrix4x4 l0: Qt.matrix4x4()
+                    property matrix4x4 l1: Qt.matrix4x4()
+                    property matrix4x4 l2: Qt.matrix4x4()
+                    property matrix4x4 l3: Qt.matrix4x4()
+                    property matrix4x4 l4: Qt.matrix4x4()
+                    property matrix4x4 l5: Qt.matrix4x4()
+                    function syncLit() {
+                        const key = lit.join(",")
+                        if (key === _litKey) return
+                        _litKey = key
+                        l0 = Qt.matrix4x4(...lit.slice(0, 16))
+                        l1 = Qt.matrix4x4(...lit.slice(16, 32))
+                        l2 = Qt.matrix4x4(...lit.slice(32, 48))
+                        l3 = Qt.matrix4x4(...lit.slice(48, 64))
+                        l4 = Qt.matrix4x4(...lit.slice(64, 80))
+                        l5 = Qt.matrix4x4(...lit.slice(80, 96))
+                    }
+                    onLitChanged: syncLit()
+                    Component.onCompleted: syncLit()
                     property vector4d cell: Qt.vector4d(view.grid.columns, view.grid.rows, view.grid.pitch, view.grid.dot)
                     property vector4d area: Qt.vector4d(width, height, reach, Screen.devicePixelRatio)
                     property color playedColor: Colors.accent

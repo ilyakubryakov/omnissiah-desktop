@@ -14,7 +14,7 @@ ColumnLayout {
     readonly property bool laptop: Quickshell.env("ONINIX_LAPTOP") === "1"
     readonly property bool stationChips: Items.stationGroupPlaced(ShellPrefs.layouts, "primary", ShellLayout.isDock)
     function launch(command) {
-        Qt.callLater(() => Quickshell.execDetached(command));
+        Qt.callLater(() => Quickshell.execDetached(["oninix-app", ...command]));
     }
     function gib(bytes) {
         return (bytes / 1073741824).toFixed(0);
@@ -50,7 +50,6 @@ ColumnLayout {
         }
     }
 
-
     SettingsGroup {
         id: tzGroup
         readonly property var tz: (DesktopData.settings || {}).timezone || null
@@ -63,12 +62,11 @@ ColumnLayout {
         SettingsRow {
             visible: !!tzGroup.tz && tzGroup.tz.service
             title: "Set automatically"
-            UiButton {
-                glyph: tzGroup.tz && tzGroup.tz.auto ? "\u{F0132}" : "\u{F0131}"
-                text: tzGroup.tz && tzGroup.tz.auto ? "On" : "Off"
-                selected: !!tzGroup.tz && tzGroup.tz.auto
+            UiSwitch {
+                name: "Set time zone automatically"
+                checked: !!tzGroup.tz && tzGroup.tz.auto
                 enabled: !DesktopData.busy
-                onClicked: DesktopData.act("tz-auto", [tzGroup.tz.auto ? "off" : "on"])
+                onToggled: on => DesktopData.act("tz-auto", [on ? "on" : "off"])
             }
         }
         SettingsRow {
@@ -92,7 +90,6 @@ ColumnLayout {
             }
         }
     }
-
 
     SettingsGroup {
         id: nixGroup
@@ -132,14 +129,13 @@ ColumnLayout {
                 UiLabel {
                     Layout.preferredWidth: Shared.DesktopStyle.px(100)
                     horizontalAlignment: Text.AlignRight
+                    font.features: { "tnum": 1 }
                     color: Colors.muted
                     text: root.gib(disk.modelData.used) + " / " + root.gib(disk.modelData.size) + " GiB"
                 }
             }
         }
     }
-
-
 
     SettingsGroup {
         id: voiceGroup
@@ -191,7 +187,6 @@ ColumnLayout {
             }
         }
     }
-
 
     UiLabel {
         visible: root.tab === "general" && root.laptop

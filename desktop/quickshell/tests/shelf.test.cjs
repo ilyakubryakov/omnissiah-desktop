@@ -106,6 +106,19 @@ test("handing out an item uses the kept path, even after a pin moved the file", 
     assert.equal(shelf.handedTile(old, { items: [] }, ["shot"]), null)
 })
 
+test("filterTiles matches across name, preview, device and tags, and formatBytes formats sizes", () => {
+    const rows = [
+        { id: "1", name: "Screenshot.png", kind: "image", origin: "screenshot", pinned: true },
+        { id: "2", name: "notes.txt", kind: "text", preview: "deploy checklist", device: "Mac" },
+    ]
+    assert.equal(shelf.filterTiles(rows, "").length, 2)
+    assert.deepEqual(shelf.filterTiles(rows, "DEPLOY").map(r => r.id), ["2"])
+    assert.deepEqual(shelf.filterTiles(rows, "pinned").map(r => r.id), ["1"])
+    assert.equal(shelf.formatBytes(512), "512 B")
+    assert.equal(shelf.formatBytes(2048), "2.0 KB")
+    assert.equal(shelf.formatBytes(3 * 1024 * 1024), "3.0 MB")
+})
+
 test("handing out a stack requires the same members in the view and acknowledgement", () => {
     const stack = { id: "stack", members: ["new", "old"] }
     assert.equal(shelf.handedTile(stack, { stacks: [stack] }, ["old", "new"]), stack)

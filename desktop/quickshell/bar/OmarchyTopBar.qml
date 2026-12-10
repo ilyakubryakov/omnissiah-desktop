@@ -49,7 +49,18 @@ PanelWindow {
     onShowMediaChanged: if (!showMedia) centerMediaPopup.dismiss()
     onPlayerChanged: if (!player) centerMediaPopup.dismiss()
     property double now: Date.now()
-    Timer { interval: 30000; running: true; repeat: true; onTriggered: topBar.now = Date.now() }
+    Timer {
+        interval: 30000
+        running: Shared.PowerState.screenOn
+        repeat: true
+        property bool wasRunning: false
+        Component.onCompleted: wasRunning = running
+        onRunningChanged: {
+            if (running && !wasRunning) topBar.now = Date.now()
+            wasRunning = running
+        }
+        onTriggered: topBar.now = Date.now()
+    }
     readonly property var meeting: {
         if (!cal || !cal.ready || cal.stale) return null
         const today = Logic.onDay(cal.events, new Date(now)).filter(event => !event.a)
@@ -69,8 +80,14 @@ PanelWindow {
     mask: Region { item: barFrame }
 
     Item {
-        id: barFrame
+        id: barLayer
+        anchors.fill: parent
         layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
+    }
+
+    Item {
+        id: barFrame
+        parent: barLayer
         x: topBar.currentSideInset
         y: topBar.currentTopGap
         width: Math.max(0, topBar.width - 2 * topBar.currentSideInset)
@@ -103,20 +120,11 @@ PanelWindow {
 
         RowLayout {
             id: leftZone
-            anchors { left: parent.left; leftMargin: Shared.DesktopStyle.px(10); top: parent.top; bottom: parent.bottom }
+            anchors { left: parent.left; leftMargin: Shared.DesktopStyle.px(8); top: parent.top; bottom: parent.bottom }
             readonly property real maxLeftWidth: Math.max(Shared.DesktopStyle.px(180), centerZone.x - Shared.DesktopStyle.px(20))
             width: Math.min(implicitWidth, maxLeftWidth)
             spacing: Shared.DesktopStyle.px(6)
             clip: true
-
-            Seg {
-                id: emblemSeg
-                toolTip: "Control Station · Right-click for desktop style"
-                glyph: "\u{F313}"
-                tint: Colors.accent
-                onClicked: topBar.openPanel("controls")
-                onRightClicked: topBar.openPanel("panels")
-            }
 
             Flickable {
                 id: wsHost
@@ -158,7 +166,7 @@ PanelWindow {
                             readonly property bool focused: !!Hyprland.focusedWorkspace && Hyprland.focusedWorkspace.id === modelData.id
                             readonly property string tiledLayout: modelData.lastIpcObject?.tiledLayout || ""
                             readonly property string layoutMark: ({dwindle: "D", master: "M", scrolling: "S", monocle: "1"})[tiledLayout] || ""
-                            implicitWidth: Math.max(Shared.DesktopStyle.px(30), wsInner.implicitWidth + Shared.DesktopStyle.px(18))
+                            implicitWidth: Math.max(Shared.DesktopStyle.px(30), wsInner.implicitWidth + Shared.DesktopStyle.px(14))
                             Layout.fillHeight: true
 
                             Accessible.role: Accessible.Button
@@ -172,8 +180,8 @@ PanelWindow {
                                 color: Qt.rgba(Colors.accent.r, Colors.accent.g, Colors.accent.b, ws.focused ? 0.22 : wsMouse.containsMouse ? 0.10 : 0)
                                 border.width: 1
                                 border.color: Qt.rgba(Colors.accent.r, Colors.accent.g, Colors.accent.b, ws.focused ? 0.60 : wsMouse.containsMouse ? 0.25 : 0)
-                                Behavior on color { ColorAnimation { duration: Shared.DesktopStyle.fast } }
-                                Behavior on border.color { ColorAnimation { duration: Shared.DesktopStyle.fast } }
+                                Behavior on color { ColorAnimation { duration: Shared.DesktopStyle.fast; easing.type: Easing.OutCubic } }
+                                Behavior on border.color { ColorAnimation { duration: Shared.DesktopStyle.fast; easing.type: Easing.OutCubic } }
                             }
 
                             RowLayout {
@@ -192,7 +200,7 @@ PanelWindow {
                                     ApplicationIcon {
                                         required property string modelData
                                         appClass: modelData
-                                        iconSize: Shared.DesktopStyle.px(15)
+                                        iconSize: Math.round(Math.max(Shared.DesktopStyle.iconSmall, Colors.fontSize + Shared.DesktopStyle.gapHair) / foundScale)
                                         glyphColor: ws.focused ? Colors.foreground : Colors.muted
                                         opacity: ws.focused ? 1 : 0.78
                                     }
@@ -379,7 +387,7 @@ PanelWindow {
 
         RowLayout {
             id: rightZone
-            anchors { right: parent.right; rightMargin: Shared.DesktopStyle.px(10); top: parent.top; bottom: parent.bottom }
+            anchors { right: parent.right; rightMargin: Shared.DesktopStyle.px(4); top: parent.top; bottom: parent.bottom }
             readonly property real maxRightWidth: Math.max(Shared.DesktopStyle.px(220), barFrame.width - (centerZone.x + centerZone.width) - Shared.DesktopStyle.px(20))
             width: Math.min(rightScrollRow.implicitWidth + rightPinned.implicitWidth + Shared.DesktopStyle.px(8), maxRightWidth)
             spacing: Shared.DesktopStyle.px(4)

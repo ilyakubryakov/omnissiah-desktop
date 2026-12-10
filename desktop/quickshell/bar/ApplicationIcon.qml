@@ -22,8 +22,8 @@ Item {
     readonly property real foundScale: 0.88
     readonly property bool hasSymbol: drawn || glyph !== ""
 
-    implicitWidth: drawn ? iconSize : glyphText.implicitWidth
-    implicitHeight: drawn ? iconSize : glyphText.implicitHeight
+    implicitWidth: drawn ? iconSize : glyphIcon.glyphImplicitWidth
+    implicitHeight: drawn ? iconSize : glyphIcon.glyphImplicitHeight
 
     function ask() { if (unpicked) AppIcons.want(appClass, appId) }
     onAppIdChanged: ask()
@@ -31,14 +31,15 @@ Item {
     onAppClassChanged: ask()
     Component.onCompleted: ask()
 
-    TextMetrics { id: ink; font: glyphText.font; text: glyphText.text }
-    Text {
-        id: glyphText
-        x: Math.round((root.width - ink.tightBoundingRect.width) / 2 - ink.tightBoundingRect.x)
-        anchors.verticalCenter: parent.verticalCenter
+    UiIcon {
+        id: glyphIcon
+        visible: !root.drawn
+        anchors.centerIn: parent
+        width: root.iconSize
+        height: root.iconSize
         text: root.drawn ? "" : root.glyph
-        font.family: Colors.iconFont
-        font.pixelSize: root.iconSize
+        size: root.iconSize
+        paintedSize: Math.round(root.iconSize * root.foundScale)
         color: root.glyphColor
     }
 

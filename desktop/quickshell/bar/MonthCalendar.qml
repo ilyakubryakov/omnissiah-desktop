@@ -23,8 +23,8 @@ PanelWindow {
         opened = !opened
         if (opened) { PopupState.close(); calendar.reset(); Qt.callLater(() => { if (root.opened) calendar.forceActiveFocus() }) }
     }
-    onOpenedChanged: if (!opened) conceal.restart()
-    Timer { id: conceal; interval: Shared.DesktopStyle.normal }
+    onOpenedChanged: if (!opened && Shared.DesktopStyle.popupOut > 0) conceal.restart()
+    Timer { id: conceal; interval: Shared.DesktopStyle.popupOut }
     Shared.ClickCatcher { active: root.opened; onClicked: root.opened = false }
     Rectangle {
         anchors.fill: parent
@@ -32,8 +32,8 @@ PanelWindow {
         color: Colors.background
         border.color: Colors.windowOutline; border.width: 1
         opacity: root.opened ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: Shared.DesktopStyle.normal } }
-        transform: Translate { y: root.opened ? 0 : -Shared.DesktopStyle.px(12); Behavior on y { NumberAnimation { duration: Shared.DesktopStyle.normal; easing.type: Easing.OutCubic } } }
+        Behavior on opacity { NumberAnimation { duration: root.opened ? Shared.DesktopStyle.popupIn : Shared.DesktopStyle.popupOut; easing.type: Easing.OutCubic } }
+        transform: Translate { y: root.opened ? 0 : -Shared.DesktopStyle.px(12); Behavior on y { NumberAnimation { duration: root.opened ? Shared.DesktopStyle.popupIn : Shared.DesktopStyle.popupOut; easing.type: Easing.OutCubic } } }
         CalendarCard {
             id: calendar
             anchors { top: parent.top; left: parent.left; right: parent.right; margins: Shared.DesktopStyle.space4 }

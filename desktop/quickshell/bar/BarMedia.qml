@@ -21,7 +21,18 @@ RowLayout {
     onPlayerChanged: if (!player) playerPopup.dismiss()
 
     property double now: Date.now()
-    Timer { interval: 30000; running: true; repeat: true; onTriggered: bar.now = Date.now() }
+    Timer {
+        interval: 30000
+        running: Shared.PowerState.screenOn
+        repeat: true
+        property bool wasRunning: false
+        Component.onCompleted: wasRunning = running
+        onRunningChanged: {
+            if (running && !wasRunning) bar.now = Date.now()
+            wasRunning = running
+        }
+        onTriggered: bar.now = Date.now()
+    }
 
     readonly property var meeting: {
         if (!cal || !cal.ready || cal.stale) return null

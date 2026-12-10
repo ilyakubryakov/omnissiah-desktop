@@ -60,8 +60,13 @@ function needsConfirm(account) {
     return account.installed && (account.id === "codex" || account.signedIn !== false)
 }
 
+function usageId(id) {
+    return id === "agy" ? "google" : id
+}
+
 function quotaWindows(providers, id, now) {
-    const provider = providers.find(p => p.id === id)
+    const target = usageId(id)
+    const provider = providers.find(p => p.id === target)
     if (!provider || provider.stale || !Array.isArray(provider.windows)) return []
     return provider.windows.filter(w => Number.isFinite(w.usedPercent) && w.usedPercent >= 0
         && (!w.resetsAt || w.resetsAt > now))

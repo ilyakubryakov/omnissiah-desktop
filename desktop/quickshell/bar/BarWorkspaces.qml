@@ -65,6 +65,7 @@ BarGroup {
                         ApplicationIcon {
                             required property string modelData
                             appClass: modelData
+                            iconSize: Math.round(Math.max(Shared.DesktopStyle.iconSmall, Colors.fontSize + Shared.DesktopStyle.gapHair) / foundScale)
                             opacity: ws.focused ? 1 : 0.75
                         }
                     }

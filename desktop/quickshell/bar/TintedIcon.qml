@@ -21,9 +21,10 @@ Item {
         asynchronous: root.asynchronous
         smooth: true
         mipmap: root.mipmap
-        layer.enabled: root.tintable && root.ready
+        layer.enabled: root.tintable
         layer.smooth: true
         layer.effect: ShaderEffect {
+            property var source
             property color low: root.low
             property color high: root.high
             fragmentShader: Qt.resolvedUrl("shaders/icon_tint.frag.qsb")

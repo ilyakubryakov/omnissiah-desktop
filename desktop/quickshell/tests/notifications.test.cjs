@@ -126,8 +126,6 @@ const shape = model => Object.fromEntries(['attention', 'today', 'earlier', 'qui
     assert.equal(n.timeLabel(at(1, 8), now), '1 Dec');
     assert.equal(n.timeLabel(0, now), '');
     assert.equal(n.timeLabel(undefined, now), '');
-    assert.deepEqual(Array.from(n.chunks(['1', '2', '3', '4', '5'], 2), part => Array.from(part)), [['1', '2'], ['3', '4'], ['5']]);
-    assert.deepEqual(Array.from(n.chunks([], 2)), []);
 }
 
 const rules = [{ app: 'Slack', summary: '', tier: 'quiet' }, { app: 'Slack', summary: 'Mention', tier: 'important' }];
@@ -167,83 +165,122 @@ console.log('Notifications: real fullscreen on the destination output and its vi
     assert.deepEqual(Array.from(n.popupRows(rows, true, 'top-right', 'edge')), rows.slice(0, 2));
     assert.deepEqual(Array.from(n.popupRows(rows, false, 'top-right', 'edge')), rows);
     assert.match(popups, /readonly property bool fullscreen: Logic\.fullscreenOn\(Hypr\.clients, Hypr\.monitors\.find\(m => m\.name === targetOutput\)\)/);
-    assert.match(popups, /readonly property string modeFlags: fullscreen \? "11" : "00"/);
-    assert.match(popups, /command: \[DesktopData\.helper, "notification-fullscreen", flags\]/);
+    assert.match(popups, /Binding \{ target: NotificationService; property: "fullscreen"; value: root\.fullscreen \}/);
+    assert.match(popups, /readonly property var rows: NotificationService\.cards/);
+}
 
-    const mako = fs.readFileSync(path.join(__dirname, '../../themes/templates/mako.tpl'), 'utf8');
-    for (const actionable of [0, 1]) {
-        const criteria = mako.split(`[actionable=${actionable}]\n`)[1].split('\n\n')[0];
-        assert.match(criteria, /^invisible=1$/m);
-        assert.match(criteria, /^on-notify=exec .*oninix-mako-notify/m);
-    }
+{
+    const life = (row, fullscreen) => n.arrival(Object.assign({tier: 'normal', timeout: -1}, row), !!fullscreen);
+    assert.equal(life({}), 7000, 'the default');
+    assert.equal(life({timeout: 21600000}), 21600000, "the sender's time, in milliseconds as on the bus");
+    assert.equal(life({timeout: 0}), 0, 'the sender asked for no expiry');
+    assert.equal(life({tier: 'critical', timeout: 3000}), 0, 'critical never expires');
+    assert.equal(life({tier: 'important', timeout: 3000}), 0, 'important ignores the sender');
+    assert.equal(life({tier: 'quiet'}), -1);
+    assert.equal(life({tier: 'hidden', actions: {a: 'A'}}), -1);
+    assert.equal(life({app_name: 'KDE Connect', actions: {accept: 'Accept'}, timeout: 5000}), 0, 'phone approvals persist');
+    assert.equal(life({app_name: 'blueman', actions: {confirm: 'Confirm', deny: 'Deny'}}), 0, 'pairing waits for an answer');
+    assert.equal(life({app_name: 'KDE Connect', timeout: 5000}), 5000, 'a plain phone notification expires');
+    assert.equal(life({app_name: 'OniNix Updates', actions: {update: 'Update'}, timeout: 21600000}), 21600000);
+    assert.equal(life({}, true), -1);
+    assert.equal(life({timeout: 0}, true), 0);
+    assert.equal(life({actions: {yes: 'Yes'}, timeout: 5000}, true), 5000);
+    assert.equal(life({tier: 'important'}, true), 0);
+    assert.equal(life({tier: 'critical'}, true), 0);
+
+    const rows = [
+        {id: 11, app_name: 'Slack', summary: 'Hi', tier: 'normal', body: 'newest'},
+        {id: 10, app_name: 'backup', summary: 'Failed', tier: 'critical', urgency: 'critical'},
+        {id: 9, app_name: 'Slack', summary: 'Hi', tier: 'normal', body: 'older'},
+        {id: 7, app_name: 'KDE Connect', summary: 'Bank', tier: 'important'},
+        {id: 6, app_name: 'Digest', summary: 'Weekly', tier: 'quiet'},
+        {id: 5, app_name: 'KDE Connect', summary: 'Pair', tier: 'normal', actions: {accept: 'Accept'}},
+        {id: 4, app_name: 'KDE Connect', summary: 'Pair', tier: 'normal', actions: {accept: 'Accept'}},
+        {id: 3, app_name: 'backup', summary: 'Failed', tier: 'critical', urgency: 'critical'},
+        {id: 2, app_name: 'Slack', summary: 'Hi', tier: 'normal', body: 'oldest'},
+    ];
+    const cards = state => Array.from(n.popupCards(rows, state), c => [c.id, c.count, Array.from(c.group_ids).join('+')]);
+    assert.deepEqual(cards({}), [[11, 3, '11+9+2'], [10, 1, '10'], [7, 1, '7'], [5, 1, '5'], [4, 1, '4'], [3, 1, '3']]);
+    assert.equal(n.popupCards(rows, {})[0].body, 'newest');
+    assert.equal(n.popupCards(rows.slice().reverse(), {}).find(c => c.count === 3).body, 'newest', 'the card shows the newest repeat');
+    assert.deepEqual(cards({dnd: true}), [[10, 1, '10'], [3, 1, '3']], 'do-not-disturb lets critical through');
+    assert.deepEqual(cards({gaming: true}), [], 'gaming pauses every popup');
+    assert.deepEqual(cards({dnd: true, gaming: true}), []);
+    assert.equal(n.popupClick({resident: true}), 'none');
+    assert.equal(rows[0].count, undefined, 'the live rows are not changed');
+    assert.deepEqual(Array.from(n.popupCards([{id: 1, app_name: 'Slack', summary: 'Hi', tier: 'normal', restored: true},
+        {id: 2, app_name: 'Slack', summary: 'Hi', tier: 'normal'}], {}), c => c.count), [1, 1]);
+    assert.equal(n.popupClick({app_name: 'backup', urgency: 'critical', restored: true}), 'dismiss');
+
+    assert.equal(n.uiId(12, 5), 12);
+    assert.equal(n.uiId(0, 5), n.UNSTORED + 5);
+    assert.equal(n.reference({row: 12, wire: 5}), 'r12');
+    assert.equal(n.reference({row: 0, wire: 5}), '5');
+    assert.equal(n.reference({row: 0, wire: 5, owner: ':1.23'}), ':1.23/5');
+    const rules = [{app: 'Chat', summary: '', tier: 'hidden'}, {app: 'Chat', summary: 'Safe', tier: 'quiet'}];
+    assert.equal(n.deliveryTier({app_name: 'Chat', summary: 'Safe'}, rules), 'quiet');
+    assert.equal(n.deliveryTier({app_name: 'Chat', summary: 'Other'}, rules), 'hidden');
+    assert.equal(n.deliveryTier({app_name: 'Chat', urgency: 'critical'}, rules), 'critical');
+    assert.equal(n.deliveryTier({app_name: 'Mail'}, rules), 'normal');
+    assert.equal(n.fallbackTier('critical'), 'critical');
+    assert.equal(n.fallbackTier('low'), 'normal');
+    assert.equal(JSON.stringify(n.historyRow({row: 7, wire: 3, summary: 'x'})), JSON.stringify({row: 7, wire: 0, summary: 'x', id: 7, live: false}));
+    assert.deepEqual(Array.from(n.modeNames(true, false, true)), ['default', 'do-not-disturb', 'fullscreen-quiet', 'fullscreen-quiet-actions']);
+    assert.deepEqual(Array.from(n.modeNames(false, true, false)), ['default', 'gaming']);
 }
 
 const desktop = fs.readFileSync(path.join(__dirname, '../bar/DesktopData.qml'), 'utf8');
-const data = vm.createContext({
-    helper: 'oninix-desktop', action: {running: false}, actionQueue: [],
-    notificationsOpen: false, notificationRead: {running: false}, open: false, page: 'controls'
-});
-for (const name of ['act', 'runNextAction', 'readNotifications']) {
+const data = vm.createContext({helper: 'oninix-desktop', action: {running: false}, actionQueue: []});
+for (const name of ['act', 'runNextAction']) {
     vm.runInContext(desktop.match(new RegExp(`^    function ${name}\\([^\\n]*\\) \\{[\\s\\S]*?^    \\}`, 'm'))[0], data);
 }
-data.act('dismiss', ['3']);
-data.act('mark-seen');
+data.act('diagnose', ['r3']);
+data.act('dnd');
 data.act('notification-rule', ['quiet', 'Example']);
-assert.deepEqual(Array.from(data.action.command), ['oninix-desktop', 'dismiss', '3']);
-for (const command of [['mark-seen'], ['notification-rule', 'quiet', 'Example']]) {
+assert.deepEqual(Array.from(data.action.command), ['oninix-desktop', 'diagnose', 'r3']);
+for (const command of [['dnd'], ['notification-rule', 'quiet', 'Example']]) {
     data.action.running = false;
     data.runNextAction();
     assert.deepEqual(Array.from(data.action.command), ['oninix-desktop', ...command]);
     assert.equal(data.action.running, true);
 }
 assert.equal(data.actionQueue.length, 0);
-
-data.readNotifications();
-assert.deepEqual(Array.from(data.notificationRead.command), ['oninix-desktop', 'data', 'notifications']);
-data.notificationsOpen = true;
-data.readNotifications();
-assert.equal(data.notificationRead.withSuggestions, false, 'opening the drawer leaves the in-flight command intact');
-data.notificationRead.running = false;
-data.readNotifications();
-assert.deepEqual(Array.from(data.notificationRead.command), ['oninix-desktop', 'data', 'notifications', '--suggestions']);
-data.notificationsOpen = false; data.notificationRead.running = false; data.open = true;
-data.readNotifications();
-assert.deepEqual(Array.from(data.notificationRead.command), ['oninix-desktop', 'data', 'notifications']);
-data.notificationRead.running = false; data.page = 'notifications';
-data.readNotifications();
-assert.deepEqual(Array.from(data.notificationRead.command), ['oninix-desktop', 'data', 'notifications', '--suggestions']);
+assert.match(desktop, /property var notifications: NotificationService\.snapshot/);
+assert.doesNotMatch(desktop, /"data", "notifications"|notificationRead|readNotifications/);
+assert.match(desktop, /onActionDone: name => \{ if \(name === "notification-rule"\) NotificationService\.reloadRules\(\) \}/);
 {
-    let assigned = 0;
-    const store = vm.createContext({notificationSnapshot: '', parse: text => JSON.parse(text)});
-    Object.defineProperty(store, 'notifications', {set: () => { assigned++; }, get: () => ({})});
-    vm.runInContext(desktop.match(/^    function acceptNotifications\(text\) \{[\s\S]*?^    \}/m)[0], store);
-    const first = JSON.stringify({current: [{id: 1}], history: []});
-    store.acceptNotifications(first); store.acceptNotifications(first); store.acceptNotifications(first);
-    assert.equal(assigned, 1);
-    store.acceptNotifications(JSON.stringify({current: [{id: 1}, {id: 2}], history: []}));
-    assert.equal(assigned, 2);
-    assert.match(desktop, /onStreamFinished: root\.acceptNotifications\(text\)/);
+    const service = fs.readFileSync(path.join(__dirname, '../bar/NotificationService.qml'), 'utf8');
+    assert.match(service, /if \(text !== liveText\) \{\n\s+liveText = text\n\s+live = rows/);
+    assert.deepEqual(Array.from(service.matchAll(/repeat: true; running: ([^;]+); onTriggered: ([^ }]+)/g), m => m[2]), [
+        'root.hello()', 'root.readModes()'
+    ]);
+    assert.match(service, /expiry\.interval = Math\.max\(1, Math\.min\(3600000, next - Date\.now\(\)\)\)/);
+    assert.match(service, /onNotification: notification => \{[^}]*notification\.tracked = true\n\s+root\.adopt\(notification\)/);
 
     assert.doesNotMatch(desktop, /mark-seen|markSeen/);
     const panel = fs.readFileSync(path.join(__dirname, '../bar/DesktopPanel.qml'), 'utf8');
     const page = fs.readFileSync(path.join(__dirname, '../bar/NotificationsPage.qml'), 'utf8');
     assert.doesNotMatch(panel + page, /mark-seen|markSeen/);
     const drawerSource = fs.readFileSync(path.join(__dirname, '../bar/NotificationDrawer.qml'), 'utf8');
-    assert.match(drawerSource, /else if \(root\.opened\) DesktopData\.act\("mark-seen"\)/);
-    assert.equal((drawerSource.match(/mark-seen/g) || []).length, 1);
+    assert.match(drawerSource, /onTriggered: if \(root\.opened\) NotificationService\.markSeen\(\)/);
+    assert.equal((drawerSource.match(/markSeen/g) || []).length, 1);
     const ipc = panel.match(/function toggle\(page: string\): void \{[\s\S]*?\n        \}/)[0];
     const calls = [];
+    let instant = false;
     const station = vm.createContext({
-        ControlCenterState: {toggle: () => false}, DesktopData: {notificationsToggleRequested: () => calls.push('drawer')},
+        PopupState: {withoutMotion: run => {
+            instant = true;
+            try { return run(); } finally { instant = false; }
+        }},
+        ControlCenterState: {toggle: () => false}, DesktopData: {notificationsToggleRequested: () => calls.push(['drawer', instant])},
         root: {toggle: which => calls.push('station:' + which), close: () => calls.push('close'), toolRequested: () => {}},
     });
     vm.runInContext(ipc.replace('function toggle(page: string): void', 'function toggle(page)'), station);
     station.toggle('notifications'); station.toggle('notifications');
-    assert.deepEqual(calls, ['drawer', 'drawer'], 'each press reaches the drawer; the Control Station is left alone');
+    assert.deepEqual(calls, [['drawer', true], ['drawer', true]], 'each hotkey summons the drawer instantly without opening Control Station');
     station.toggle('settings');
     assert.deepEqual(calls.slice(2), ['station:controls']);
     assert.match(fs.readFileSync(path.join(__dirname, '../shell.qml'), 'utf8'), /function onNotificationsToggleRequested\(\) \{ notifications\.toggle\(\) \}/);
-    assert.match(drawerSource, /function toggle\(\) \{ if \(opened\) opened = false; else show\(\) \}/);
 }
 console.log('Desktop data: FIFO actions and opt-in notification suggestions passed');
 
@@ -313,19 +350,19 @@ assert.equal(n.popupAtEnd(296, 500, 200, 4), true);
 assert.equal(n.popupAtEnd(120, 500, 200, 4), false);
 
 const steps = (row, button) => Array.from(n.popupActions(row, button), s => [s[0], ...Array.from(s[1])]);
-assert.deepEqual(steps({id: 5, owner: ':1.7', app_name: 'Slack'}, 'left'), [['popup-open', ':1.7', '5']]);
-assert.deepEqual(steps({id: 9, owner: ':1.7', app_name: 'Slack', group_ids: [7, 9, 3]}, 'left'), [['popup-open', ':1.7', '9'], ['popup-dismiss', ':1.7', '7', '3']]);
-assert.deepEqual(steps({id: 9, owner: ':1.7', app_name: 'Slack', group_ids: [7, 9, 3]}, 'right'), [['popup-dismiss', ':1.7', '7', '9', '3']],
+assert.deepEqual(steps({id: 5, app_name: 'Slack'}, 'left'), [['open', '5']]);
+assert.deepEqual(steps({id: 9, app_name: 'Slack', group_ids: [7, 9, 3]}, 'left'), [['open', '9'], ['dismiss', '7', '3']]);
+assert.deepEqual(steps({id: 9, app_name: 'Slack', group_ids: [7, 9, 3]}, 'right'), [['dismiss', '7', '9', '3']],
     'right click dismisses the whole folded row in one call');
-assert.deepEqual(steps({id: 4, owner: ':1.7', app_name: 'backup', urgency: 'critical'}, 'left'), []);
-assert.deepEqual(steps({id: 4, owner: ':1.7', app_name: 'backup', urgency: 'critical', actions: {retry: 'Retry'}}, 'left'), [],
+assert.deepEqual(steps({id: 4, app_name: 'backup', urgency: 'critical', row: 4}, 'left'), []);
+assert.deepEqual(steps({id: 4, app_name: 'backup', urgency: 'critical', actions: {retry: 'Retry'}}, 'left'), [],
     'a critical prompt with buttons is answered only by a button');
-assert.deepEqual(steps({id: 4, owner: ':1.7', app_name: 'backup', urgency: 'critical', actions: {default: 'Open', deny: 'Deny'}}, 'left'),
-    [['popup-open', ':1.7', '4']], 'a critical card with a default action opens it');
-assert.deepEqual(steps({id: 4, owner: ':1.7', app_name: 'backup', urgency: 'critical'}, 'right'), [['popup-dismiss', ':1.7', '4']]);
-assert.deepEqual(steps({id: 4, owner: ':1.7', app_name: 'OniNix Notebook', urgency: 'critical'}, 'left'), [['popup-dismiss', ':1.7', '4']]);
-assert.deepEqual(steps({id: 6, owner: ':1.7', app_name: 'KDE Connect', actions: {accept: 'Accept'}}, 'left'), [], 'a card click never answers a prompt');
-assert.deepEqual(steps({id: 6, owner: ':1.7', app_name: 'KDE Connect', actions: {accept: 'Accept'}}, 'right'), [['popup-dismiss', ':1.7', '6']]);
+assert.deepEqual(steps({id: 4, app_name: 'backup', urgency: 'critical', actions: {default: 'Open', deny: 'Deny'}}, 'left'),
+    [['open', '4']], 'a critical card with a default action opens it');
+assert.deepEqual(steps({id: 4, app_name: 'backup', urgency: 'critical'}, 'right'), [['dismiss', '4']]);
+assert.deepEqual(steps({id: 4, app_name: 'OniNix Notebook', urgency: 'critical'}, 'left'), [['dismiss', '4']]);
+assert.deepEqual(steps({id: 6, app_name: 'KDE Connect', actions: {accept: 'Accept'}}, 'left'), [], 'a card click never answers a prompt');
+assert.deepEqual(steps({id: 6, app_name: 'KDE Connect', actions: {accept: 'Accept'}}, 'right'), [['dismiss', '6']]);
 assert.deepEqual(Array.from(n.popupScreenChoices(outputs, 'HDMI-A-1', 'main'), c => c.value), ['main', 'focused', 'DP-3', 'DP-1']);
 assert.deepEqual(Array.from(n.popupScreenChoices(outputs, 'HDMI-A-1', 'DP-9'), c => c.label).slice(-1), ['DP-9 (not connected)']);
 
@@ -348,19 +385,20 @@ assert.deepEqual(Array.from(n.popupIds({id: 9})), ['9']);
     assert.match(popups, /readonly property var prefs: ShellPrefs\.notificationPopups/);
     assert.match(popups, /anchors \{\s+top: root\.edges\.top; bottom: root\.edges\.bottom\s+left: root\.edges\.left \|\| root\.clampCenter; right: root\.edges\.right\s+\}/);
     assert.match(popups, /clampCenter: sideDock && !edges\.left && !edges\.right && screen !== null/);
-    assert.match(popups, /top: root\.edges\.top \? PanelStyle\.barHeight \+ PanelStyle\.outerGap/);
-    assert.match(popups, /bottom: root\.edges\.bottom \? PanelStyle\.barHeight \+ PanelStyle\.outerGap/);
-    assert.match(popups, /visible: visibleRows\.length > 0 && targetScreen !== null && placedOn === targetScreen && !Logic\.popupHiddenByDrawer\(drawerOutput, targetOutput\)/);
-    assert.match(popups, /popup: true\n\s+ids: Logic\.popupIds\(modelData\)\n\s+count: modelData\.count \|\| 1/);
+    assert.match(popups, /top: root\.edges\.top \? PanelStyle\.topChromeHeight \+ root\.edgeGap : 0/);
+    assert.match(popups, /bottom: root\.edges\.bottom \? PanelStyle\.bottomChromeHeight \+ root\.edgeGap : 0/);
+    assert.match(popups, /visible: \(visibleRows\.length > 0 \|\| leavingCount > 0\) && !NotificationService\.popupGaming && targetScreen !== null && placedOn === targetScreen && !Logic\.popupHiddenByDrawer\(drawerOutput, targetOutput\)/);
+    assert.match(popups, /Logic\.popupSuppressed\(row, sup\)/);
+    assert.match(popups, /mask: Region \{ regions: root\.maskRegions \}/);
+    assert.match(popups, /popup: true\n\s+ids: Logic\.popupIds\(slot\.modelData\)\n\s+count: slot\.modelData\.count \|\| 1/);
     assert.match(popups, /^    WlrLayershell\.keyboardFocus: WlrKeyboardFocus\.None$/m);
     assert.doesNotMatch(popups, /OnDemand|Exclusive/);
-    assert.match(popups, /if \(exitCode === 0\) \{\s+root\.appliedModes = flags\s+root\.refresh\(\)/);
     assert.match(popups, /"", rolesMode\)/);
     assert.match(popups, /rolesMode: Logic\.popupRoles\(Shared\.Screens\.rolesState,\s+true, rolesWaited\)/);
     const screens = fs.readFileSync(path.join(__dirname, '../shared/Screens.qml'), 'utf8');
-    assert.match(screens, /root\.rolesState = error === FileViewError\.FileNotFound \? "missing" : "unreadable"/);
-    assert.match(screens, /running: root\.rolesState !== "loaded"; repeat: true; onTriggered: file\.reload\(\)/);
-    assert.match(popups, /view\.contentY = Logic\.popupNewestY\(root\.newestLast, view\.contentHeight, view\.height\)/);
+    assert.match(screens, /failure = error === FileViewError\.FileNotFound \? "missing" : "unreadable"\s+if \(root\.rolesState !== "loaded"\) root\.rolesState = failure/);
+    assert.match(screens, /running: root\.rolesState === "loading" \|\| rolesFile\.failure !== ""\s+repeat: true\s+onTriggered: rolesFile\.reload\(\)/);
+    assert.match(popups, /contentY = Logic\.popupNewestY\(root\.newestLast, contentHeight, height\)/);
     assert.match(popups, /function onNewestLastChanged\(\) \{ scroll\.follow\(\) \}/);
 
     const body = name => card.match(new RegExp(`^    function ${name}\\([a-z]*\\) \\{$[\\s\\S]*?^    \\}`, 'm'))[0];
@@ -368,8 +406,12 @@ assert.deepEqual(Array.from(n.popupIds({id: 9})), ['9']);
         const calls = [];
         const item = vm.createContext({
             DesktopData: {busy: false, act: (name, args) => calls.push([name, ...Array.from(args)])},
+            NotificationService: {
+                open: (id, keep) => calls.push(['open', String(id), keep]),
+                dismiss: (ids, keep) => calls.push(['dismiss', ...Array.from(ids, String), keep]),
+            },
             Logic: n, notification, popup, live: true, actions: notification.actions || {},
-            canOpen: true, actionInvoked: () => {}, preview: false, expandable: false,
+            canOpen: true, canClear: true, actionInvoked: () => {}, preview: false, expandable: false,
             centreRequested: () => calls.push(['centre']), expandRequested: () => calls.push(['expand']),
         });
         item.ids = n.popupIds(notification);
@@ -377,33 +419,33 @@ assert.deepEqual(Array.from(n.popupIds({id: 9})), ['9']);
             + card.match(/^    function press\(\) \{[^\n]*\}$/m)[0], item);
         return {calls, item};
     };
-    let run = click({id: 9, owner: ':1.7', app_name: 'Slack', group_ids: [7, 9, 3]}, true); run.item.activate();
-    assert.deepEqual(run.calls, [['popup-open', ':1.7', '9'], ['popup-dismiss', ':1.7', '7', '3']]);
-    run = click({id: 9, owner: ':1.7', app_name: 'Slack', group_ids: [7, 9, 3]}, true); run.item.run('right');
-    assert.deepEqual(run.calls, [['popup-dismiss', ':1.7', '7', '9', '3']]);
+    let run = click({id: 9, app_name: 'Slack', group_ids: [7, 9, 3]}, true); run.item.activate();
+    assert.deepEqual(run.calls, [['open', '9', true], ['dismiss', '7', '3', true]], 'a popup click keeps history');
+    run = click({id: 9, app_name: 'Slack', group_ids: [7, 9, 3]}, true); run.item.run('right');
+    assert.deepEqual(run.calls, [['dismiss', '7', '9', '3', true]]);
     run = click({id: 9, app_name: 'Slack'}, false); run.item.activate();
-    assert.deepEqual(run.calls, [['notification-open', '9']], 'the centre keeps its own action');
-    run = click({id: 9, owner: ':1.7', app_name: 'Slack', group_ids: [7, 9, 3]}, true); run.item.clear();
-    assert.deepEqual(run.calls, [['popup-dismiss', ':1.7', '7', '9', '3']]);
+    assert.deepEqual(run.calls, [['open', '9', false]], 'opening in the centre also removes the card');
+    run = click({id: 9, app_name: 'Slack', group_ids: [7, 9, 3]}, true); run.item.clear();
+    assert.deepEqual(run.calls, [['dismiss', '7', '9', '3', true]]);
     run = click({id: 9, app_name: 'Slack', group_ids: [9, 7]}, false); run.item.clear();
-    assert.deepEqual(run.calls, [['dismiss', '9', '7']]);
+    assert.deepEqual(run.calls, [['dismiss', '9', '7', false]]);
     assert.match(card, /onClicked: event => event\.button === Qt\.RightButton \? root\.clear\(\) : root\.press\(\)/);
     run = click({id: 9, app_name: 'Slack'}, false); run.item.expandable = true; run.item.press();
     assert.deepEqual(run.calls, [['expand']], 'a collapsed stack expands on click');
     for (const [notification, popup] of [[{id: 9, app_name: 'Slack', actions: {default: 'Open'}}, false],
-                                         [{id: 9, owner: ':1.7', app_name: 'Slack', group_ids: [7, 9]}, true]]) {
+                                         [{id: 9, app_name: 'Slack', group_ids: [7, 9]}, true]]) {
         for (const act of ['press', 'activate']) {
             run = click(notification, popup); run.item.preview = true; run.item.expandable = act === 'press'; run.item[act]();
             assert.deepEqual(run.calls, [['centre']], act);
         }
     }
-    assert.match(card, /visible: !root\.preview && \(\(root\.live && Object\.keys\(root\.actions\)\.length > 0\)/, 'no action buttons in a preview');
+    assert.match(card, /readonly property var deeds: root\.preview \? \[\] : Logic\.cardDeeds/, 'no action buttons in a preview');
     assert.match(fs.readFileSync(path.join(__dirname, '../bar/NotificationCard.qml'), 'utf8'), /onCentreRequested: root\.detailsRequested\(\)/);
     run = click({id: 9, app_name: 'Slack', group_ids: [9, 7]}, false); run.item.preview = true; run.item.clear();
     assert.deepEqual(run.calls, [], 'a right click in the preview dismisses nothing');
-    run = click({id: 9, owner: ':1.7', app_name: 'Slack'}, true); run.item.preview = true; run.item.clear();
+    run = click({id: 9, app_name: 'Slack'}, true); run.item.preview = true; run.item.clear();
     assert.deepEqual(run.calls, []);
-    assert.match(card, /UiButton \{\n\s+visible: !root\.preview\n\s+subtle: true; size: "small"; glyph: "\\u\{F0156\}"/, 'no close button in a preview');
+    assert.match(card, /id: closeButton[\s\S]*?visible: !root\.preview\n\s+enabled: root\.canClear && !root\.obscured\n\s+subtle: true; size: "small"; glyph: "\\u\{F0156\}"/, 'no close button in a preview, reachable by Tab in history');
     assert.equal((card.match(/glyph: "\\u\{F0156\}"/g) || []).length, 1, 'one close button, and it is the guarded one');
     assert.match(fs.readFileSync(path.join(__dirname, '../bar/NotificationCard.qml'), 'utf8'), /preview: true/);
     for (const file of ['NotificationPopups.qml', 'NotificationStack.qml'])
@@ -445,7 +487,7 @@ assert.deepEqual(Array.from(n.popupIds({id: 9})), ['9']);
     const bell = fs.readFileSync(path.join(__dirname, '../bar/NotificationCard.qml'), 'utf8').replace(/^\s*\/\/.*$/gm, '');
     assert.doesNotMatch(bell, /"clear"|"dnd"|unreadCount|unread/, 'no Clear, no DND, no unread number on the hover card');
     const applet = fs.readFileSync(path.join(__dirname, '../bar/BarApplet.qml'), 'utf8');
-    assert.match(applet, /badge: DesktopData\.unreadCount === 0 \? "transparent"/);
+    assert.match(applet, /badge: DesktopData\.unreadCount > 0 \? \(DesktopData\.controls\.dnd \? Colors\.muted : Colors\.statusUrgent\)\s+: DesktopData\.notifications\.degraded \? Colors\.statusWarning : "transparent"/);
     assert.doesNotMatch(applet, /label: [^\n]*unreadCount/);
     const drawer = fs.readFileSync(path.join(__dirname, '../bar/NotificationDrawer.qml'), 'utf8');
     assert.match(drawer, /height: Math\.min\(tallest, chrome \+ Math\.ceil\(center\.implicitHeight\)\)/);
@@ -465,9 +507,152 @@ console.log('Notification popups: placement, order, screen choice, click rules a
 
 {
     const body = fs.readFileSync(path.join(__dirname, '../bar/NotificationBody.qml'), 'utf8');
-    assert.match(body, /visible: !root\.preview && \(Logic\.links/);
+    assert.match(body, /readonly property var deeds: root\.preview \? \[\] : Logic\.cardDeeds/);
     const power = fs.readFileSync(path.join(__dirname, '../bar/PowerMenu.qml'), 'utf8');
     assert.match(power, /Keys\.onReturnPressed: event => \{ if \(!event\.isAutoRepeat\) root\.run\(modelData\) \}/);
     assert.match(power, /Keys\.onSpacePressed: event => \{ if \(!event\.isAutoRepeat\) root\.run\(modelData\) \}/);
     console.log('Preview without links and power menu without auto-repeat passed');
+}
+
+{
+    assert.equal(n.popupKey({id: 1000000007, wire: 7}), 'w:7');
+    assert.equal(n.popupKey({id: 42, wire: 7}), 'w:7', 'wire key stays stable across store commit');
+    assert.equal(n.popupKey({id: 42, wire: 0}), 'r:42');
+
+    const rows = [
+        {id: 14, wire: 14, app_name: 'Telegram', summary: 'Anna', tier: 'normal'},
+        {id: 13, wire: 13, app_name: 'Telegram', summary: 'Work', tier: 'normal'},
+        {id: 12, wire: 12, app_name: 'Telegram', summary: 'Ops', tier: 'normal'},
+        {id: 11, wire: 11, app_name: 'Telegram', summary: 'Old', tier: 'normal'},
+        {id: 10, wire: 10, app_name: 'backup', summary: 'Failed', tier: 'critical', urgency: 'critical'},
+        {id: 9, wire: 9, app_name: 'Slack', summary: 'Pair', tier: 'normal', actions: {ok: 'Accept'}},
+    ];
+    assert.equal(n.deckGroupKey(rows[0]), 'Telegram');
+    assert.equal(n.deckGroupKey(rows[4]), '#w:10');
+    assert.equal(n.deckGroupKey(rows[5]), '#w:9');
+
+    const heights = {'w:14': 80, 'w:13': 100, 'w:12': 70, 'w:11': 60, 'w:10': 90, 'w:9': 110};
+    const widths = {'w:14': 240, 'w:13': 380, 'w:12': 300, 'w:11': 260, 'w:10': 420, 'w:9': 420};
+    const collapsed = n.deckLayout(rows, {
+        expanded: false, peek: 10, shrink: 0.035, visibleCount: 3, gap: 6, deckGap: 12,
+        atBottom: false, order: 'edge', heightOf: k => heights[k], widthOf: k => widths[k],
+    });
+    assert.equal(collapsed.decks.length, 3);
+    assert.equal(collapsed.placements['w:14'].y, 0);
+    assert.equal(collapsed.placements['w:14'].front, true);
+    assert.equal(collapsed.placements['w:14'].opacity, 1);
+    assert.equal(collapsed.placements['w:14'].scale, 1);
+    assert.equal(collapsed.placements['w:13'].y, 10);
+    assert.equal(collapsed.placements['w:13'].height, 80, 'rear cards take front card height when shut');
+    assert.equal(collapsed.placements['w:13'].width, 240, 'rear cards take front card width when shut');
+    assert.equal(collapsed.placements['w:13'].opacity, 0.85);
+    assert.ok(Math.abs(collapsed.placements['w:13'].scale - 0.965) < 1e-6);
+    assert.equal(collapsed.placements['w:12'].y, 20);
+    assert.equal(collapsed.placements['w:12'].opacity, 0.55);
+    assert.ok(Math.abs(collapsed.placements['w:12'].scale - 0.93) < 1e-6);
+    assert.equal(collapsed.placements['w:11'].hidden, true);
+    assert.equal(collapsed.placements['w:11'].opacity, 0);
+    assert.equal(collapsed.placements['w:10'].y, 112);
+    assert.equal(collapsed.placements['w:9'].y, 112 + 90 + 12);
+    assert.equal(collapsed.height, 112 + 90 + 12 + 110);
+    assert.equal(collapsed.width, 420);
+
+    const expanded = n.deckLayout(rows, {
+        expanded: true, openDeck: 'Telegram', peek: 10, shrink: 0.035, visibleCount: 3, gap: 6, deckGap: 12,
+        atBottom: false, order: 'edge', heightOf: k => heights[k], widthOf: k => widths[k],
+    });
+    assert.equal(expanded.placements['w:14'].y, 0);
+    assert.equal(expanded.placements['w:13'].y, 86);
+    assert.equal(expanded.placements['w:13'].height, 100);
+    assert.equal(expanded.placements['w:13'].width, 380);
+    assert.equal(expanded.placements['w:11'].hidden, false);
+    assert.equal(expanded.placements['w:11'].opacity, 1);
+
+    const bottom = n.deckLayout(rows.slice(0, 3), {
+        expanded: false, peek: 10, shrink: 0.035, visibleCount: 3, gap: 6, deckGap: 12,
+        atBottom: true, order: 'edge', heightOf: k => heights[k], widthOf: k => widths[k],
+    });
+    assert.equal(bottom.placements['w:14'].y, 20, 'front card sits at the bottom of the deck');
+    assert.equal(bottom.placements['w:13'].y, 10, 'second card peeks upward');
+    assert.equal(bottom.placements['w:12'].y, 0, 'third card peeks further upward');
+
+    assert.equal(n.toastX('top-right', 560, 220), 340);
+    assert.equal(n.toastX('top-left', 560, 220), 0);
+    assert.equal(n.toastX('top-center', 560, 220), 170);
+
+    const mid = n.deckAt({y: 0, height: 80, width: 240, scale: 1, opacity: 0},
+        {y: 24, height: 100, width: 420, scale: 0.965, opacity: 1}, 0.5);
+    assert.equal(mid.y, 12);
+    assert.equal(mid.height, 90);
+    assert.equal(mid.width, 330);
+    assert.equal(mid.opacity, 0.5);
+
+    const deeds = n.cardDeeds({
+        summary: 'Login code',
+        body: 'Code 482910 at https://example.org/login',
+        actions: {approve: 'Approve'},
+    }, true, false, true);
+    assert.deepEqual(Array.from(deeds, d => d.kind), ['link', 'code', 'action', 'diagnose']);
+    assert.deepEqual(Array.from(deeds, d => d.id), ['link:https://example.org/login', 'code', 'action:approve', 'diagnose']);
+    assert.equal(n.cardDeeds({summary: 'Compact', body: '', actions: {}}, false, true, true).length, 0);
+
+    const protoRows = [
+        {id: 24, wire: 24, app_name: 'constructor', summary: 'One', tier: 'normal'},
+        {id: 23, wire: 23, app_name: 'constructor', summary: 'Two', tier: 'normal'},
+        {id: 22, wire: 22, app_name: '__proto__', summary: 'Three', tier: 'normal'},
+        {id: 21, wire: 21, app_name: 'toString', summary: 'Four', tier: 'normal'},
+        {id: 20, wire: 20, app_name: 'hasOwnProperty', summary: 'Five', tier: 'normal'},
+    ];
+    const protoLayout = n.deckLayout(protoRows, { expanded: false, peek: 10, gap: 6, deckGap: 12 });
+    assert.equal(protoLayout.decks.length, 4);
+    assert.equal(protoLayout.decks[0].key, 'constructor');
+    assert.equal(protoLayout.decks[0].rows.length, 2);
+    assert.equal(protoLayout.decks[1].key, '__proto__');
+    assert.equal(protoLayout.decks[2].key, 'toString');
+    assert.equal(protoLayout.decks[3].key, 'hasOwnProperty');
+    const protoExpanded = n.deckLayout(protoRows, { expanded: true, openDeck: 'constructor', peek: 10, gap: 6, deckGap: 12 });
+    assert.equal(protoExpanded.placements['w:23'].scale, 1);
+    assert.equal(protoExpanded.placements['w:22'].front, true);
+    assert.equal(n.stacks([], protoRows, now).today.length, 4);
+    assert.equal(n.popupCards(protoRows, {}).length, 5);
+
+    const wideRect = n.cardMaskRect(140, 0, 420, 80, 1, false, 560, 400);
+    const narrowRect = n.cardMaskRect(360, 92, 200, 60, 1, false, 560, 400);
+    assert.deepEqual({...wideRect}, {x: 140, y: 0, width: 420, height: 80});
+    assert.deepEqual({...narrowRect}, {x: 360, y: 92, width: 200, height: 60});
+    assert.ok(narrowRect.y > wideRect.y + wideRect.height, 'gap between toasts stays outside both mask rects');
+    assert.ok(narrowRect.x > wideRect.x, 'space beside narrow toast stays outside its mask rect');
+    const rearTop = n.cardMaskRect(140, 10, 420, 80, 0.965, false, 560, 400);
+    assert.equal(rearTop.y, 10);
+    assert.ok(rearTop.x > 140 && rearTop.width < 420);
+    const rearBottom = n.cardMaskRect(140, 10, 420, 80, 0.965, true, 560, 400);
+    assert.equal(rearBottom.y + rearBottom.height, 90);
+    assert.deepEqual({...n.cardMaskRect(140, -100, 420, 80, 1, false, 560, 400)}, {x: 0, y: 0, width: 0, height: 0});
+    const animRect = n.cardMaskRect(n.toastX('top-right', 560, 310), 0, 310, 80, 1, false, 560, 400);
+    assert.deepEqual({...animRect}, {x: 250, y: 0, width: 310, height: 80});
+
+    assert.equal(n.MASK_OPACITY_THRESHOLD, 0.5);
+    assert.equal(n.cardMaskActive(false, false, 0), false, 'entering toast at t=0 never joins mask');
+    assert.equal(n.cardMaskActive(false, false, 0.49), false);
+    assert.equal(n.cardMaskActive(false, false, 0.5), false);
+    assert.equal(n.cardMaskActive(false, false, 0.51), true);
+    assert.equal(n.cardMaskActive(false, false, n.DECK_FADE), true, '3rd collapsed deck card at rest stays interactive');
+    assert.equal(n.cardMaskActive(false, false, n.DECK_SECOND_OPACITY), true);
+    assert.equal(n.cardMaskActive(false, false, 1), true);
+    assert.equal(n.cardMaskActive(true, false, 1), false, 'leaving toast excluded immediately even at opacity 1');
+    assert.equal(n.cardMaskActive(false, true, 1), false, 'hidden card excluded');
+
+    const hundred = Array.from({length: 100}, (_, i) => ({
+        id: 1000 + i, wire: 1000 + i, app_name: 'App' + i, summary: 'Toast ' + i, tier: 'normal',
+    }));
+    const hundredLayout = n.deckLayout(hundred, {expanded: false, peek: 10, gap: 6, deckGap: 12});
+    assert.equal(hundredLayout.decks.length, 100);
+    assert.equal(Object.keys(hundredLayout.placements).length, 100);
+
+    const popupsSrc = fs.readFileSync(path.join(__dirname, '../bar/NotificationPopups.qml'), 'utf8');
+    assert.match(popupsSrc, /property var keyIndices: new Map\(\)/);
+    assert.match(popupsSrc, /property var regionByKey: new Map\(\)/);
+    assert.match(popupsSrc, /Logic\.cardMaskActive\(isLeaving, place\.hidden, opacity\)/);
+    assert.doesNotMatch(popupsSrc, /cardRepeater\.itemAt/);
+    console.log('Notification deck layout, prototype safety, input masks and card deeds passed');
 }

@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 
 Item {
@@ -16,7 +17,7 @@ Item {
             automaticOnly: true
             glyph: ""
             glyphColor: IconTint.flat
-            iconSize: Math.min(width, height)
+            iconSize: Math.round(Math.min(root.width, root.height))
         }
     }
 

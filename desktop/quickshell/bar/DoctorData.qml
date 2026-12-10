@@ -2,6 +2,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../shared" as Shared
 
 Singleton {
     id: root
@@ -44,7 +45,15 @@ Singleton {
     }
 
     Timer {
-        interval: 60000; running: true; repeat: true
+        interval: 60000
+        running: Shared.PowerState.screenOn
+        repeat: true
+        property bool wasRunning: false
+        Component.onCompleted: wasRunning = running
+        onRunningChanged: {
+            if (running && !wasRunning) { root.clock = Date.now() / 1000; cache.reload() }
+            wasRunning = running
+        }
         onTriggered: { root.clock = Date.now() / 1000; cache.reload() }
     }
     FileView {

@@ -18,9 +18,9 @@ Rectangle {
     Accessible.role: Accessible.CheckBox
     Accessible.name: name
     Accessible.checked: checked
-    Accessible.onPressAction: toggled(!checked)
-    Keys.onReturnPressed: toggled(!checked)
-    Keys.onSpacePressed: toggled(!checked)
+    Accessible.onPressAction: if (enabled) toggled(!checked)
+    Keys.onReturnPressed: if (enabled) toggled(!checked)
+    Keys.onSpacePressed: if (enabled) toggled(!checked)
     Behavior on color { ColorAnimation { duration: Shared.DesktopStyle.fast } }
     Rectangle {
         visible: root.activeFocus

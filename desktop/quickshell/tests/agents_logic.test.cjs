@@ -24,7 +24,11 @@ assert.deepEqual(Array.from(logic.quotaWindows([{id: 'claude', windows: [{usedPe
 assert.deepEqual(Array.from(logic.localModels('{"local":[{"node":"Ollama","status":"listed","listed":["model-a",4]}]}')), ['model-a']);
 assert.equal(logic.localModels('{"local":[{"node":"Ollama","status":"unavailable","listed":[]}]}'), null);
 assert.deepEqual(Array.from(logic.quotaWindows([{id: 'claude', windows: [{usedPercent: 15, resetsAt: 10}]}], 'claude', 10)), []);
+assert.equal(logic.usageId('agy'), 'google');
+assert.equal(logic.usageId('claude'), 'claude');
+assert.deepEqual(Array.from(logic.quotaWindows([{id: 'google', windows: [{usedPercent: 35}]}], 'agy', 0), w => w.usedPercent), [35]);
 const page = read('AgentsPage.qml');
+assert.match(page, /PanelBriefing\.provider\(Logic\.usageId\(modelData\.id\)\)/);
 assert.match(page, /command: \[DesktopData.helper, "data", "agents"\]/);
 assert.match(page, /command: \[DesktopData.helper, "agent-default", root.pending\]/);
 assert.match(page, /pending !== next.agent/);

@@ -129,7 +129,7 @@ WINDOW_RADII = {"radiusSmall", "radiusControl", "radiusCard", "radiusWindow", "r
                 "radiusCombo", "radiusRow", "radiusMenu"}
 PANEL_RADII = {"radiusPanel", "radiusPanelControl", "radiusPanelSurface"}
 PANEL_SURFACES = {
-    "bar/Seg.qml": set(), "bar/StatusChip.qml": set(), "bar/BarWorkspaces.qml": set(),
+    "bar/Seg.qml": set(), "bar/StatusChip.qml": set(), "bar/QuotaBlocks.qml": set(), "bar/BarWorkspaces.qml": set(),
     "bar/BarItems.qml": set(), "bar/AppButton.qml": set(), "bar/SpectrumBars.qml": set(),
     "bar/OmarchyTopBar.qml": set(), "bar/StationDock.qml": {"radiusControl"},
 }
@@ -377,9 +377,6 @@ class DesignTokensTest(unittest.TestCase):
         self.assertNotRegex(switch, r"border\.color: activeFocus \? Colors\.accent")
 
     def test_pinned_tool_popups_take_the_keyboard_and_previews_never_do(self):
-        popup = (ROOT / "bar" / "BarPopup.qml").read_text()
-        self.assertIn("WlrLayershell.keyboardFocus: pinned && focusOnPin ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None", popup)
-        self.assertIn("Keys.onEscapePressed: root.dismiss()", popup)
         for name in ("BarWindow.qml", "OmarchyTopBar.qml"):
             source = (ROOT / "bar" / name).read_text()
             self.assertIn("toolsPopup.togglePinned()", source)

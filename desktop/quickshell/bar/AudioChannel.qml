@@ -29,9 +29,14 @@ ColumnLayout {
             from: 0; to: 1; stepSize: 0.01
             enabled: !!root.audio
             tint: root.audio?.muted ? Colors.muted : Colors.accent
-            value: root.audio ? root.audio.volume : 0
             Accessible.name: root.title + " volume"
             onMoved: if (root.audio) root.audio.volume = value
+            Binding {
+                target: level; property: "value"
+                value: root.audio ? root.audio.volume : 0
+                when: !level.pressed
+                restoreMode: Binding.RestoreNone
+            }
         }
         UiLabel {
             Layout.preferredWidth: Shared.DesktopStyle.px(40)

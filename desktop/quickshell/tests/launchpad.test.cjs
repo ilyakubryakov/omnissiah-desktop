@@ -145,7 +145,10 @@ assert.match(layout, /return blend\(panelSurface, toneColor\(name\), name === "n
 assert.match(fs.readFileSync(__dirname + '/../bar/PanelBackdrop.qml', 'utf8'),
     /property color desktopBase: ShellLayout\.panelSurface[\s\S]*ShellLayout\.blend\(root\.desktopBase, modelData\.tone,\s+modelData\.strength \+ modelData\.hoverTint\)/);
 const tintedIcon = fs.readFileSync(__dirname + '/../bar/TintedIcon.qml', 'utf8');
-assert.match(tintedIcon, /layer\.enabled: root\.tintable && root\.ready/);
+assert.match(tintedIcon, /^\s*layer\.enabled:\s*root\.tintable\s*$/m,
+    'layer.enabled must depend only on root.tintable (gating on Image.status crashes Qt 6.12 updatePixelRatioHelper on scaled outputs)');
+assert.doesNotMatch(tintedIcon, /layer\.enabled:[\s\S]*?(?:\bready\b|image\.status|Image\.Ready)[\s\S]*?layer\.smooth/,
+    'gating layer.enabled on Image.status crashes Qt 6.12 updatePixelRatioHelper on scaled outputs');
 assert.match(tintedIcon, /layer\.effect: ShaderEffect/);
 assert.match(launchpad, /if \(!Logic\.inside\(v\.x, v\.y, grid\.width, grid\.height\)\) return \{ where: "cancel", target: null \}\s+const c = grid\.contentItem/);
 assert.match(launchpad, /if \(!Logic\.inside\(p\.x, p\.y, folderGrid\.width, folderGrid\.height\)\)\s+return \{ where: "out" \}/);

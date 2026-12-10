@@ -59,9 +59,18 @@ Singleton {
     }
     Timer {
         interval: 15 * 60 * 1000
-        running: root.configured
+        running: root.configured && PowerState.screenOn
         repeat: true
-        onTriggered: root.refresh()
+        property bool wasRunning: false
+        Component.onCompleted: wasRunning = running
+        onRunningChanged: {
+            if (running && !wasRunning) {
+                root.clock = Date.now()
+                if (root.clock - root.checkedAt >= 15 * 60 * 1000) root.refresh(false)
+            }
+            wasRunning = running
+        }
+        onTriggered: root.refresh(false)
     }
     Process {
         id: fetch

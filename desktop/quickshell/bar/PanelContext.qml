@@ -11,10 +11,10 @@ QtObject {
     property bool expanded: false
     property string surfaceRole: "windowBackground"
     property color appBackground: Colors[surfaceRole]
-    Behavior on appBackground { ColorAnimation { duration: root.duration } }
-    readonly property int duration: Shared.DesktopStyle.slow
+    Behavior on appBackground { ColorAnimation { duration: root.duration; easing.type: Easing.OutCubic } }
+    readonly property int duration: Shared.DesktopStyle.reflow
     property real progress: expanded ? 1 : 0
-    Behavior on progress { NumberAnimation { duration: root.duration; easing.type: Easing.InOutCubic } }
+    Behavior on progress { NumberAnimation { duration: root.duration; easing.type: Easing.BezierSpline; easing.bezierCurve: Shared.DesktopStyle.easeOut } }
 
     function sideGapFor(screenWidth) {
         return PanelStyle.sideGapFor(screenWidth) * (1 - progress)

@@ -11,8 +11,27 @@ function parseObject(text) {
 
 function snapshot(value) {
     if (value && value.version === 1 && Array.isArray(value.items) && Array.isArray(value.stacks))
-        return { items: value.items, stacks: value.stacks, capacity: value.capacity || {} }
-    return { items: [], stacks: [], capacity: {} }
+        return { items: value.items, stacks: value.stacks, capacity: value.capacity || {},
+                 downloads_watch: !!value.downloads_watch }
+    return { items: [], stacks: [], capacity: {}, downloads_watch: false }
+}
+
+function filterTiles(rows, query) {
+    const needle = String(query || "").trim().toLowerCase()
+    if (!needle) return rows
+    return rows.filter(row => {
+        const hay = [row.name, row.preview, row.device, row.origin, row.kind,
+                     row.pinned ? "pinned" : ""].filter(Boolean).join(" ").toLowerCase()
+        return hay.includes(needle)
+    })
+}
+
+function formatBytes(bytes) {
+    const n = Number(bytes || 0)
+    if (!isFinite(n) || n <= 0) return "0 B"
+    if (n < 1024) return Math.round(n) + " B"
+    if (n < 1024 * 1024) return (n / 1024).toFixed(n < 10 * 1024 ? 1 : 0) + " KB"
+    return (n / (1024 * 1024)).toFixed(1) + " MB"
 }
 
 function tiles(view) {
@@ -114,6 +133,6 @@ function nearCapacity(capacity) {
 }
 
 if (typeof module !== "undefined") module.exports = {
-    parseObject, snapshot, tiles, isStack, handedTile, dragFormats, thumbnailUrl, dropFormat, supportsImageFormat, imageDropError,
+    parseObject, snapshot, filterTiles, formatBytes, tiles, isStack, handedTile, dragFormats, thumbnailUrl, dropFormat, supportsImageFormat, imageDropError,
     base64Bytes, confirmation, expiring, nearCapacity
 }

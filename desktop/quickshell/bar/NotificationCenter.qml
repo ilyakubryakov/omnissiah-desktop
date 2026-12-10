@@ -13,6 +13,7 @@ ColumnLayout {
     Timer { interval: 60000; repeat: true; running: root.visible; triggeredOnStart: true; onTriggered: root.now = Date.now() }
     readonly property var model: Logic.stacks(DesktopData.notifications.current || [], DesktopData.notifications.history || [], now)
     readonly property bool empty: model.count === 0
+    readonly property bool historyUnavailable: DesktopData.notifications.historyUnavailable === true
     readonly property var suggestions: DesktopData.notifications.suggestions || []
     property string expandedKey: ""
     property bool quietOpen: false
@@ -39,9 +40,9 @@ ColumnLayout {
             SectionLabel { text: section.title }
             UiButton {
                 visible: section.clearAll
+                enabled: !root.historyUnavailable
                 subtle: true; size: "small"; text: "Clear all"
-                enabled: !DesktopData.busy
-                onClicked: DesktopData.act("clear")
+                onClicked: NotificationService.clear()
             }
         }
         Repeater {
@@ -53,6 +54,7 @@ ColumnLayout {
                 owner: String(DesktopData.notifications.owner || "")
                 editingKey: root.editingKey
                 editingWholeApp: root.editingWholeApp
+                historyUnavailable: root.historyUnavailable
                 onEditRequested: key => root.edit(key)
                 onScopeRequested: whole => root.editingWholeApp = whole
                 now: root.now
@@ -70,13 +72,18 @@ ColumnLayout {
         UiButton { subtle: true; size: "small"; text: "Turn off"; enabled: !DesktopData.busy; onClicked: DesktopData.act("dnd") }
     }
     UiLabel {
-        visible: !!DesktopData.notifications.error || !!DesktopData.error
-        Layout.fillWidth: true; text: DesktopData.notifications.error || DesktopData.error; color: Colors.statusUrgent
+        visible: !!DesktopData.error
+        Layout.fillWidth: true; text: DesktopData.error; color: Colors.statusUrgent
+        font.pixelSize: Shared.DesktopStyle.textSmall
+    }
+    UiLabel {
+        visible: root.historyUnavailable
+        Layout.fillWidth: true; text: "History is unavailable"; color: Colors.statusUrgent
         font.pixelSize: Shared.DesktopStyle.textSmall
     }
 
     ColumnLayout {
-        visible: root.empty
+        visible: root.empty && !root.historyUnavailable
         Layout.fillWidth: true; Layout.topMargin: Shared.DesktopStyle.space8; Layout.bottomMargin: Shared.DesktopStyle.space8
         spacing: Shared.DesktopStyle.space2
         UiIcon { Layout.alignment: Qt.AlignHCenter; text: "\u{F11E6}"; size: Shared.DesktopStyle.iconHero; color: Colors.dim }
@@ -100,9 +107,9 @@ ColumnLayout {
         }
         UiButton {
             visible: root.clearHome === "quiet"
+            enabled: !root.historyUnavailable
             subtle: true; size: "small"; text: "Clear all"
-            enabled: !DesktopData.busy
-            onClicked: DesktopData.act("clear")
+            onClicked: NotificationService.clear()
         }
     }
     Section { stacks: root.quietOpen ? root.model.quiet : []; Layout.topMargin: 0 }

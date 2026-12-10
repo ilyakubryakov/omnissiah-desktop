@@ -17,7 +17,7 @@ ColumnLayout {
     property var pairRequested: ({})
     property bool scanStarted: false
 
-    function launch(command) { Qt.callLater(() => Quickshell.execDetached(command)) }
+    function launch(command) { Qt.callLater(() => Quickshell.execDetached(["oninix-app", ...command])) }
     function signalGlyph(s) {
         return s >= 75 ? "\u{F0928}" : s >= 50 ? "\u{F0925}" : s >= 25 ? "\u{F0922}" : "\u{F091F}"
     }
@@ -226,8 +226,6 @@ ColumnLayout {
             UiButton { glyph: "\u{F0493}"; text: "Open"; onClicked: root.launch(["nm-connection-editor"]) }
         }
     }
-
-
 
     SettingsGroup {
         visible: root.tab === "bluetooth"

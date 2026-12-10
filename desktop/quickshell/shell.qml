@@ -9,6 +9,7 @@ import "bar"
 
 ShellRoot {
     id: shell
+    readonly property bool integrated: Quickshell.env("ONINIX_SINGLE_SHELL") !== "0"
     function openPanel(page) {
         PopupState.close()
         if (page === "launchpad") { calendar.opened = false; launchpad.toggle() }
@@ -20,17 +21,52 @@ ShellRoot {
 
     readonly property var workScreens: Quickshell.screens
 
+    readonly property bool restartLayoutReady: ShellLayout.loaded && ShellPrefs.loaded
+    component RestartFrame: Item {
+        id: frame
+        property bool submitted: false
+        readonly property var renderWindow: Window.window
+        readonly property bool awaiting: shell.restartLayoutReady && !submitted
+        onRenderWindowChanged: {
+            submitted = false
+            if (awaiting) Qt.callLater(requestFrame)
+        }
+        onAwaitingChanged: if (awaiting) Qt.callLater(requestFrame)
+        function requestFrame() {
+            if (awaiting && renderWindow) renderWindow.update()
+        }
+        Connections {
+            target: frame.renderWindow
+            enabled: frame.awaiting
+            function onFrameSwapped() { frame.submitted = true }
+        }
+    }
+    IpcHandler {
+        target: "restartCover"
+        function ready(outputs: string): bool {
+            if (!shell.integrated || !shell.restartLayoutReady) return false
+            const primary = (ShellLayout.isDock ? omarchyBars : topBars).instances
+            const secondary = (ShellLayout.isDock ? docks : bottomBars).instances
+            return outputs.split(",").every(name => {
+                const top = primary.find(bar => bar.screen?.name === name)
+                const bottom = secondary.find(bar => bar.screen?.name === name)
+                return !!top && !!bottom && [top, bottom].every(bar => !bar.visible || bar.restartFrameReady)
+            })
+        }
+    }
+
     readonly property var workMonitors: Hyprland.monitors.values
+    function dpmsOn(monitor) {
+        const dpms = monitor.lastIpcObject?.dpmsStatus
+        return dpms !== false && dpms !== 0
+    }
     Binding {
         target: Shared.PowerState; property: "desktopDpmsOn"
-        value: !shell.workMonitors.length || shell.workMonitors.some(m => {
-            const dpms = m.lastIpcObject?.dpmsStatus
-            return dpms !== false && dpms !== 0
-        })
+        value: !shell.workMonitors.length || shell.workMonitors.some(shell.dpmsOn)
     }
     Timer {
-        interval: Shared.PowerState.desktopDpmsOn ? 5000 : 10000
-        running: shell.workScreens.length > 0
+        interval: !shell.workMonitors.length || shell.workMonitors.some(shell.dpmsOn) ? 5000 : 10000
+        running: Quickshell.screens.length > 0
         repeat: true; triggeredOnStart: true
         onTriggered: Hyprland.refreshMonitors()
     }
@@ -48,6 +84,10 @@ ShellRoot {
     IpcHandler {
         target: "keys"
         function toggle(): void { quickKeys.toggle() }
+    }
+    IpcHandler {
+        target: "shelf"
+        function toggle(): void { DesktopData.shelfToggleRequested() }
     }
     ToolOverlay {
         id: windowsTool
@@ -81,8 +121,12 @@ ShellRoot {
         target: "visualizer"
         function toggle(): void { MusicViz.toggle() }
     }
+    Wallpaper {
+        screens: shell.integrated ? shell.workScreens : []
+    }
     DesktopMenu { screens: shell.workScreens; cal: agenda; onOpenPanel: page => shell.openPanel(page) }
     Notebook { id: notebook }
+    Component.onCompleted: NotificationService.serve = shell.integrated
     NotificationDrawer { id: notifications }
     NotificationPopups { drawerOutput: notifications.opened && notifications.screen ? notifications.screen.name : "" }
     Connections {
@@ -93,28 +137,42 @@ ShellRoot {
     }
 
     Variants {
+        id: topBars
         model: ShellLayout.isDock ? [] : workScreens
-        TopBar { cal: agenda; onOpenPanel: page => shell.openPanel(page); onOpenCalendar: calendar.toggle() }
+        TopBar {
+            readonly property alias restartFrameReady: classicTopFrame.submitted
+            RestartFrame { id: classicTopFrame }
+            cal: agenda; onOpenPanel: page => shell.openPanel(page); onOpenCalendar: calendar.toggle()
+        }
     }
     Variants {
+        id: bottomBars
         model: ShellLayout.isDock ? [] : workScreens
         BottomBar {
+            readonly property alias restartFrameReady: classicBottomFrame.submitted
+            RestartFrame { id: classicBottomFrame }
             cal: agenda
             onOpenCalendar: calendar.toggle()
             onOpenPanel: page => shell.openPanel(page)
         }
     }
     Variants {
+        id: omarchyBars
         model: ShellLayout.isDock ? workScreens : []
         OmarchyTopBar {
+            readonly property alias restartFrameReady: omarchyFrame.submitted
+            RestartFrame { id: omarchyFrame }
             cal: agenda
             onOpenPanel: page => shell.openPanel(page)
             onOpenCalendar: calendar.toggle()
         }
     }
     Variants {
+        id: docks
         model: ShellLayout.isDock ? workScreens : []
         StationDock {
+            readonly property alias restartFrameReady: dockFrame.submitted
+            RestartFrame { id: dockFrame }
             cal: agenda
             onOpenPanel: page => shell.openPanel(page)
             onOpenCalendar: calendar.toggle()

@@ -16,16 +16,16 @@ ColumnLayout {
         locationError = ""
         editing = false
     }
-    RowLayout {
-        Layout.fillWidth: true
-        ColumnLayout {
-            Layout.fillWidth: true; spacing: Shared.DesktopStyle.spaceUnit
-            UiLabel { text: "HOURLY WEATHER"; font.pixelSize: Shared.DesktopStyle.px(11); color: Colors.accent; font.letterSpacing: Shared.DesktopStyle.px(2) }
-            UiLabel { visible: Weather.configured && !root.editing; text: (Weather.now ? Weather.now + "  " : "") + Weather.description(Weather.code); font.pixelSize: Shared.DesktopStyle.px(20) }
-        }
-        Item { Layout.fillWidth: true }
+    CardHeader {
+        glyph: Weather.glyph(Weather.code, Weather.isDay)
+        iconSize: Shared.DesktopStyle.iconLarge
+        title: Weather.configured && !root.editing
+            ? (Weather.now ? Weather.now + " · " : "") + Weather.description(Weather.code)
+            : "Weather"
+        note: Weather.configured && !root.editing ? "Hourly forecast" : ""
         UiButton {
             visible: Weather.configured && !root.editing
+            subtle: true
             text: "Location"
             onClicked: {
                 locationField.text = Weather.location
@@ -33,7 +33,14 @@ ColumnLayout {
                 locationField.forceActiveFocus()
             }
         }
-        UiButton { visible: Weather.configured && !root.editing; glyph: "\u{F0450}"; Accessible.name: "Refresh weather"; enabled: !Weather.loading; onClicked: Weather.refresh(true) }
+        UiButton {
+            visible: Weather.configured && !root.editing
+            subtle: true
+            glyph: "\u{F0450}"
+            Accessible.name: "Refresh weather"
+            enabled: !Weather.loading
+            onClicked: Weather.refresh(true)
+        }
     }
     RowLayout {
         visible: root.editing || !Weather.configured
@@ -56,11 +63,11 @@ ColumnLayout {
         visible: root.editing || !Weather.configured
         text: root.locationError || "Use decimal degrees. Open-Meteo uses the coordinates to fetch the forecast."
         color: root.locationError ? Colors.yellow : Colors.muted
-        font.pixelSize: Shared.DesktopStyle.px(12)
+        font.pixelSize: Shared.DesktopStyle.textSmall
         Layout.fillWidth: true
         wrapMode: Text.Wrap
     }
-    UiLabel { visible: Weather.configured && !root.editing && (Weather.error !== "" || Weather.stale); text: Weather.error || "Forecast is out of date"; color: Colors.yellow; font.pixelSize: Shared.DesktopStyle.px(12); Layout.fillWidth: true }
+    UiLabel { visible: Weather.configured && !root.editing && (Weather.error !== "" || Weather.stale); text: Weather.error || "Forecast is out of date"; color: Colors.yellow; font.pixelSize: Shared.DesktopStyle.textSmall; Layout.fillWidth: true }
     UiLabel { visible: Weather.configured && !root.editing && Weather.hours.length === 0; text: Weather.loading ? "Loading forecast…" : "No hourly data available"; color: Colors.muted }
     GridLayout {
         visible: Weather.configured && !root.editing
@@ -77,11 +84,11 @@ ColumnLayout {
                 color: index === 0 ? Colors.selection : Colors.lightBackground
                 ColumnLayout {
                     anchors.centerIn: parent; spacing: Shared.DesktopStyle.space1
-                    UiLabel { Layout.alignment: Qt.AlignHCenter; text: hour.modelData.time.slice(11, 16); color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(11) }
-                    Text { Layout.alignment: Qt.AlignHCenter; text: Weather.glyph(hour.modelData.code, hour.modelData.day); font.family: Colors.iconFont; font.pixelSize: Shared.DesktopStyle.iconLarge; color: Colors.accent }
+                    UiLabel { Layout.alignment: Qt.AlignHCenter; text: hour.modelData.time.slice(11, 16); color: Colors.muted; font.pixelSize: Shared.DesktopStyle.textCaption }
+                    UiIcon { Layout.alignment: Qt.AlignHCenter; text: Weather.glyph(hour.modelData.code, hour.modelData.day); size: Shared.DesktopStyle.iconLarge; color: Colors.accent }
                     UiLabel { Layout.alignment: Qt.AlignHCenter; text: hour.modelData.temp === null ? "--" : Math.round(hour.modelData.temp) + "°"; font.pixelSize: Shared.DesktopStyle.textTitle }
-                    UiLabel { Layout.alignment: Qt.AlignHCenter; text: hour.modelData.rain === null ? "--" : hour.modelData.rain + "%"; color: Colors.cyan; font.pixelSize: Shared.DesktopStyle.px(10) }
-                    UiLabel { Layout.alignment: Qt.AlignHCenter; text: hour.modelData.wind === null ? "--" : Math.round(hour.modelData.wind) + " m/s"; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(10) }
+                    UiLabel { Layout.alignment: Qt.AlignHCenter; text: hour.modelData.rain === null ? "--" : hour.modelData.rain + "%"; color: Colors.cyan; font.pixelSize: Shared.DesktopStyle.textMicro }
+                    UiLabel { Layout.alignment: Qt.AlignHCenter; text: hour.modelData.wind === null ? "--" : Math.round(hour.modelData.wind) + " m/s"; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.textMicro }
                 }
             }
         }
@@ -90,7 +97,7 @@ ColumnLayout {
         visible: Weather.configured && !root.editing && Weather.nextDays.length > 0
         Layout.fillWidth: true
         spacing: Shared.DesktopStyle.space1
-        UiLabel { text: "Next days"; font.pixelSize: Shared.DesktopStyle.textTitle; font.weight: Font.DemiBold }
+        SectionLabel { text: "Next days" }
         Repeater {
             model: Weather.nextDays
             RowLayout {
@@ -111,8 +118,8 @@ ColumnLayout {
     }
     RowLayout {
         Layout.fillWidth: true
-        UiLabel { Layout.fillWidth: true; text: Weather.sun ? (Weather.sunrise ? "Sunrise " : "Sunset ") + Weather.sun : ""; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(11) }
-        UiLabel { text: "Open-Meteo · " + (Weather.checkedAt ? Qt.formatTime(new Date(Weather.checkedAt), "HH:mm") : "--"); color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(11) }
+        UiLabel { Layout.fillWidth: true; text: Weather.sun ? (Weather.sunrise ? "Sunrise " : "Sunset ") + Weather.sun : ""; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.textCaption }
+        UiLabel { text: "Open-Meteo · " + (Weather.checkedAt ? Qt.formatTime(new Date(Weather.checkedAt), "HH:mm") : "--"); color: Colors.muted; font.pixelSize: Shared.DesktopStyle.textCaption }
     }
-    UiLabel { text: "Local time · °C · precipitation probability · wind"; font.pixelSize: Shared.DesktopStyle.px(10); color: Colors.dim }
+    UiLabel { text: "Local time · °C · precipitation probability · wind"; font.pixelSize: Shared.DesktopStyle.textMicro; color: Colors.dim }
 }

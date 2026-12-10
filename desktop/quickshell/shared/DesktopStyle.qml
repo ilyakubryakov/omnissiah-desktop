@@ -69,6 +69,19 @@ Singleton {
     readonly property int fast: motion ? (smooth ? 160 : 120) : 0
     readonly property int normal: motion ? (smooth ? 300 : 220) : 0
     readonly property int slow: motion ? (smooth ? 400 : 320) : 0
+    readonly property int popupIn: motion ? 180 : 0
+    readonly property int popupOut: motion ? 120 : 0
+    readonly property int morph: motion ? 220 : 0
+    readonly property int reflow: motion ? 200 : 0
+    readonly property int toastIn: motion ? 250 : 0
+    readonly property int toastOut: motion ? 200 : 0
+    readonly property int hover: motion ? 60 : 0
+    readonly property int control: motion ? 120 : 0
+    readonly property int glide: motion ? 140 : 0
+    readonly property int press: motion ? 160 : 0
+    readonly property int cover: motion ? 420 : 0
+    readonly property real pressScale: 0.97
+    readonly property var easeOut: [0.23, 1, 0.32, 1, 1, 1]
     FileView {
         path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/theme/ui-metrics.json"
         watchChanges: true; printErrors: false
@@ -90,8 +103,8 @@ Singleton {
         onLoaded: {
             const next = {}
             for (const line of text().split("\n")) {
-                const pair = line.split("=")
-                if (pair.length === 2) next[pair[0]] = pair[1]
+                const eq = line.indexOf("=")
+                if (eq > 0) next[line.slice(0, eq)] = line.slice(eq + 1)
             }
             root.preferences = next
         }

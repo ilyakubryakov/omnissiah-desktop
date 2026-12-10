@@ -93,10 +93,10 @@ ColumnLayout {
                         : tile.lit ? Qt.rgba(tile.tone.r, tile.tone.g, tile.tone.b, 0.16) : Colors.lightBackground
                     border.width: tile.activeFocus && !tile.armed ? Shared.DesktopStyle.px(2) : 1
                     border.color: tile.lit ? Qt.rgba(tile.tone.r, tile.tone.g, tile.tone.b, 0.55) : Colors.selection
-                    scale: hit.pressed ? 0.94 : tile.lit ? 1.04 : 1
-                    Behavior on color { ColorAnimation { duration: Shared.DesktopStyle.fast } }
-                    Behavior on border.color { ColorAnimation { duration: Shared.DesktopStyle.fast } }
-                    Behavior on scale { NumberAnimation { duration: Shared.DesktopStyle.normal; easing.type: Easing.OutBack } }
+                    scale: hit.pressed ? Shared.DesktopStyle.pressScale : tile.lit ? 1.04 : 1
+                    Behavior on color { ColorAnimation { duration: Shared.DesktopStyle.control; easing.type: Easing.OutCubic } }
+                    Behavior on border.color { ColorAnimation { duration: Shared.DesktopStyle.control; easing.type: Easing.OutCubic } }
+                    Behavior on scale { NumberAnimation { duration: Shared.DesktopStyle.press; easing.type: Easing.BezierSpline; easing.bezierCurve: Shared.DesktopStyle.easeOut } }
                     Text {
                         anchors.centerIn: parent
                         text: tile.modelData.glyph

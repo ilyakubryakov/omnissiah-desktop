@@ -15,6 +15,7 @@ Singleton {
     signal notificationsRequested()
     signal notificationSettingsRequested(string target)
     signal notificationsToggleRequested()
+    signal shelfToggleRequested()
     onOpenChanged: if (!open) cleanupDelay.restart()
     property var appearance: ({ palettes: [], wallpaper: {}, schedule: {} })
     property bool wallpapersOpen: false
@@ -31,7 +32,8 @@ Singleton {
     readonly property string networkManagement: network.manager === "systemd-networkd" ? "Managed by systemd-networkd"
         : network.manager === "system" ? "Use your system network settings" : "Network settings unavailable"
     onNetworkManagerChanged: if (networkOpen) readWifi()
-    property var notifications: ({ current: [], history: [] })
+    property var notifications: NotificationService.snapshot
+    Binding { target: NotificationService; property: "wantSuggestions"; value: root.notificationsOpen || (root.open && root.page === "notifications") }
     property var clips: []
     property string error: ""
     property var actionQueue: []
@@ -40,6 +42,7 @@ Singleton {
     readonly property int unreadCount: notifications.unread || 0
     readonly property string helper: "oninix-desktop"
     signal actionDone(string name)
+    onActionDone: name => { if (name === "notification-rule") NotificationService.reloadRules() }
     property int brightnessTarget: -1
     property int brightnessQueued: -1
     function setBrightness(amount) {
@@ -157,27 +160,11 @@ Singleton {
         onExited: root.readDisplays()
     }
 
-    property string notificationSnapshot: ""
-    function acceptNotifications(text) {
-        if (text === notificationSnapshot) return
-        notificationSnapshot = text
-        const d = parse(text)
-        notifications = d.error ? { current: [], history: [], error: d.error } : d
-    }
-    function readNotifications() {
-        if (notificationRead.running) return
-        const suggestions = notificationsOpen || (open && page === "notifications")
-        notificationRead.withSuggestions = suggestions
-        notificationRead.command = [helper, "data", "notifications"].concat(suggestions ? ["--suggestions"] : [])
-        notificationRead.running = true
-    }
     function refresh() {
-        if (open && page === "notifications") readNotifications()
         if (networkOpen) readWifi()
         if (settingsOpen) readSettings()
         if (wallpapersOpen || open && page === "appearance") readAppearance()
         if (!controlRead.running) controlRead.running = true
-        readNotifications()
         if (clipsWanted && !clipRead.running) clipRead.running = true
     }
     function act(name, args) {
@@ -197,7 +184,6 @@ Singleton {
     }
     Component.onCompleted: refresh()
     readonly property int pollInterval: open || notificationsOpen ? 5000 : Shared.PowerState.onBattery ? 60000 : 15000
-    Timer { interval: root.pollInterval; running: Shared.PowerState.screenOn; repeat: true; triggeredOnStart: true; onTriggered: root.readNotifications() }
     Timer { interval: root.pollInterval; running: Shared.PowerState.screenOn; repeat: true; triggeredOnStart: true; onTriggered: {
         if (!controlRead.running) controlRead.running = true
     } }
@@ -217,12 +203,6 @@ Singleton {
             const d = root.parse(text); root.controls = d.error ? ({}) : d
             if (controlRead.brightnessAtStart >= 0 && controlRead.brightnessAtStart === root.brightnessTarget && !brightnessWrite.running && root.brightnessQueued < 0 && !brightnessDelay.running) root.brightnessTarget = -1
         } }
-    }
-    Process {
-        id: notificationRead
-        property bool withSuggestions: false
-        stdout: StdioCollector { onStreamFinished: root.acceptNotifications(text) }
-        onExited: if ((root.notificationsOpen || (root.open && root.page === "notifications")) && !withSuggestions) Qt.callLater(root.readNotifications)
     }
     Process {
         id: clipRead; command: [root.helper, "data", "clipboard"]

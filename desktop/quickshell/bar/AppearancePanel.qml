@@ -12,6 +12,7 @@ ColumnLayout {
     property string section: "themes"
     property string themeTab: "palette"
     property string panelTab: "layout"
+    property bool advancedMetrics: false
     property string wallpaperVariant: ""
     readonly property bool liveWallpaperAvailable: LiveWallpaperData.servicePresent
     readonly property bool liveWallpaperView: liveWallpaperAvailable && (LiveWallpaperData.open || LiveWallpaperData.status.mode === "live")
@@ -29,12 +30,13 @@ ColumnLayout {
     readonly property int wideGridWidth: Shared.DesktopStyle.px(560)
     readonly property int paletteTileWidth: Shared.DesktopStyle.px(168)
     function title(id) {
-        return ({"tesla-day":"Tesla Day", "tesla-night":"Tesla Night", "graphite":"Graphite", "omnissiah":"Omnissiah", "kanagawa-lotus":"Lotus · light", "kanagawa-dragon":"Dragon · dark"})[id] || id.split("-").map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(" ")
+        return ({"tesla-day":"Tesla Day", "tesla-night":"Tesla Night", "graphite":"Graphite", "omnissiah":"Omnissiah", "kanagawa-lotus":"Lotus", "kanagawa-dragon":"Dragon"})[id] || id.split("-").map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(" ")
     }
     function act(args) { DesktopData.act("appearance", args) }
     readonly property var targetTabs: ({
-        "Light & dark": ["themeTab", "schedule"], "Day palette": ["themeTab", "schedule"],
+        "Schedule": ["themeTab", "schedule"], "Day palette": ["themeTab", "schedule"],
         "Wallpaper": ["themeTab", "wallpaper"], "Open wallpaper gallery": ["themeTab", "wallpaper"],
+        "Dim & blur behind windows": ["themeTab", "wallpaper"],
         "Saved looks": ["themeTab", "looks"],
         "Panel size": ["panelTab", "look"], "Panel opacity": ["panelTab", "look"], "Rounded corners": ["panelTab", "look"],
         "Panel shape": ["panelTab", "look"], "Group colors": ["panelTab", "look"], "Button accents": ["panelTab", "look"],
@@ -46,19 +48,26 @@ ColumnLayout {
         "App window corners": ["panelTab", "windows"], "Between tiled windows": ["panelTab", "windows"],
         "UI font": ["panelTab", "text"], "Font size (pt)": ["panelTab", "text"], "UI metrics": ["panelTab", "text"],
         "Spacing unit": ["panelTab", "text"], "Focus ring width": ["panelTab", "text"],
-        "Desktop cards": ["panelTab", "cards"], "Show Today card": ["panelTab", "cards"], "Show music visualizer": ["panelTab", "cards"]
+        "Desktop cards": ["panelTab", "cards"], "Show Today card": ["panelTab", "cards"], "Show agent office": ["panelTab", "cards"], "Show music visualizer": ["panelTab", "cards"]
     })
     function reveal(target) {
         const tab = targetTabs[target]
-        if (!tab || root[tab[0]] === tab[1]) return false
-        root[tab[0]] = tab[1]
-        return true
+        let changed = false
+        if (["UI metrics", "Spacing unit", "Focus ring width"].includes(target) && !root.advancedMetrics) {
+            root.advancedMetrics = true
+            changed = true
+        }
+        if (tab && root[tab[0]] !== tab[1]) {
+            root[tab[0]] = tab[1]
+            changed = true
+        }
+        return changed
     }
 
     Segmented {
         visible: root.section === "themes"
         Layout.alignment: Qt.AlignHCenter
-        model: [{id: "palette", title: "Palette"}, {id: "schedule", title: "Light & dark"}, {id: "wallpaper", title: "Wallpaper"}, {id: "looks", title: "Saved looks"}]
+        model: [{id: "palette", title: "Palette"}, {id: "schedule", title: "Schedule"}, {id: "wallpaper", title: "Wallpaper"}, {id: "looks", title: "Saved looks"}]
         current: root.themeTab
         onChosen: id => root.themeTab = id
     }
@@ -66,7 +75,7 @@ ColumnLayout {
     SettingsGroup {
         visible: root.section === "themes" && root.themeTab === "palette"
         title: "Palette"
-        footer: "Applies to the panels, terminals, GTK/Qt apps and Chrome. Day / night switching is on the Light & dark tab."
+        footer: "Applies to the panels, terminals, GTK/Qt apps and Chrome. Day / night switching is on the Schedule tab."
         SettingsRow {
             stacked: true
             GridLayout {
@@ -79,6 +88,13 @@ ColumnLayout {
                         id: paletteCard
                         required property var modelData
                         readonly property bool active: root.appearance.schedule.palette === modelData.id
+                        readonly property var dots: [
+                            modelData.surface || modelData.background,
+                            modelData.foreground,
+                            modelData.accent,
+                            modelData.warn || modelData.accent,
+                            modelData.error || modelData.accent
+                        ]
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         implicitHeight: swatch.implicitHeight + 2 * Shared.DesktopStyle.space3
@@ -100,9 +116,41 @@ ColumnLayout {
                             id: swatch
                             anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: Shared.DesktopStyle.space3 }
                             spacing: Shared.DesktopStyle.space1
-                            Rectangle { width: Shared.DesktopStyle.px(32); height: Shared.DesktopStyle.px(4); radius: Shared.DesktopStyle.radiusBadge; color: paletteCard.modelData.accent }
-                            Text { width: parent.width; elide: Text.ElideRight; text: root.title(paletteCard.modelData.id); color: paletteCard.modelData.foreground; font.family: Colors.textFont; font.pixelSize: Shared.DesktopStyle.fontSize }
-                            Text { text: paletteCard.active ? "Active" : paletteCard.modelData.mode === "light" ? "Light" : "Dark"; color: paletteCard.modelData.accent; font.family: Colors.textFont; font.pixelSize: Shared.DesktopStyle.px(11) }
+                            Row {
+                                spacing: Shared.DesktopStyle.px(5)
+                                Repeater {
+                                    model: paletteCard.dots
+                                    Rectangle {
+                                        required property var modelData
+                                        required property int index
+                                        width: Shared.DesktopStyle.px(10); height: Shared.DesktopStyle.px(10)
+                                        radius: width / 2
+                                        color: modelData
+                                        border.width: index === 0 ? 1 : 0
+                                        border.color: Qt.alpha(paletteCard.modelData.foreground, 0.28)
+                                    }
+                                }
+                            }
+                            Text { width: parent.width; wrapMode: Text.Wrap; text: root.title(paletteCard.modelData.id); color: paletteCard.modelData.foreground; font.family: Colors.textFont; font.pixelSize: Shared.DesktopStyle.fontSize }
+                            RowLayout {
+                                width: parent.width
+                                spacing: Shared.DesktopStyle.space1
+                                Text {
+                                    text: paletteCard.modelData.mode === "light" ? "Light" : "Dark"
+                                    color: paletteCard.modelData.muted || paletteCard.modelData.foreground
+                                    font.family: Colors.textFont
+                                    font.pixelSize: Shared.DesktopStyle.px(11)
+                                    Layout.fillWidth: true
+                                }
+                                Text {
+                                    visible: paletteCard.active
+                                    text: "✓ Active"
+                                    color: paletteCard.modelData.accent
+                                    font.family: Colors.textFont
+                                    font.weight: Font.DemiBold
+                                    font.pixelSize: Shared.DesktopStyle.px(11)
+                                }
+                            }
                         }
                         MouseArea { id: paletteMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: paletteCard.choose() }
                     }
@@ -113,7 +161,7 @@ ColumnLayout {
 
     SettingsGroup {
         visible: root.section === "themes" && root.themeTab === "schedule"
-        title: "Light & dark"
+        title: "Schedule"
         footer: root.appearance.schedule.next_human && root.appearance.schedule.mode !== "manual"
             ? "Next transition · " + root.appearance.schedule.next_human + (root.appearance.schedule.override_until ? " · manual hold" : "")
             : "Manual keeps the palette you choose until you change it."
@@ -293,6 +341,16 @@ ColumnLayout {
             subtitle: root.selectedWallpaper ? root.selectedWallpaper.split("/").pop() : "No image selected"
             UiButton { text: "Open wallpaper gallery"; glyph: "\u{F02E9}"; onClicked: DesktopData.showWallpapers(root.targetSlot) }
         }
+        SettingsRow {
+            title: "Dim & blur behind windows"
+            subtitle: "Soften static wallpaper when windows are open on that screen"
+            UiSwitch {
+                name: "Dim & blur behind windows"
+                checked: ShellLayout.wallpaperDimOnWindows
+                enabled: !ShellLayout.busy
+                onToggled: on => ShellLayout.change(["wallpaper-dim", on ? "on" : "off"])
+            }
+        }
     }
 
     AppearancePresets { visible: root.section === "themes" && root.themeTab === "looks" }
@@ -437,6 +495,7 @@ ColumnLayout {
         footer: "Shown behind windows on the main display."
         Repeater {
             model: [{id: "today", title: "Show Today card", detail: "Today’s calendar on the main display"},
+                    {id: "office", title: "Show agent office", detail: "Live agents on a sci-fi command bridge"},
                     {id: "visualizer", title: "Show music visualizer", detail: "Pin the spectrum to the desktop"}]
                 .filter(card => card.id !== "visualizer" || MusicViz.available)
             SettingsRow {
@@ -531,7 +590,7 @@ ColumnLayout {
     SettingsGroup {
         visible: root.section === "panels" && root.panelTab === "windows"
         title: "Compositor effects"
-        footer: "Independent of Classic or Omarchy Dock panels. Omarchy adds spring/slide animations, gradient borders, squircle corners and frosted glass blur (disabled automatically on laptop battery)."
+        footer: "Independent of Classic or Omarchy Dock panels. Omarchy adds eased window scaling and fades, gradient borders, squircle corners and frosted glass blur (disabled automatically on laptop battery). Workspace changes are instant."
         SettingsRow {
             title: "Hyprland effects"
             Segmented {
@@ -543,7 +602,7 @@ ColumnLayout {
         }
         Repeater {
             model: root.effects === "omarchy" ? [
-                {key: "effects_anim", name: "Window animations", choices: [{id: "spring", title: "Spring & slide"}, {id: "subtle", title: "Subtle"}, {id: "off", title: "Off"}]},
+                {key: "effects_anim", name: "Window animations", choices: [{id: "spring", title: "Expressive"}, {id: "subtle", title: "Subtle"}, {id: "off", title: "Off"}]},
                 {key: "effects_border", name: "Active border", choices: [{id: "gradient", title: "Gradient"}, {id: "accent", title: "Accent"}, {id: "thin", title: "Thin 1 px"}]},
                 {key: "effects_blur", name: "Glass blur", choices: [{id: "glass", title: "Frosted"}, {id: "soft", title: "Soft"}, {id: "off", title: "Off"}]},
                 {key: "effects_squircle", name: "Squircle corners", choices: [{id: "on", title: "On"}, {id: "off", title: "Off"}]},
@@ -572,7 +631,7 @@ ColumnLayout {
                 {key: "panel_corners", name: "Panel corners", choices: [{id:"flat",title:"Square"},{id:"soft",title:"Soft"}]},
                 {key: "window_corners", name: "App window corners", choices: [{id:"flat",title:"Square"},{id:"soft",title:"Soft + shadow"}]},
                 {key: "motion", name: "Animations", choices: [{id:"off",title:"Off"},{id:"subtle",title:"Subtle"},{id:"smooth",title:"Smooth"}]},
-                {key: "density", name: "Panel density", choices: [{id:"compact",title:"Compact"},{id:"comfortable",title:"Comfortable"}]}
+                {key: "density", name: "Interface density", choices: [{id:"compact",title:"Compact"},{id:"comfortable",title:"Comfortable"}]}
             ]
             SettingsRow {
                 id: setting
@@ -649,8 +708,18 @@ ColumnLayout {
                 onChosen: id => root.act(["desktop", "ui_geometry", id])
             }
         }
+        SettingsRow {
+            title: "Advanced metrics"
+            subtitle: "Fine-tune individual radii, spacing unit, control height and focus ring"
+            UiButton {
+                size: "small"
+                text: root.advancedMetrics ? "Hide" : "Show"
+                selected: root.advancedMetrics
+                onClicked: root.advancedMetrics = !root.advancedMetrics
+            }
+        }
         Repeater {
-            model: [
+            model: root.advancedMetrics ? [
                 {key: "ui_radius_small", token: "radius_small", name: "Small radius", low: 0, high: 24},
                 {key: "ui_radius_control", token: "radius_control", name: "Control radius", low: 0, high: 24},
                 {key: "ui_radius_card", token: "radius_card", name: "Card radius", low: 0, high: 32},
@@ -658,7 +727,7 @@ ColumnLayout {
                 {key: "ui_space_unit", token: "space_unit", name: "Spacing unit", low: 2, high: 8},
                 {key: "ui_control_height", token: "control_height", name: "Control height", low: 28, high: 56},
                 {key: "ui_focus_width", token: "focus_width", name: "Focus ring width", low: 1, high: 3}
-            ]
+            ] : []
             SettingsRow {
                 id: metricSetting
                 required property var modelData

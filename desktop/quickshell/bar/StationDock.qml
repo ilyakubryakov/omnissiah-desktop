@@ -52,9 +52,9 @@ PanelWindow {
             depth, gap, cross(item.width, item.height))
     }
 
-    readonly property bool fullscreen: Dock.isMonitorFullscreen(Hypr.clients, Hypr.monitors, screen ? screen.name : "")
+    readonly property bool fullscreen: Dock.isMonitorFullscreen(Hypr.clients, Hypr.monitors, modelData ? modelData.name : "")
     readonly property bool covered: Dock.isCoveredByWindow(
-        Hypr.clients, Hypr.monitors, screen ? screen.name : "", capsuleDepth, edgeGap, edge,
+        Hypr.clients, Hypr.monitors, modelData ? modelData.name : "", capsuleDepth, edgeGap, edge,
         Math.min(maxMainLength, slotMetrics.totalLength + 2 * capsuleMainPad))
     Timer {
         interval: 1500
@@ -107,7 +107,7 @@ PanelWindow {
     }
 
     function syncClearance() {
-        const name = screen ? screen.name : ""
+        const name = modelData ? modelData.name : ""
         if (clearanceScreen && clearanceScreen !== name)
             ShellLayout.setDockClearance(clearanceScreen, dockWindow, 0)
         clearanceScreen = name
@@ -729,13 +729,12 @@ PanelWindow {
                                 sourceSize: Qt.size(dockWindow.iconRasterSize, dockWindow.iconRasterSize)
                                 tinted: IconTint.dock
                             }
-                            Text {
+                            UiIcon {
                                 visible: !shelfHost.useThemeIcon
                                 anchors.centerIn: parent
                                 text: "\u{F0C3F}"
                                 color: shelfChip.dragActive ? Colors.accent : Colors.foreground
-                                font.family: Colors.iconFont
-                                font.pixelSize: shelfVisual.glyphPx
+                                size: shelfVisual.glyphPx
                             }
 
                             Rectangle {

@@ -10,6 +10,10 @@
     th-muted:    {{muted}};
     th-bright:   {{bright_foreground}};
     th-accent:   {{accent}};
+    th-green:    {{green}};
+    th-yellow:   {{yellow}};
+    th-red:      {{red}};
+    th-cyan:     {{cyan}};
     th-highlight: bold {{accent}};
     th-selected: {{selection}};
 }

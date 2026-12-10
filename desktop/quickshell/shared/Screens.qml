@@ -8,7 +8,6 @@ Singleton {
     property var roles: ({})
     property string primaryOutput: ""
     property string rolesState: "loading"
-    Timer { interval: root.rolesState === "missing" ? 30000 : 5000; running: root.rolesState !== "loaded"; repeat: true; onTriggered: file.reload() }
     function output(role) { return roles[role] || "" }
     function screen(role) {
         const name = output(role)
@@ -24,18 +23,25 @@ Singleton {
         || screen("main") || screen("vm")
         || Quickshell.screens.find(s => s.name !== output("tv")) || null
     readonly property var tv: screen("tv")
+    Timer {
+        interval: rolesFile.failure === "missing" ? 30000 : 5000
+        running: root.rolesState === "loading" || rolesFile.failure !== ""
+        repeat: true
+        onTriggered: rolesFile.reload()
+    }
     FileView {
-        id: file
-        path: Quickshell.env("ONINIX_LAPTOP") === "1" ? "/etc/oninix/monitors.conf" : Quickshell.env("HOME") + "/.config/oninix/monitors.conf"
+        id: rolesFile
+        property string failure: ""
+        path: Quickshell.env("ONINIX_LAPTOP") === "1" || Quickshell.env("ONINIX_TEST_VM") === "1"
+            ? "/etc/oninix/monitors.conf" : Quickshell.env("HOME") + "/.config/oninix/monitors.conf"
         printErrors: false
         watchChanges: true
         onFileChanged: reload()
         onLoadFailed: error => {
-            root.roles = ({})
-            root.rolesState = error === FileViewError.FileNotFound ? "missing" : "unreadable"
+            failure = error === FileViewError.FileNotFound ? "missing" : "unreadable"
+            if (root.rolesState !== "loaded") root.rolesState = failure
         }
         onLoaded: {
-            root.rolesState = "loaded"
             const next = {}; let role = ""
             for (const raw of text().split("\n")) {
                 const line = raw.trim()
@@ -45,6 +51,8 @@ Singleton {
                 else if (field && role) next[role] = field[1]
             }
             root.roles = next
+            root.rolesState = "loaded"
+            failure = ""
         }
     }
     property bool primaryMissing: false

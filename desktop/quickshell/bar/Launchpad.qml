@@ -10,7 +10,8 @@ PanelWindow {
     id: root
 
     property bool opened: false
-    property bool presented: false
+    readonly property bool gaming: Shared.StationMode.gaming
+    onGamingChanged: if (gaming) close()
     property var target: null
     property string query: ""
     property string openFolder: ""
@@ -270,12 +271,14 @@ PanelWindow {
     }
 
     function show() {
+        if (gaming) return
         const mon = Hyprland.focusedMonitor
-        target = Quickshell.screens.find(s => mon && s.name === mon.name) || Quickshell.screens[0]
-        hideDelay.stop()
+        const choices = Quickshell.screens
+        target = choices.find(s => mon && s.name === mon.name) || choices.find(s => s === Shared.Screens.main) || choices[0] || null
+        if (!target) return
         query = ""; openFolder = ""; selected = 0; keyboardSelection = false; drag = ""; hover = null
         dragOut = false; liveSize = null
-        presented = true; opened = true
+        opened = true
         store.reload()
         search.forceActiveFocus()
     }
@@ -283,10 +286,8 @@ PanelWindow {
         if (!opened) return
         opened = false; drag = ""; hover = null; dragOut = false
         commitSize()
-        hideDelay.restart()
     }
     function toggle() { opened ? close() : show() }
-    Timer { id: hideDelay; interval: Shared.DesktopStyle.normal; onTriggered: if (!root.opened) root.presented = false }
     IpcHandler {
         target: "launchpad"
         function toggle(): void { root.toggle() }
@@ -294,7 +295,7 @@ PanelWindow {
     }
 
     screen: target
-    visible: presented
+    visible: opened && !gaming && target !== null
     color: "transparent"
     anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Ignore
@@ -307,8 +308,6 @@ PanelWindow {
     Item {
         id: body
         anchors.fill: parent
-        opacity: root.opened ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: Shared.DesktopStyle.normal; easing.type: Easing.OutCubic } }
 
         Rectangle {
             anchors.fill: parent
@@ -327,12 +326,10 @@ PanelWindow {
             height: root.cardSize.height
             radius: Shared.DesktopStyle.radiusWindow
             color: Qt.rgba(Colors.background.r, Colors.background.g, Colors.background.b, 0.92)
-            border.width: 1
+            border.width: Shared.DesktopStyle.stroke
             border.color: root.liveSize !== null || root.gripHovered
                 ? Qt.rgba(Colors.accent.r, Colors.accent.g, Colors.accent.b, 0.7)
                 : Qt.rgba(Colors.bright.r, Colors.bright.g, Colors.bright.b, 0.16)
-            scale: root.opened ? 1 : 0.97
-            Behavior on scale { NumberAnimation { duration: Shared.DesktopStyle.normal; easing.type: Easing.OutCubic } }
 
             MouseArea {
                 anchors.fill: parent
@@ -354,7 +351,7 @@ PanelWindow {
                     height: parent.height
                     radius: Shared.DesktopStyle.radiusControl
                     color: Qt.rgba(Colors.darkBackground.r, Colors.darkBackground.g, Colors.darkBackground.b, 0.6)
-                    border.width: 1
+                    border.width: Shared.DesktopStyle.stroke
                     border.color: search.activeFocus ? Colors.accent : Colors.outline
 
                     Text {
@@ -397,7 +394,7 @@ PanelWindow {
                     radius: Shared.DesktopStyle.radiusControl
                     color: plus.containsMouse ? Qt.rgba(Colors.bright.r, Colors.bright.g, Colors.bright.b, 0.12)
                                               : Qt.rgba(Colors.darkBackground.r, Colors.darkBackground.g, Colors.darkBackground.b, 0.6)
-                    border.width: 1
+                    border.width: Shared.DesktopStyle.stroke
                     border.color: Colors.outline
                     Text {
                         anchors.centerIn: parent
@@ -552,7 +549,7 @@ PanelWindow {
                         anchors.fill: parent
                         radius: Shared.DesktopStyle.radiusControl
                         color: Qt.rgba(Colors.background.r, Colors.background.g, Colors.background.b, 0.96)
-                        border.width: 1
+                        border.width: Shared.DesktopStyle.stroke
                         border.color: root.dragOut ? Colors.accent : Colors.outline
                         Text {
                             anchors.centerIn: parent
@@ -652,7 +649,7 @@ PanelWindow {
             radius: Shared.DesktopStyle.radiusWindow
             opacity: 0.9
             color: Colors.lightBackground
-            border.width: 1
+            border.width: Shared.DesktopStyle.stroke
             border.color: Colors.accent
         }
     }

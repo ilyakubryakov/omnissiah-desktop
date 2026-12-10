@@ -22,10 +22,17 @@ PopupWindow {
     implicitWidth: Math.min(Shared.DesktopStyle.px(360), Math.max(Shared.DesktopStyle.px(120), measure.implicitWidth + Shared.DesktopStyle.px(28)))
     implicitHeight: label.implicitHeight + Shared.DesktopStyle.px(20)
     color: "transparent"
-    visible: barWindow !== null && ready && text !== ""
+    visible: barWindow !== null && ready && text !== "" && !gaming
+    mask: Region {}
+    readonly property bool gaming: Shared.StationMode.gaming
+    onGamingChanged: {
+        delay.stop()
+        ready = false
+        if (!gaming && shown) delay.restart()
+    }
 
     property bool ready: false
-    onShownChanged: shown ? delay.restart() : (delay.stop(), ready = false)
+    onShownChanged: shown && !gaming ? delay.restart() : (delay.stop(), ready = false)
     Timer { id: delay; interval: 400; onTriggered: tip.ready = true }
 
     Rectangle {

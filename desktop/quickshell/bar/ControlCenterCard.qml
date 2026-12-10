@@ -43,9 +43,21 @@ ColumnLayout {
                 UiIcon { text: "\u{F00DE}"; size: Shared.DesktopStyle.iconSmall; Layout.preferredWidth: Shared.DesktopStyle.controlHeightSmall }
                 UiSlider {
                     id: brightness; Layout.fillWidth: true; from: 5; to: 100; stepSize: 1
-                    value: DesktopData.brightnessTarget >= 0 ? DesktopData.brightnessTarget : root.laptop.brightness ?? 50
                     Accessible.name: "Brightness"
                     onMoved: DesktopData.setBrightness(Math.round(value))
+                    Binding {
+                        target: brightness; property: "value"
+                        value: DesktopData.brightnessTarget >= 0 ? DesktopData.brightnessTarget : root.laptop.brightness ?? 50
+                        when: !brightness.pressed
+                        restoreMode: Binding.RestoreNone
+                    }
+                }
+                UiLabel {
+                    Layout.preferredWidth: Shared.DesktopStyle.px(40)
+                    horizontalAlignment: Text.AlignRight
+                    text: Math.round(brightness.value) + "%"
+                    font.pixelSize: Shared.DesktopStyle.textSmall; font.features: { "tnum": 1 }
+                    color: Colors.foreground
                 }
             }
 
@@ -57,7 +69,7 @@ ColumnLayout {
             AudioChannel { Layout.fillWidth: true; title: "Output"; showTitle: false; node: Shared.AudioState.sink }
             AudioChannel { Layout.fillWidth: true; title: "Microphone"; showTitle: false; node: Shared.AudioState.source; microphone: true }
 
-            SectionLabel { Layout.topMargin: Shared.DesktopStyle.space2; text: "Desktop mode" }
+            SectionLabel { Layout.topMargin: Shared.DesktopStyle.space2; text: "Work mode" }
             Segmented {
                 Layout.fillWidth: true
                 model: (Quickshell.env("ONINIX_LAPTOP") === "1" ? ["normal", "work", "call"] : ["normal", "work", "call", "game", "music"])

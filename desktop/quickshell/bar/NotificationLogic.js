@@ -52,8 +52,8 @@ function timeLabel(time, now) {
 }
 
 function stacks(current, history, now) {
-    var live = {}, out = {attention: [], today: [], earlier: [], quiet: [], flat: true, count: 0}
-    var folds = {}, bySender = {}
+    var live = Object.create(null), out = {attention: [], today: [], earlier: [], quiet: [], flat: true, count: 0}
+    var folds = Object.create(null), bySender = Object.create(null)
     current.forEach(function (n) { live[n.id] = true })
     var all = current.concat(history.filter(function (n) { return !live[n.id] }))
         .sort(function (a, b) { return b.id - a.id })
@@ -97,12 +97,6 @@ function preview(model, limit) {
 }
 
 function shadowEdges(stack) { return Math.max(0, Math.min(2, stack.rows.length - 1)) }
-
-function chunks(ids, size) {
-    var out = []
-    for (var i = 0; i < ids.length; i += size) out.push(ids.slice(i, i + size))
-    return out
-}
 
 function ruleTier(rules, app, summary) {
     for (var i = 0; i < (rules || []).length; i++) {
@@ -170,7 +164,7 @@ function popupOrder(rows, placement, order) {
 }
 
 function popupRows(rows, fullscreen, placement, order) {
-    var shown = fullscreen ? (rows || []).filter(function (n) { return n.urgency === "critical" || n.tier === "important" }) : rows
+    var shown = fullscreen ? (rows || []).filter(function (n) { return !popupSuppressed(n, {fullscreen: true}) }) : rows
     return popupOrder(shown, placement, order)
 }
 
@@ -218,25 +212,266 @@ function popupScreenChoices(names, edge, current) {
 
 function popupClick(n) {
     var app = n.app_name || "", actions = n.actions || {}
-    if (app === "OniNix Notebook") return "dismiss"
+    if (n.restored || (app === "OniNix Notebook" && !n.resident)) return "dismiss"
     if (Object.keys(actions).length > 0)
         return Object.prototype.hasOwnProperty.call(actions, "default") ? "open" : "none"
+    if (n.resident) return "none"
     if (n.urgency === "critical" && app !== "crash-watch") return "none"
     return "open"
 }
 
 function popupActions(n, button) {
-    var ids = popupIds(n), id = String(n.id), owner = String(n.owner || "")
-    if (button === "right") return [["popup-dismiss", [owner].concat(ids)]]
+    var ids = popupIds(n), id = String(n.id)
+    if (button === "right") return [["dismiss", ids]]
     var click = popupClick(n)
     if (click === "none") return []
-    if (click === "dismiss") return [["popup-dismiss", [owner].concat(ids)]]
+    if (click === "dismiss") return [["dismiss", ids]]
     var rest = ids.filter(function (i) { return i !== id })
-    return rest.length ? [["popup-open", [owner, id]], ["popup-dismiss", [owner].concat(rest)]]
-                       : [["popup-open", [owner, id]]]
+    return rest.length ? [["open", [id]], ["dismiss", rest]] : [["open", [id]]]
 }
 
 function popupIds(n) {
     var ids = Array.isArray(n.group_ids) && n.group_ids.length ? n.group_ids : [n.id]
     return ids.map(function (id) { return String(id) })
+}
+
+var UNSTORED = 1000000000
+var DEFAULT_TIMEOUT = 7000
+var DEFAULT_RULES = []
+
+function uiId(row, wire) { return row > 0 ? row : UNSTORED + wire }
+
+function reference(n) { return n.row > 0 ? "r" + n.row : (n.owner ? n.owner + "/" : "") + String(n.wire || 0) }
+
+function deliveryTier(n, rules) {
+    if (n.urgency === "critical" || (!n.live && n.tier === "critical")) return "critical"
+    const app = n.app_name || "", title = n.summary || ""
+    const matches = (rules || []).filter(r => r.app === app)
+    return (matches.find(r => r.summary && r.summary === title) || matches.find(r => !r.summary))?.tier || "normal"
+}
+
+function fallbackTier(urgency) { return urgency === "critical" ? "critical" : "normal" }
+
+function arrival(n, fullscreenAtArrival) {
+    if (n.tier === "hidden" || n.tier === "quiet") return -1
+    if (n.tier === "critical" || n.tier === "important") return 0
+    var timeout = Number(n.timeout)
+    if (timeout === 0) return 0
+    if (hasActions(n)) {
+        if (n.app_name === "KDE Connect" || n.app_name === "blueman") return 0
+    } else if (fullscreenAtArrival) return -1
+    return isNaN(timeout) || timeout < 0 ? DEFAULT_TIMEOUT : timeout
+}
+
+function popupSuppressed(n, state) {
+    if (!state) return false
+    if (state.gaming) return true
+    if (state.dnd && n.tier !== "critical") return true
+    return !!(state.fullscreen && n.urgency !== "critical" && n.tier !== "important")
+}
+
+function popupCards(rows, state) {
+    var out = [], groups = Object.create(null)
+    ;(rows || []).forEach(function (n) {
+        if (n.tier === "quiet" || n.tier === "hidden") return
+        if (popupSuppressed(n, state)) return
+        var key = hasActions(n) || n.tier === "critical" || n.restored || n.resident ? null
+            : [n.app_name || "", n.summary || "", n.tier].join("\u0000")
+        var first = key === null ? null : groups[key]
+        if (first) {
+            var ids = first.group_ids.concat([n.id])
+            if (n.id > first.id) Object.assign(first, n)
+            first.count = ids.length; first.group_ids = ids
+            return
+        }
+        var card = Object.assign({}, n, {count: 1, group_ids: [n.id]})
+        if (key !== null) groups[key] = card
+        out.push(card)
+    })
+    return out
+}
+
+function historyRow(r) { return Object.assign({}, r, {id: r.row, wire: 0, live: false}) }
+
+function modeNames(dnd, gaming, fullscreen) {
+    var out = ["default"]
+    if (dnd) out.push("do-not-disturb")
+    if (gaming) out.push("gaming")
+    if (fullscreen) out.push("fullscreen-quiet", "fullscreen-quiet-actions")
+    return out
+}
+
+var DECK_PEEK = 10
+var DECK_SHRINK = 0.035
+var DECK_VISIBLE = 3
+var DECK_SECOND_OPACITY = 0.85
+var DECK_FADE = 0.55
+var MASK_OPACITY_THRESHOLD = 0.5
+
+function popupKey(n) {
+    if (!n) return "r:0"
+    return n.wire > 0 ? "w:" + n.wire : "r:" + (n.id || 0)
+}
+
+function deckGroupKey(n) {
+    if (!n) return "#"
+    if (n.tier === "critical" || n.tier === "important" || n.urgency === "critical"
+            || hasActions(n) || n.resident || n.restored) {
+        return "#" + popupKey(n)
+    }
+    return sender(n).key
+}
+
+function cardDeeds(n, live, compact, canDiagnose) {
+    if (!n) return []
+    var out = []
+    var body = n.body || ""
+    var summary = n.summary || "Notification"
+    links(body).forEach(function (url) {
+        out.push({id: "link:" + url, kind: "link", label: "Open link", url: url, accessible: "Open " + url})
+    })
+    var code = verificationCode(summary, body)
+    if (code !== "") {
+        out.push({id: "code", kind: "code", label: "Copy code", code: code, accessible: "Copy code"})
+    }
+    if (live && n.actions) {
+        Object.keys(n.actions).forEach(function (key) {
+            var label = n.actions[key] || "Open"
+            out.push({id: "action:" + key, kind: "action", key: key, label: label, accessible: label})
+        })
+    }
+    if (!compact && canDiagnose) {
+        out.push({id: "diagnose", kind: "diagnose", label: "Diagnose", glyph: "\u{F04D9}", accessible: "Diagnose"})
+    }
+    return out
+}
+
+function toastX(placement, containerWidth, cardWidth) {
+    var w = Math.max(0, containerWidth || 0)
+    var cw = Math.max(0, cardWidth || 0)
+    var p = popupPrefs({placement: placement}).placement
+    if (/-right$/.test(p)) return Math.max(0, w - cw)
+    if (/-left$/.test(p)) return 0
+    return Math.max(0, Math.round((w - cw) / 2))
+}
+
+function cardMaskActive(isLeaving, hidden, opacity) {
+    return !isLeaving && !hidden && Number(opacity) > MASK_OPACITY_THRESHOLD
+}
+
+function cardMaskRect(x, y, width, height, scale, originBottom, viewW, viewH) {
+    var w = width > 0 ? width : 0
+    var h = height > 0 ? height : 0
+    var s = scale > 0 ? scale : 0
+    if (w <= 0 || h <= 0 || s <= 0 || !(viewW > 0) || !(viewH > 0)) {
+        return {x: 0, y: 0, width: 0, height: 0}
+    }
+    var sw = w * s
+    var sh = h * s
+    var left = (x || 0) + (w - sw) / 2
+    var top = originBottom ? ((y || 0) + (h - sh)) : (y || 0)
+    var l = Math.max(0, Math.floor(left))
+    var t = Math.max(0, Math.floor(top))
+    var r = Math.min(Math.ceil(viewW), Math.ceil(left + sw))
+    var b = Math.min(Math.ceil(viewH), Math.ceil(top + sh))
+    if (r <= l || b <= t) return {x: 0, y: 0, width: 0, height: 0}
+    return {x: l, y: t, width: r - l, height: b - t}
+}
+
+function deckAt(from, to, t) {
+    if (!to) return {y: 0, height: 0, width: 0, scale: 1, opacity: 0}
+    if (t >= 1 || !from) return to
+    var lerp = function (a, b) { return a === undefined ? b : a + (b - a) * t }
+    return {
+        y: lerp(from.y, to.y),
+        height: lerp(from.height, to.height),
+        width: lerp(from.width, to.width),
+        scale: lerp(from.scale, to.scale),
+        opacity: lerp(from.opacity, to.opacity)
+    }
+}
+
+function deckLayout(rows, opts) {
+    opts = opts || {}
+    var expanded = !!opts.expanded
+    var openDeck = opts.openDeck === undefined ? "" : String(opts.openDeck)
+    var peek = opts.peek > 0 ? opts.peek : DECK_PEEK
+    var shrink = opts.shrink > 0 ? opts.shrink : DECK_SHRINK
+    var visibleCount = opts.visibleCount > 0 ? opts.visibleCount : DECK_VISIBLE
+    var gap = opts.gap >= 0 ? opts.gap : 6
+    var deckGap = opts.deckGap >= 0 ? opts.deckGap : 12
+    var defaultHeight = opts.defaultHeight > 0 ? opts.defaultHeight : 76
+    var defaultWidth = opts.defaultWidth > 0 ? opts.defaultWidth : 420
+    var heightOf = opts.heightOf || function () { return defaultHeight }
+    var widthOf = opts.widthOf || function () { return defaultWidth }
+    var bottomEdge = !!opts.atBottom && opts.order !== "top"
+
+    var sorted = (rows || []).slice().sort(function (a, b) { return (b.id || 0) - (a.id || 0) })
+    var order = [], byKey = Object.create(null)
+    for (var i = 0; i < sorted.length; i++) {
+        var row = sorted[i]
+        var gKey = deckGroupKey(row)
+        if (!byKey[gKey]) { byKey[gKey] = {key: gKey, rows: []}; order.push(gKey) }
+        byKey[gKey].rows.push(row)
+    }
+    var decks = order.map(function (k) { return byKey[k] })
+    if (bottomEdge) decks.reverse()
+
+    var placements = Object.create(null)
+    var y = 0
+    var maxWidth = 0
+
+    for (var k = 0; k < decks.length; k++) {
+        var deck = decks[k]
+        var items = deck.rows
+        var open = expanded && (openDeck === "" || openDeck === deck.key)
+        var deckTop = y
+        var frontKey = popupKey(items[0])
+        var frontH = heightOf(frontKey) || defaultHeight
+        var frontW = widthOf(frontKey) || defaultWidth
+
+        if (open) {
+            for (var step = 0; step < items.length; step++) {
+                var r = bottomEdge ? (items.length - 1 - step) : step
+                var item = items[r]
+                var key = popupKey(item)
+                var h = heightOf(key) || defaultHeight
+                var w = widthOf(key) || defaultWidth
+                placements[key] = {
+                    y: y, height: h, width: w, scale: 1, opacity: 1,
+                    z: 1000 - r, front: r === 0, hidden: false,
+                    deckKey: deck.key, deckIndex: r, deckSize: items.length
+                }
+                if (w > maxWidth) maxWidth = w
+                y += h + (step < items.length - 1 ? gap : 0)
+            }
+        } else {
+            var visibleBehind = Math.min(items.length - 1, visibleCount - 1)
+            for (var r2 = 0; r2 < items.length; r2++) {
+                var item2 = items[r2]
+                var key2 = popupKey(item2)
+                var drawn = r2 < visibleCount
+                var clamped = Math.min(r2, visibleCount - 1)
+                var cardY = bottomEdge
+                    ? deckTop + (visibleBehind - clamped) * peek
+                    : deckTop + clamped * peek
+                var opacity = r2 === 0 ? 1
+                    : drawn ? (r2 === visibleCount - 1 ? DECK_FADE : DECK_SECOND_OPACITY)
+                    : 0
+                placements[key2] = {
+                    y: cardY, height: frontH, width: frontW,
+                    scale: Math.max(0.7, 1 - clamped * shrink),
+                    opacity: opacity, z: 1000 - r2,
+                    front: r2 === 0, hidden: !drawn,
+                    deckKey: deck.key, deckIndex: r2, deckSize: items.length
+                }
+                if (drawn && frontW > maxWidth) maxWidth = frontW
+            }
+            y = deckTop + frontH + visibleBehind * peek
+        }
+
+        if (k < decks.length - 1) y += deckGap
+    }
+
+    return {decks: decks, placements: placements, height: Math.max(0, y), width: maxWidth}
 }
