@@ -1,6 +1,22 @@
 {
   "releases": [
     {
+      "version": "0.4.1",
+      "date": "2026-12-11",
+      "notes": [
+        "Single-shell desktop: the panel now draws static wallpapers and serves notifications with a SQLite store (oninix-notify), replacing mako and hyprpaper.",
+        "Smooth panel restart with a brief screen cover (oninix-panel-restart) and DPMS wake gating across widgets and status feeds.",
+        "New Quickshell login screen in Mechanicus colors over patched Cage with multi-user selection and automatic tuigreet fallback (ReGreet remains selectable via oninix.greeter.quickshell.enable = false).",
+        "UI refresh: motion and popup morphing, stacked notification deck, single-row OSD, optical icons, two-pane clipboard, elevated tesla-day light palette, and Qt 6.12 fractional-scale SIGSEGV fix.",
+        "Shelf upgrades: Super+Y shortcut, file preview, zip archiving, image optimization, and faster drag-and-drop.",
+        "Optional Agent Office Command Bridge desktop card (oninix-agents-live) and Antigravity (agy) support in Machine Spirit, Control Station, and the AI usage chip.",
+        "Ollama VRAM guard (oninix-vram-guard) evicts local models under GPU memory pressure and restarts a damaged panel once memory recovers.",
+        "Instant push dictation with hardened audio ducking, plus faster zsh startup via cached starship/fzf init and single-pass prompt rendering.",
+        "Installer now records the applied configuration marker on install so fresh systems start as current without an extra rebuild.",
+        "Updated nixpkgs base (kernel 7.3.8), Proton GE 11-17, Fleetwright, and Claude Code 2.1.340."
+      ]
+    },
+    {
       "version": "0.4",
       "date": "2026-12-08",
       "notes": [
