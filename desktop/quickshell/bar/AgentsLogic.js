@@ -1,6 +1,6 @@
 .pragma library
 
-var providers = [{id: "claude", name: "Claude Code"}, {id: "codex", name: "Codex"}]
+var providers = [{id: "agy", name: "Antigravity"}, {id: "claude", name: "Claude Code"}, {id: "codex", name: "Codex"}]
 
 function readStatus(text) {
     try {

@@ -13,7 +13,7 @@ var pages = [
     {id:"modes", group:"work", tone:"yellow", title:"Work modes", glyph:"\u{F00D6}", keywords:"call meeting music record game focus режим звонок запись встреча работа"},
     {id:"calendars", group:"work", tone:"yellow", title:"Calendars", glyph:"\u{F00ED}", keywords:"google microsoft office calendar meeting календарь встречи аккаунт"},
     {id:"session", group:"work", tone:"yellow", title:"Session", glyph:"\u{F04C5}", keywords:"shortcuts capture recording autostart горячие клавиши запись автозапуск"},
-    {id:"agents", group:"work", tone:"yellow", title:"Agents", glyph:"\u{F06A9}", keywords:"claude codex accounts sign in login budget default local models machine spirit"},
+    {id:"agents", group:"work", tone:"yellow", title:"Agents", glyph:"\u{F06A9}", keywords:"antigravity agy claude codex accounts sign in login budget default local models machine spirit"},
     {id:"system", group:"system", tone:"green", title:"System", glyph:"\u{F01C5}", keywords:"backup update services generation system бэкап резервные обновления службы"},
     {id:"guide", group:"system", tone:"green", title:"Shortcuts & guide", glyph:"\u{F02D7}", keywords:"help cheatsheet manual hotkeys keyboard shortcuts помощь шпаргалка сочетания клавиши подсказки инструкция"}
 ]
@@ -62,7 +62,7 @@ var items = {
     session: [["Capture shortcuts", "screenshot record скриншот запись"], ["Startup Apps", "autostart автозапуск"],
               ["Apps on workspaces", "workspace rules рабочие столы"], ["Default apps", "browser mail default по умолчанию браузер"]],
     agents: [["Accounts", "sign in sign-in login auth account subscription"],
-             ["Budget", "usage quota limits"], ["Default agent", "system management claude codex"],
+             ["Budget", "usage quota limits"], ["Default agent", "system management antigravity agy claude codex"],
              ["Local models", "llm ollama"]],
     system: [["Doctor", "diagnostics health failed services"], ["NixOS", "generation rebuild update"],
              ["Time zone", "timezone clock"], ["Voice and machine spirit", "dictation whisper system management"]],

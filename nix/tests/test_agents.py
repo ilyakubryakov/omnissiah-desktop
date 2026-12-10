@@ -303,6 +303,146 @@ class ControlStationStatus(unittest.TestCase):
             self.assertEqual(status['notes'], '~/Vault')
             self.assertFalse(status['installed'])
 
+    def test_agy_account_and_default_agent_order(self):
+        import oninix_agent_config as cfg
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            with patch.dict(os.environ, {'HOME': str(home), 'XDG_CONFIG_HOME': str(home / '.config'),
+                                          'XDG_STATE_HOME': str(home / '.local/state')}):
+                with patch.object(desktop_agents.shutil, 'which', return_value='/bin/agy'):
+                    row = desktop_agents.agy_account()
+                    self.assertTrue(row['installed'])
+                    self.assertFalse(row['signedIn'])
+                    # Linux Secret Service OAuth leaves credential-user-scope under XDG_CONFIG_HOME.
+                    (home / '.config/antigravity').mkdir(parents=True, mode=0o700)
+                    (home / '.config/antigravity/credential-user-scope').write_text('user-scope-123\n')
+                    row = desktop_agents.agy_account()
+                    self.assertTrue(row['signedIn'])
+                    self.assertEqual(row['method'], 'Google OAuth')
+                # Default order keeps claude before codex and agy so existing users do not switch silently.
+                with patch.object(cfg.shutil, 'which', side_effect=lambda name: f'/bin/{name}'):
+                    self.assertEqual(cfg.default_agent(), 'claude')
+                    cfg.set_default('agy')
+                    self.assertEqual(cfg.default_agent(), 'agy')
+
+
+class SpiritAgySupport(unittest.TestCase):
+    def load_spirit(self):
+        spec = importlib.util.spec_from_loader(
+            'oninix_spirit_test',
+            importlib.machinery.SourceFileLoader('oninix_spirit_test', str(ROOT / 'desktop/bin/oninix-spirit')),
+        )
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_spirit_agy_run_agent_sandbox_and_results(self):
+        spirit = self.load_spirit()
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            (home / '.gemini/antigravity-cli').mkdir(parents=True)
+            (home / '.gemini/oauth_creds.json').write_text('{"token":"x"}')
+            (home / '.gemini/antigravity-cli/installation_id').write_text('inst-1')
+            state = home / 'state'
+            state.mkdir()
+            captured = {}
+
+            def fake_run(cmd, cwd, input, stdout, stderr, **kwargs):
+                args_file = Path(cmd[cmd.index('sh') + 3])
+                captured['sandbox_args'] = args_file.read_bytes().decode().split('\0')
+                captured['cmd'] = cmd
+                captured['input'] = input
+                # Verify .gemini in agent_home has mode 0700 even when installation_id exists.
+                agent_gemini = args_file.parent / 'home' / '.gemini'
+                captured['gemini_mode'] = agent_gemini.stat().st_mode & 0o777
+                stdout.write(b'{"event":"result","result":{"status":"SUCCESS","response":"Updated settings."}}\n')
+                return subprocess.CompletedProcess(cmd, 0)
+
+            env = {
+                'HOME': str(home), 'XDG_CONFIG_HOME': str(home / '.config'),
+                'ANTHROPIC_API_KEY': 'sk-ant', 'OPENAI_API_KEY': 'sk-oai', 'GEMINI_API_KEY': 'sk-gem',
+            }
+            with patch.dict(os.environ, env), \
+                 patch.object(spirit, 'STATE', state), \
+                 patch.object(spirit, 'LAYER_PROFILE', '1'), \
+                 patch.object(spirit, 'EDITABLE', 'flake.nix'), \
+                 patch.object(spirit.shutil, 'which', return_value='/usr/bin/agy'), \
+                 patch.object(spirit.subprocess, 'run', side_effect=fake_run):
+                proposal, summary = spirit.run_agent('agy', 'add git', 'before')
+            self.assertEqual(proposal, 'before')
+            self.assertEqual(summary, 'Updated settings.')
+            self.assertEqual(captured['gemini_mode'], 0o700)
+            self.assertIn('--mode', captured['cmd'])
+            self.assertIn('accept-edits', captured['cmd'])
+            self.assertNotIn('--dangerously-skip-permissions', captured['cmd'])
+            self.assertIn('GEMINI_API_KEY', captured['sandbox_args'])
+            self.assertNotIn('ANTHROPIC_API_KEY', captured['sandbox_args'])
+            self.assertNotIn('OPENAI_API_KEY', captured['sandbox_args'])
+
+            # Error result with exit code 0 must raise RuntimeError.
+            def fake_error(cmd, cwd, input, stdout, stderr, **kwargs):
+                stdout.write(b'{"event":"result","result":{"status":"ERROR","error":"quota exceeded"}}\n')
+                return subprocess.CompletedProcess(cmd, 0)
+
+            with patch.dict(os.environ, env), \
+                 patch.object(spirit, 'STATE', state), \
+                 patch.object(spirit, 'LAYER_PROFILE', '1'), \
+                 patch.object(spirit, 'EDITABLE', 'flake.nix'), \
+                 patch.object(spirit.shutil, 'which', return_value='/usr/bin/agy'), \
+                 patch.object(spirit.subprocess, 'run', side_effect=fake_error):
+                with self.assertRaisesRegex(RuntimeError, 'quota exceeded'):
+                    spirit.run_agent('agy', 'add git', 'before')
+
+            # INTERRUPTED or >64 KiB ERROR with exit code 0 must raise RuntimeError (never pass partial edits).
+            for payload, expected in (
+                (b'{"event":"result","result":{"status":"INTERRUPTED"}}\n', 'interrupted'),
+                (('{"event":"result","result":{"status":"ERROR","error":"' + ('x' * 70000) + 'boom"}}\n').encode(), 'boom'),
+                (b'{"event":"step_update","step_update":{"state":"DONE"}}\n', 'without a final result'),
+            ):
+                def fake_bad(cmd, cwd, input, stdout, stderr, _p=payload, **kwargs):
+                    stdout.write(_p)
+                    return subprocess.CompletedProcess(cmd, 0)
+
+                with patch.dict(os.environ, env), \
+                     patch.object(spirit, 'STATE', state), \
+                     patch.object(spirit, 'LAYER_PROFILE', '1'), \
+                     patch.object(spirit, 'EDITABLE', 'flake.nix'), \
+                     patch.object(spirit.shutil, 'which', return_value='/usr/bin/agy'), \
+                     patch.object(spirit.subprocess, 'run', side_effect=fake_bad):
+                    with self.assertRaisesRegex(RuntimeError, expected):
+                        spirit.run_agent('agy', 'add git', 'before')
+
+            # API key mode passes --settings {"modelProvider":"gemini"}; keyring-only OAuth fails fast with guidance.
+            (home / '.gemini/oauth_creds.json').unlink()
+            with patch.dict(os.environ, env), \
+                 patch.object(spirit, 'STATE', state), \
+                 patch.object(spirit, 'LAYER_PROFILE', '1'), \
+                 patch.object(spirit, 'EDITABLE', 'flake.nix'), \
+                 patch.object(spirit.shutil, 'which', return_value='/usr/bin/agy'), \
+                 patch.object(spirit.subprocess, 'run', side_effect=fake_run):
+                spirit.run_agent('agy', 'add git', 'before')
+            self.assertIn('--settings', captured['cmd'])
+            self.assertIn('{"modelProvider":"gemini"}', captured['cmd'])
+
+            no_key_env = {k: v for k, v in env.items() if k != 'GEMINI_API_KEY'}
+            with patch.dict(os.environ, no_key_env, clear=True), \
+                 patch.object(spirit, 'STATE', state), \
+                 patch.object(spirit, 'LAYER_PROFILE', '1'), \
+                 patch.object(spirit, 'EDITABLE', 'flake.nix'), \
+                 patch.object(spirit.shutil, 'which', side_effect=lambda n: '/usr/bin/agy' if n == 'agy' else None):
+                with self.assertRaisesRegex(RuntimeError, 'not signed in'):
+                    spirit.run_agent('agy', 'add git', 'before')
+
+            (home / '.config/antigravity').mkdir(parents=True, mode=0o700, exist_ok=True)
+            (home / '.config/antigravity/credential-user-scope').write_text('scope-1\n')
+            with patch.dict(os.environ, no_key_env, clear=True), \
+                 patch.object(spirit, 'STATE', state), \
+                 patch.object(spirit, 'LAYER_PROFILE', '1'), \
+                 patch.object(spirit, 'EDITABLE', 'flake.nix'), \
+                 patch.object(spirit.shutil, 'which', side_effect=lambda n: f'/usr/bin/{n}' if n in ('agy', 'claude') else None):
+                with self.assertRaisesRegex(RuntimeError, 'desktop keyring.*oninix-spirit use claude'):
+                    spirit.run_agent('agy', 'add git', 'before')
+
 
 class ShippedInstructions(unittest.TestCase):
     def test_files_exist(self):

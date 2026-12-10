@@ -15,6 +15,8 @@ from oninix_ollama import models
 LOGIN = {
     'claude': ['claude', 'auth', 'login'],
     'codex': ['codex', 'login'],
+    # agy has no standalone login subcommand; its first interactive run opens OAuth.
+    'agy': ['agy'],
 }
 
 def _status(argv, timeout=15, merge=False):
@@ -76,9 +78,37 @@ def codex_state(code, out):
             return True, 'API key'
     return None, ''
 
+def agy_account():
+    row = {'id': 'agy', 'name': AGENT_NAMES['agy'], 'installed': bool(shutil.which('agy')),
+           'signedIn': None, 'method': '', 'account': '', 'expires': '', 'source': 'antigravity config'}
+    if not row['installed']:
+        return row
+    home = Path.home()
+    xdg_config = Path(os.environ.get('XDG_CONFIG_HOME') or home / '.config')
+    scope = xdg_config / 'antigravity' / 'credential-user-scope'
+    file_creds = (home / '.gemini' / 'oauth_creds.json', home / '.gemini' / 'antigravity-cli' / 'antigravity-oauth-token')
+    settings_path = home / '.gemini' / 'antigravity-cli' / 'settings.json'
+    has_scope = scope.is_file() and scope.stat().st_size > 0
+    has_file_oauth = any(path.is_file() for path in file_creds)
+    api_key_mode = bool(os.environ.get('GEMINI_API_KEY')) and (not has_scope and not has_file_oauth)
+    if os.environ.get('GEMINI_API_KEY') and settings_path.is_file():
+        try:
+            api_key_mode = json.loads(settings_path.read_text()).get('modelProvider') == 'gemini'
+        except (OSError, ValueError, AttributeError):
+            pass
+    if has_scope or has_file_oauth:
+        row['signedIn'] = True
+        row['method'] = 'Google OAuth'
+    elif api_key_mode:
+        row['signedIn'] = True
+        row['method'] = 'Gemini API key'
+    else:
+        row['signedIn'] = False
+    return row
+
 def accounts():
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        rows = list(pool.map(lambda probe: probe(), (claude_account, codex_account)))
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        rows = list(pool.map(lambda probe: probe(), (claude_account, codex_account, agy_account)))
     return {'accounts': rows, 'default': default_agent() or '',
             'choices': [{'id': row['id'], 'name': row['name'], 'installed': row['installed']} for row in rows]}
 

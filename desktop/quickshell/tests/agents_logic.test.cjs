@@ -7,11 +7,12 @@ vm.runInContext(read('AgentsLogic.js').replace('.pragma library', ''), logic);
 
 const ready = {installed: true, signedIn: true};
 const absent = {installed: false, signedIn: false};
-const state = {default: 'claude', accounts: [{id: 'claude', ...ready}, {id: 'codex', ...absent}]};
+const state = {default: 'agy', accounts: [{id: 'agy', ...ready}, {id: 'claude', ...ready}, {id: 'codex', ...absent}]};
 const status = logic.readStatus(JSON.stringify(state));
-assert.equal(status.agent, 'claude');
+assert.equal(status.agent, 'agy');
 assert.equal(logic.accountStatus(status.accounts[0]), 'Signed in');
-assert.equal(logic.accountStatus(status.accounts[1]), 'Not installed');
+assert.equal(logic.accountStatus(status.accounts[1]), 'Signed in');
+assert.equal(logic.accountStatus(status.accounts[2]), 'Not installed');
 assert.equal(logic.readStatus('bad data'), null);
 assert.equal(logic.readStatus(JSON.stringify({...state, default: 'other'})), null);
 assert.equal(logic.readStatus(JSON.stringify({...state, accounts: [{id: 'claude', installed: true, signedIn: 1}]})), null);

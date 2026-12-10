@@ -23,7 +23,7 @@ ColumnLayout {
         if (!harnessRead.running) harnessRead.running = true
     }
     function login(id) {
-        if (id !== "claude" && id !== "codex") return
+        if (id !== "agy" && id !== "claude" && id !== "codex") return
         confirm = ""
         DesktopData.act("agent-login", [id])
     }
