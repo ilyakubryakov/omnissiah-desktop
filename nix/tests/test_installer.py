@@ -2,6 +2,7 @@ import copy
 import importlib.util
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -16,14 +17,12 @@ spec = importlib.util.spec_from_file_location('installer', ROOT / 'nix/installer
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 
-
 class NoAutomountChange:
     def __enter__(self):
         return self
 
     def __exit__(self, *args):
         return False
-
 
 REAL_INHIBIT = m.AutomountInhibit
 REAL_EDITOR_SCAN = m.running_partition_editors
@@ -35,7 +34,6 @@ ESP = m.ESP_TYPE
 LINUX = m.LINUX_TYPE
 MSDATA = 'ebd0a0a2-b9e5-4433-87c0-68b6b72699c7'
 
-
 def part(path, size, fstype='', label='', parttype=LINUX, uuid=None, mounted=False, parent='/dev/vda', esp=None):
     name = path.rsplit('/', 1)[1]
     result = {'path': path, 'number': int(name[-1]), 'parent': parent, 'start': 0,
@@ -46,7 +44,6 @@ def part(path, size, fstype='', label='', parttype=LINUX, uuid=None, mounted=Fal
         result['esp'] = esp
     return result
 
-
 def disk(path='/dev/vda', size=512 * GB, partitions=(), pttype='gpt', diskseq=7, mounted=False,
          model='Test Disk', serial='SN123', ro=False, wwn='', live=False, holders=()):
     parts = layout(list(partitions))
@@ -54,7 +51,6 @@ def disk(path='/dev/vda', size=512 * GB, partitions=(), pttype='gpt', diskseq=7,
             'ro': ro, 'pttype': pttype, 'fstype': '', 'mounted': mounted, 'holders': list(holders),
             'live': live, 'removable': False, 'usb': False, 'signatures': [], 'members': 1,
             'table': table_of(parts, size), 'partitions': parts}
-
 
 def layout(parts):
     cursor = 2048
@@ -65,15 +61,12 @@ def layout(parts):
         cursor += (-cursor) % 2048
     return parts
 
-
 def table_of(parts, size):
     return {'label': 'gpt', 'id': 'diskguid', 'first': 2048, 'last': size // 512 - 34,
             'extents': [{'start': item['start'], 'size': item['size'] // 512, 'uuid': item['partuuid'],
                          'type': item['parttype']} for item in parts]}
 
-
 GOOD_ESP = {'free': 90 * 10**6, 'dirs': ['boot', 'microsoft']}
-
 
 def windows_disk(**kwargs):
     return disk(partitions=[
@@ -83,19 +76,15 @@ def windows_disk(**kwargs):
         part('/dev/vda4', 100 * GB),
     ], **kwargs)
 
-
 def inventory(*disks):
     return {'uefi': True, 'boot_id': 'boot-1', 'live_uncertain': False, 'disks': list(disks)}
-
 
 def whole(**extra):
     return {'mode': 'whole', 'device': '/dev/vda', 'encrypt': False, **extra}
 
-
 def prepared(**extra):
     return {'mode': 'prepared', 'root_partition': '/dev/vda4', 'esp_partition': '/dev/vda1',
             'confirm_format_root': True, **extra}
-
 
 class WholeDiskPlan(unittest.TestCase):
     def test_plain(self):
@@ -170,7 +159,6 @@ class WholeDiskPlan(unittest.TestCase):
         inv = inventory(disk('/dev/vda'), disk('/dev/vdb', mounted=True), disk('/dev/vdc', size=8 * GB),
                         disk('/dev/vdd', live=True), disk('/dev/vde', partitions=[part('/dev/vde1', GB, 'LVM2_member')]))
         self.assertEqual(list(m.disk_choices(inv).values()), ['/dev/vda'])
-
 
 class PreparedPlan(unittest.TestCase):
     def test_small_esp(self):
@@ -271,7 +259,6 @@ class PreparedPlan(unittest.TestCase):
         self.assertEqual(m.root_candidates(inv), [])
         self.assertEqual(m.esp_candidates(inv), [])
 
-
 class DigestBinding(unittest.TestCase):
     def test_digest_is_stable_and_covers_identity(self):
         inv = inventory(windows_disk())
@@ -352,7 +339,6 @@ class DigestBinding(unittest.TestCase):
                 m.backend_apply('x.json', reviewed)
             execute.assert_not_called()
 
-
 class IdentityCheck(unittest.TestCase):
     def setUp(self):
         self.inv = inventory(windows_disk())
@@ -408,7 +394,6 @@ class IdentityCheck(unittest.TestCase):
         text = '; '.join(self.changed(lambda d: d['partitions'][3].update(partuuid='other')))
         self.assertIn('/dev/vda4', text)
         self.assertIn('partuuid', text)
-
 
 class PlanId(unittest.TestCase):
     def digest(self, answers=None, inv=None):
@@ -466,7 +451,6 @@ class PlanId(unittest.TestCase):
             with self.subTest(answers), self.assertRaises(m.PlanError):
                 m.build_plan(answers, inventory(windows_disk()))
 
-
 class Probes(unittest.TestCase):
     def test_unreadable_probes_are_refusals(self):
         for change in ({'holders': None}, {'signatures': ['unreadable']}):
@@ -495,7 +479,6 @@ class Probes(unittest.TestCase):
         e['partitions'][3]['ro'] = True
         with self.assertRaises(m.PlanError):
             m.build_plan(prepared(), inventory(e))
-
 
 class LiveMedium(unittest.TestCase):
     DATA = {'blockdevices': [
@@ -544,7 +527,6 @@ class LiveMedium(unittest.TestCase):
             self.assertEqual(m.medium_state()[1], 'ram_unresolved')
             run.return_value.stdout = 'tmpfs'
             self.assertEqual(m.medium_state()[1], 'ram_unresolved')
-
 
 class Geometry(unittest.TestCase):
     def table(self, d, **change):
@@ -614,7 +596,6 @@ class Geometry(unittest.TestCase):
             self.assertEqual(m.btrfs_members('/dev/x'), 2)
             run.return_value.stdout = ''
             self.assertIsNone(m.btrfs_members('/dev/x'))
-
 
 class Ancestry(unittest.TestCase):
     def build(self, root):
@@ -707,7 +688,6 @@ class Ancestry(unittest.TestCase):
         with patch.object(Path, 'read_text', return_value='quiet'), patch.object(m, 'boot_sources', return_value=([], [], False)):
             self.assertEqual(m.medium_state(), (set(), 'boot_unresolved', []))
 
-
 class Confirmations(unittest.TestCase):
     def test_unresolved_copy_to_ram_needs_the_serial_tail(self):
         inv = inventory(disk(serial='SN1234567'))
@@ -799,7 +779,6 @@ class Confirmations(unittest.TestCase):
             with self.assertRaises(m.PlanError):
                 m.execute(plan, answers)
 
-
 class InstallRecord(unittest.TestCase):
     def sess(self, folder):
         sess = m.Session(Path(folder), False)
@@ -859,7 +838,6 @@ class InstallRecord(unittest.TestCase):
             with self.assertRaises(m.PlanError) as caught:
                 m.repair_boot(good)
         self.assertIn('already mounted', str(caught.exception))
-
 
 class DescriptorBinding(unittest.TestCase):
     def setUp(self):
@@ -945,9 +923,7 @@ class DescriptorBinding(unittest.TestCase):
         with self.assertRaises(OSError):
             os.open('/dev/disk/by-diskseq/99999999', os.O_RDWR)
 
-
 ESP_TYPE_UPPER = m.ESP_TYPE.upper()
-
 
 class FakeWork:
     def __enter__(self):
@@ -955,7 +931,6 @@ class FakeWork:
 
     def __exit__(self, *args):
         return False
-
 
 class FakeAnchor:
     def __init__(self, fd=3, fail=None):
@@ -965,7 +940,6 @@ class FakeAnchor:
         self.checks += 1
         if self.fail and self.checks >= self.fail:
             raise m.DeviceGone('gone')
-
 
 class StageGuards(unittest.TestCase):
     def sess(self):
@@ -1264,10 +1238,8 @@ class StageGuards(unittest.TestCase):
             self.assertEqual(m.mount_facts('/run/t/nix'), {'id': '36', 'root': '/@nix', 'devt': (8, 2)})
             self.assertIsNone(m.mount_facts('/run/other'))
 
-
 def errno_busy():
     return 16
-
 
 class BootloaderRecovery(unittest.TestCase):
     def make(self):
@@ -1341,7 +1313,6 @@ class BootloaderRecovery(unittest.TestCase):
             m.main()
         repair.assert_called_once_with(good)
 
-
 class Inventory(unittest.TestCase):
     def test_lsblk_conversion(self):
         data = {'blockdevices': [
@@ -1380,7 +1351,6 @@ class Inventory(unittest.TestCase):
                                           {'path': '/dev/sda2', 'size': '1', 'type': 'part', 'mountpoints': [None],
                                            'label': 'oninix-27.05-x86_64', 'fstype': 'vfat'}]}]}
         self.assertTrue(m.inventory_from_lsblk(labelled)[0]['live'])
-
 
 class Settings(unittest.TestCase):
     ANSWERS = {'device': '/dev/vda', 'encrypt': False, 'fullname': 'Demo "Quoted" User', 'user': 'demo',
@@ -1447,7 +1417,6 @@ class Settings(unittest.TestCase):
         with self.assertRaises(m.PlanError):
             m.strip_swap('swapDevices = [ ]; swapDevices = [ ];')
 
-
 class Validation(unittest.TestCase):
     GOOD = dict(Settings.ANSWERS, mode='whole', timezone='UTC', layout='us')
 
@@ -1481,7 +1450,6 @@ class Validation(unittest.TestCase):
                 self.check(password=value)
         with self.assertRaises(m.PlanError):
             self.check(encrypt=True, luks='x\ny12')
-
 
 class Backend(unittest.TestCase):
     def setUp(self):
@@ -1592,7 +1560,6 @@ class Backend(unittest.TestCase):
         with patch.object(m, 'read_inventory', return_value=inventory(disk())), patch.object(m, 'detect_gpu', return_value='none'), \
                 patch.object(m, 'detect_laptop', return_value=False), patch.object(m, 'detect_virt', return_value='kvm'):
             self.assertEqual(json.loads(json.dumps(m.full_inventory()))['gpu'], 'none')
-
 
 class WriterReservation(unittest.TestCase):
     def test_no_signature_may_be_present_before_a_formatter(self):
@@ -1740,7 +1707,6 @@ class WriterReservation(unittest.TestCase):
         for answers, inv in ((whole(), inventory(disk())), (prepared(), inventory(windows_disk()))):
             plan = m.build_plan(answers, inv)
             self.assertTrue(any('unplugged or replaced' in note for note in plan['notes']))
-
 
 class RoundFour(unittest.TestCase):
     def test_whole_device_btrfs_member_is_refused(self):
@@ -1918,7 +1884,6 @@ class RoundFour(unittest.TestCase):
                                    lambda: events.append('consume'))
         self.assertEqual(events, ['guard', 'claim', 'consume', 'sfdisk'])
 
-
 class IntegrationFixes(unittest.TestCase):
     def test_member_count_is_part_of_the_identity(self):
         d = disk(partitions=[part('/dev/vda1', 100 * GB, 'btrfs', uuid='solo')])
@@ -2062,6 +2027,48 @@ class IntegrationFixes(unittest.TestCase):
         self.assertIn('ambiguous', str(caught.exception))
         self.assertEqual([call[0] for call in calls], ['mount', 'umount'])
 
+    def test_write_applied_matches_oninix_system_current_state(self):
+        repo = Path(__file__).resolve().parents[2]
+        sys.path.insert(0, str(repo / 'desktop/lib'))
+        try:
+            import oninix_system
+        finally:
+            sys.path.pop(0)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            etc = root / 'etc/nixos'
+            etc.mkdir(parents=True)
+            (etc / 'flake.nix').write_text('{}\n')
+            (etc / 'settings.nix').write_text('{ oninix.enable = true; }\n')
+            (etc / 'empty-dir').mkdir()
+            (etc / 'result').symlink_to('/nix/store/ignored')
+            store_target = '/nix/store/0123456789abcdef0123456789abcdef-nixos-system-oninix-26.11'
+            profiles = root / 'nix/var/nix/profiles'
+            profiles.mkdir(parents=True)
+            (profiles / 'system-1-link').symlink_to(store_target)
+            (profiles / 'system').symlink_to('system-1-link')
+            self.assertTrue(m.write_applied(root, etc))
+            applied = root / 'var/lib/oninix/applied.json'
+            self.assertTrue(applied.is_file())
+            self.assertEqual(stat.S_IMODE(applied.stat().st_mode), 0o644)
+            data = json.loads(applied.read_text())
+            self.assertEqual(data['target'], store_target)
+            self.assertEqual(data['tree'], oninix_system.tree_digest(etc))
+            fake_link = root / 'current'
+            fake_link.symlink_to(store_target)
+            with patch.object(oninix_system, 'STATE_DIR', root / 'var/lib/oninix'), \
+                    patch.object(oninix_system, 'CURRENT', fake_link), \
+                    patch.object(oninix_system, 'PROFILE', fake_link):
+                self.assertEqual(oninix_system.configuration_state(etc), 'same')
+
+    def test_write_applied_returns_false_without_profile_link(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            etc = root / 'etc/nixos'
+            etc.mkdir(parents=True)
+            (etc / 'flake.nix').write_text('{}\n')
+            self.assertFalse(m.write_applied(root, etc))
+            self.assertFalse((root / 'var/lib/oninix/applied.json').exists())
 
 if __name__ == '__main__':
     unittest.main()

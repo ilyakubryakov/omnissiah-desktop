@@ -1,0 +1,238 @@
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+DESKTOP = ROOT / 'desktop'
+sys.path.insert(0, str(DESKTOP / 'lib'))
+
+import oninix_notifications as notes
+import oninix_notify as notify
+import oninix_shell as shell
+import oninix_store as store_mod
+import oninix_wallpaper as wallpaper
+from oninix_livewall import frames as livewall_frames
+
+def load_bin(name):
+    loader = importlib.machinery.SourceFileLoader(name.replace('-', '_'), str(DESKTOP / 'bin' / name))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+store_cli = load_bin('oninix-store')
+
+class StoreAndNotifyTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.state = Path(self.tmp.name) / 'state'
+        self.runtime = Path(self.tmp.name) / 'runtime'
+        self.state.mkdir()
+        self.runtime.mkdir()
+        self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(self.state), XDG_RUNTIME_DIR=str(self.runtime)))
+
+    def test_store_lifecycle_history_unread_and_cursors(self):
+        db_path = store_mod.default_path()
+        store = store_mod.Store(db_path, check=True)
+        self.addCleanup(store.close)
+        epoch = store.begin_epoch('boot1:100:42', [])
+        first = store.arrive(epoch, 1, {'app_name': 'Mail', 'summary': 'Hello', 'body': 'Body 1', 'urgency': 'normal', 'actions': {'default': 'Open'}}, 'normal')
+        second = store.arrive(epoch, 2, {'app_name': 'Chat', 'summary': 'Ping', 'body': 'Body 2', 'urgency': 'normal', 'actions': {}}, 'quiet')
+        self.assertEqual(first['wire'], 1)
+        self.assertEqual(second['tier'], 'quiet')
+        self.assertEqual(len(store.open_rows(epoch)), 2)
+
+        store.close_notification(epoch, 1, 'dismissed')
+        hist = store.history()
+        self.assertEqual([r['wire'] for r in hist], [1])
+        restored = store.last_closed([])
+        self.assertEqual(restored['wire'], 1)
+
+        store.mark_seen()
+        self.assertTrue(store.get(first['row'])['seen'])
+
+        events = store.events('demo-consumer', limit=20)
+        self.assertGreaterEqual(len(events), 2)
+        last_id = events[-1]['event']
+        store.commit('demo-consumer', last_id)
+        self.assertEqual(store.events('demo-consumer', limit=20), [])
+
+        first_reply = store.apply_once(epoch, 'op-1', 'hide', lambda: {'done': True})
+        second_reply = store.apply_once(epoch, 'op-1', 'hide', lambda: {'done': False})
+        self.assertEqual(first_reply, {'done': True})
+        self.assertEqual(second_reply, {'done': True})
+
+    def test_store_check_reports_missing_ok_and_damaged(self):
+        out = io.StringIO()
+        with patch('sys.stdout', out):
+            self.assertEqual(store_cli.check(), 1)
+        self.assertEqual(out.getvalue().strip(), 'missing')
+
+        db_path = store_mod.default_path()
+        store = store_mod.Store(db_path, check=True)
+        store.close()
+        out = io.StringIO()
+        with patch('sys.stdout', out):
+            self.assertEqual(store_cli.check(), 0)
+        self.assertEqual(out.getvalue().strip(), 'ok')
+
+        db_path.write_bytes(b'not a sqlite database at all')
+        out = io.StringIO()
+        with patch('sys.stdout', out):
+            self.assertEqual(store_cli.check(), 1)
+        self.assertEqual(out.getvalue().strip(), 'damaged')
+
+    def test_notify_modes_and_event_matching(self):
+        store = store_mod.Store(store_mod.default_path(), check=True)
+        store.close()
+        with patch.object(notify, 'tell', return_value=True):
+            self.assertEqual(notify.modes(), ['default'])
+            notify.set_mode('do-not-disturb', True)
+            self.assertIn('do-not-disturb', notify.modes())
+            notify.set_mode('gaming', True)
+            self.assertEqual(sorted(notify.modes()), ['default', 'do-not-disturb', 'gaming'])
+            notify.set_mode('do-not-disturb', None)
+            self.assertEqual(sorted(notify.modes()), ['default', 'gaming'])
+
+        self.assertTrue(notify.valid_reference('42'))
+        self.assertTrue(notify.valid_reference(':1.42/7'))
+        self.assertTrue(notify.valid_reference('r99'))
+        self.assertFalse(notify.valid_reference('../bad'))
+
+        invoked = {'type': 'signal', 'sender': ':1.9', 'interface': notify.NOTIFY_BUS, 'path': notify.NOTIFY_PATH,
+                   'member': 'ActionInvoked', 'payload': {'data': [7, 'default']}}
+        self.assertEqual(notify._event(invoked, ':1.9', 7, {'default': 'Open'}), (True, 'default'))
+        closed = {'type': 'signal', 'sender': ':1.9', 'interface': notify.NOTIFY_BUS, 'path': notify.NOTIFY_PATH,
+                  'member': 'NotificationClosed', 'payload': {'data': [7, 2]}}
+        self.assertEqual(notify._event(closed, ':1.9', 7, {'default': 'Open'}), (True, None))
+        owner_gone = {'type': 'signal', 'sender': notify.BUS_DAEMON, 'interface': notify.BUS_DAEMON,
+                      'member': 'NameOwnerChanged', 'payload': {'data': [notify.NOTIFY_BUS, ':1.9', ':1.10']}}
+        self.assertEqual(notify._event(owner_gone, ':1.9', 7, {'default': 'Open'}), (True, None))
+
+    def test_notify_cli_history_and_default_ipc(self):
+        self.assertEqual(notify.ipc_command(), ['oninix-shell', 'ipc', 'call', 'notify'])
+        store = store_mod.Store(store_mod.default_path(), check=True)
+        epoch = store.begin_epoch('boot2:200:11', [])
+        store.arrive(epoch, 5, {'app_name': 'App', 'summary': 'Title', 'body': 'Hello', 'urgency': 'normal'}, 'normal')
+        store.close_notification(epoch, 5, 'expired')
+        store.close()
+        out = io.StringIO()
+        notify.run(['history', '-j'], out=out)
+        rows = json.loads(out.getvalue())
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['id'], 5)
+        self.assertEqual(notes.load_rules(), [])
+
+    def test_monitor_skips_transient_notifications(self):
+        written, fed = [], []
+        mon = notes.Monitor(written.append, fed.append)
+        mon.feed({
+            'type': 'method_call', 'member': 'Notify', 'sender': ':1.5', 'cookie': 9,
+            'payload': {'data': ['Auth', 0, '', 'Code', 'Secret 123456', [], {'transient': {'data': True}}]},
+        })
+        mon.feed({
+            'type': 'method_return', 'destination': ':1.5', 'reply_cookie': 9, 'sender': ':1.1',
+            'payload': {'data': [77]},
+        })
+        self.assertEqual(written, [])
+        self.assertEqual(fed, [])
+
+class WallpaperAndLivewallTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.runtime = Path(self.tmp.name) / 'runtime'
+        self.home = Path(self.tmp.name) / 'home'
+        self.runtime.mkdir()
+        self.home.mkdir()
+        self.enterContext(patch.dict(os.environ, XDG_RUNTIME_DIR=str(self.runtime), HOME=str(self.home)))
+
+    def test_wallpaper_default_output_override_and_clear(self):
+        img_a = self.home / 'a.png'
+        img_b = self.home / 'b.png'
+        img_a.write_bytes(b'a')
+        img_b.write_bytes(b'b')
+        wallpaper.set(img_a)
+        self.assertEqual(wallpaper.shown(), str(img_a))
+        self.assertEqual(wallpaper.shown('DP-1'), str(img_a))
+        self.assertTrue(livewall_frames.show_image('DP-1', str(img_b)))
+        self.assertEqual(livewall_frames.image_shown('DP-1'), str(img_b))
+        self.assertEqual(wallpaper.shown('DP-2'), str(img_a))
+
+        livewall_frames.forget_image('DP-1', str(img_a))
+        self.assertEqual(wallpaper.shown('DP-1'), str(img_b))
+        livewall_frames.forget_image('DP-1', str(img_b))
+        self.assertEqual(wallpaper.shown('DP-1'), str(img_a))
+
+        with self.assertRaises(ValueError):
+            wallpaper.set('relative/path.png')
+        with self.assertRaises(ValueError):
+            wallpaper.set('/bad\0path.png')
+
+    def test_wallpaper_apply_updates_lock_symlink_and_surface_stamp(self):
+        img = self.home / 'wall.png'
+        img.write_bytes(b'png')
+        wallpaper.apply(str(img))
+        self.assertEqual(wallpaper.shown(), str(img))
+        self.assertEqual((self.home / '.cache/hyprlock-wall').resolve(), img.resolve())
+
+        marker = wallpaper.surface_marker('DP-1')
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
+        os.utime(marker, (1000.0, 1000.0))
+        self.assertEqual(wallpaper.surface_stamp('DP-1'), 1000.0)
+        self.assertTrue(livewall_frames.surface_recreated('DP-1', 900.0))
+        self.assertFalse(livewall_frames.surface_recreated('DP-1', 1100.0))
+
+class PanelRestartAndAiChipTests(unittest.TestCase):
+    def test_panel_restart_help_and_fallback(self):
+        script = str(DESKTOP / 'bin/oninix-panel-restart')
+        res = subprocess.run(['bash', script, '--help'], capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0)
+        self.assertIn('oninix-panel.service', res.stdout)
+
+        bad = subprocess.run(['bash', script, 'extra'], capture_output=True, text=True, check=False)
+        self.assertEqual(bad.returncode, 2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stub_dir = Path(tmp) / 'bin'
+            stub_dir.mkdir()
+            log = Path(tmp) / 'calls'
+            systemctl = stub_dir / 'systemctl'
+            systemctl.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{log}"\n')
+            systemctl.chmod(0o755)
+            env = {'PATH': f'{stub_dir}:{os.environ.get("PATH", "")}', 'HOME': tmp, 'XDG_RUNTIME_DIR': tmp}
+            done = subprocess.run(['bash', script], env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(done.returncode, 0)
+            self.assertEqual(log.read_text().strip(), '--user restart oninix-panel.service')
+
+    def test_ai_chip_preferences_pinning_and_migration(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, XDG_STATE_HOME=tmp):
+            prefs = shell.preferences()
+            self.assertEqual(prefs['aiChip'], {'pinned': [], 'window': 'max'})
+            res = shell.dispatch(['ai-chip-pin', json.dumps({'id': 'google', 'enabled': True})])
+            self.assertEqual(res['prefs']['aiChip']['pinned'], ['google'])
+            res = shell.dispatch(['ai-chip-pin', json.dumps({'id': 'codex', 'enabled': True})])
+            self.assertEqual(res['prefs']['aiChip']['pinned'], ['codex', 'google'])
+            res = shell.dispatch(['ai-chip', json.dumps({'window': 'short'})])
+            self.assertEqual(res['prefs']['aiChip']['window'], 'short')
+            with self.assertRaises(ValueError):
+                shell.dispatch(['ai-chip', json.dumps({'window': 'invalid'})])
+
+            config_file = Path(tmp) / 'theme/control-center.json'
+            data = json.loads(config_file.read_text())
+            data['aiChip'] = {'pinned': 'claude', 'window': 'long'}
+            config_file.write_text(json.dumps(data))
+            self.assertEqual(shell.preferences()['aiChip'], {'pinned': ['claude'], 'window': 'long'})
+
+if __name__ == '__main__':
+    unittest.main()

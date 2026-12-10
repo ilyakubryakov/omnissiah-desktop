@@ -68,12 +68,38 @@ REMOTE
 }
 
 verify() {
-  local file want
+  local file want sums code got
   file=$(name)
+  if [[ ! -r $out/SHA256SUMS ]]; then
+    echo "verify failed: local checksum file $out/SHA256SUMS is missing" >&2
+    exit 1
+  fi
   want=$(cut -d' ' -f1 "$out/SHA256SUMS")
-  curl -fsS "$site/SHA256SUMS" | grep -F "$want  $file"
-  [[ $(curl -fsS -o /dev/null -w '%{http_code}' -r 0-1048575 "$site/$file") == 206 ]]
-  [[ $(curl -fsSL "$site/oninix-latest-x86_64.iso" | sha256sum | cut -d' ' -f1) == "$want" ]]
+  if [[ -z $want ]]; then
+    echo "verify failed: $out/SHA256SUMS does not contain a SHA-256 hash" >&2
+    exit 1
+  fi
+  if ! sums=$(curl -fsS "$site/SHA256SUMS"); then
+    echo "verify failed: could not download $site/SHA256SUMS" >&2
+    exit 1
+  fi
+  if ! grep -Fq "$want  $file" <<<"$sums"; then
+    echo "verify failed: $site/SHA256SUMS does not list '$want  $file'" >&2
+    exit 1
+  fi
+  code=$(curl -sS -o /dev/null -w '%{http_code}' -r 0-1048575 "$site/$file" || true)
+  if [[ $code != 206 ]]; then
+    echo "verify failed: range request for $site/$file returned HTTP ${code:-error} (expected 206)" >&2
+    exit 1
+  fi
+  if ! got=$(curl -fsSL "$site/oninix-latest-x86_64.iso" | sha256sum | cut -d' ' -f1); then
+    echo "verify failed: could not download $site/oninix-latest-x86_64.iso" >&2
+    exit 1
+  fi
+  if [[ $got != "$want" ]]; then
+    echo "verify failed: $site/oninix-latest-x86_64.iso SHA-256 mismatch (got $got, expected $want)" >&2
+    exit 1
+  fi
   echo "$site/$file matches $want"
 }
 

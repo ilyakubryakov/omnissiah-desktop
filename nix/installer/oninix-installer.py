@@ -1808,6 +1808,85 @@ def write_record(sess):
         json.dump(sess.identity(), handle)
     os.chmod(path, 0o600)
 
+APPLIED_RECORD = 'var/lib/oninix/applied.json'
+STORE_NAME = re.compile(r'[A-Za-z0-9+._?=-]{1,200}')
+
+def resolve_installed_toplevel(target):
+    current = target / 'nix/var/nix/profiles/system'
+    for _ in range(8):
+        try:
+            raw = os.readlink(current)
+        except OSError:
+            return None
+        if raw.startswith('/nix/store/'):
+            normalized = Path(os.path.normpath(raw))
+            if normalized.parent == Path('/nix/store') and STORE_NAME.fullmatch(normalized.name):
+                return str(normalized)
+            return None
+        current = (target / raw.lstrip('/')) if raw.startswith('/') else (current.parent / raw)
+    return None
+
+def flake_tree_digest(etc):
+    entries = []
+    def walk(folder, prefix):
+        for entry in sorted(os.scandir(folder), key=lambda item: item.name):
+            name = entry.name
+            if not prefix and (name == '.git' or (name == 'result' and entry.is_symlink())):
+                continue
+            relative = prefix + name
+            if entry.is_dir(follow_symlinks=False):
+                before = len(entries)
+                if not walk(Path(entry.path), relative + '/'):
+                    return False
+                if len(entries) == before:
+                    entries.append((relative + '/', False, b''))
+            elif entry.is_file(follow_symlinks=False):
+                info = entry.stat(follow_symlinks=False)
+                entries.append((relative, bool(info.st_mode & 0o111), Path(entry.path).read_bytes()))
+            else:
+                return False
+        return True
+    try:
+        if not walk(etc, ''):
+            return None
+    except OSError:
+        return None
+    digest = hashlib.sha256()
+    for relative, executable, data in sorted(entries):
+        file_hash = hashlib.sha256(data).hexdigest()
+        digest.update(f'{relative}\0{int(executable)}\0{file_hash}\0'.encode())
+    return digest.hexdigest()
+
+def write_applied(target, etc):
+    toplevel = resolve_installed_toplevel(target)
+    tree = flake_tree_digest(etc)
+    if not toplevel or not tree:
+        return False
+    path = target / APPLIED_RECORD
+    make_public_dirs(path.parent, target)
+    os.chmod(path.parent, 0o755)
+    temp = path.parent / f'.applied.{secrets.token_hex(4)}.tmp'
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    try:
+        with os.fdopen(fd, 'w') as handle:
+            json.dump({'target': toplevel, 'tree': tree}, handle)
+            os.fchmod(handle.fileno(), 0o644)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, path)
+    except BaseException:
+        try:
+            temp.unlink()
+        except OSError:
+            pass
+        raise
+    dir_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+    return True
+
 def verify_session_mounts(sess):
     expected = [(sess.target, '/@', sess.root_devt), (sess.target / 'nix', '/@nix', sess.root_devt),
                 (sess.target / sess.esp_mount.lstrip('/'), '/', sess.esp_devt)]
@@ -1981,6 +2060,11 @@ def install_to(plan, answers, work, sess, guard, consume=lambda: None):
     progress('Writing the boot loader and registering it with the firmware')
     sess.stage = 'writing the boot loader'
     run_bootloader(sess)
+    try:
+        write_applied(target, etc)
+    except OSError as error:
+        print(f'Warning: could not record applied system marker ({error}); updates will check after one rebuild.',
+              file=sys.stderr)
 
 def release_target(sess):
     if subprocess.run(['mountpoint', '-q', str(sess.target)]).returncode == 0:

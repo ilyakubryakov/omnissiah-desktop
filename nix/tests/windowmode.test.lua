@@ -153,6 +153,24 @@ calls = {}
 M.float_window("address:0xd3")
 assert(steamtab.at.y == 32 + 10 + 30 + 18, "room for a bar when any tab wears one")
 
+local prev_get_config = fake.get_config
+fake.get_config = function(key)
+    return ({
+        ["group.groupbar.height"] = 24,
+        ["group.groupbar.gaps_out"] = 4,
+        ["group.groupbar.keep_upper_gap"] = true,
+    })[key]
+end
+local pill1 = win("0xd5", "steam", { x = 0, y = 32 }, { x = 2048, y = 1664 })
+local pill2 = win("0xd6", "steam", { x = 0, y = 32 }, { x = 2048, y = 1664 })
+pill1.group = { members = { pill1, pill2 } }
+pill2.group = pill1.group
+windows = { pill1, pill2 }
+calls = {}
+M.float_window("address:0xd5")
+fake.get_config = prev_get_config
+assert(pill1.at.y == 32 + 10 + 24 + 8, "groupbar gaps_out is included in floating top room")
+
 local tab1 = win("0xe", "kitty", { x = 0, y = 32 }, { x = 2048, y = 1664 })
 local tab2 = win("0xf", "kitty", { x = 0, y = 32 }, { x = 2048, y = 1664 })
 tab1.group = { members = { tab1, tab2 } }

@@ -17,11 +17,13 @@ from oninix_livewall import renderer as wall_renderer
 from oninix_livewall import session as wall_session
 from oninix_livewall import state as wall_state
 from oninix_livewall import status as wall_status
+import oninix_wallpaper
 
 class FakeRenderer:
     instances = []
     fail_start = False
     pause_ok = True
+    clock = staticmethod(lambda: 0.0)
 
     def __init__(self, item, output, placement=None, properties=(), frame=None):
         self.item, self.output = item, output
@@ -32,6 +34,7 @@ class FakeRenderer:
         self.unloaded = False
         self.frame = frame
         self.started_at, self.ran, self.settled = 0.0, 0.0, False
+        self.surface_at = 0.0
         self.paused_at = 0.0
         self.frame_play = 0.0
         self.proc = type('P', (), {'pid': 4242})()
@@ -49,6 +52,7 @@ class FakeRenderer:
         self.waiting_vram = False
         self.running = True
         self.started_at, self.ran, self.settled = time.monotonic(), 0.0, False
+        self.surface_at = FakeRenderer.clock()
 
     def alive(self):
         return self.running or self.unloaded
@@ -95,6 +99,9 @@ class Daemon(unittest.TestCase):
         self.game, self.reason, self.stamp, self.mapped = False, '', 1.0, True
         self.wallpapers = []
         self.shown = None
+        self.surface = None
+        self.now = 0
+        FakeRenderer.clock = staticmethod(lambda: self.now)
         self.statuses = []
         self.still = Path(tmp.name) / 'still.png'
         self.gpu_free = None
@@ -102,7 +109,7 @@ class Daemon(unittest.TestCase):
         wall_daemon.STILL_FAILED.clear()
         wall_daemon.CURRENT_RENDERER[0] = None
 
-        def set_hyprpaper(output, path):
+        def show_image(output, path):
             if not path:
                 return False
             self.wallpapers.append(str(path))
@@ -119,9 +126,12 @@ class Daemon(unittest.TestCase):
             patch.object(wall_library, 'find_item', side_effect=lambda i: dict(ITEM) if i == '7' else None),
             patch.object(wall_session, 'game_mode', side_effect=lambda: self.game),
             patch.object(wall_renderer, 'Renderer', FakeRenderer),
-            patch.object(wall_frames, 'set_hyprpaper', side_effect=set_hyprpaper),
+            patch.object(wall_frames, 'show_image', side_effect=show_image),
+            patch.object(wall_frames, 'surface_recreated',
+                         side_effect=lambda output, since: self.surface is not None and self.surface > since),
+            patch.object(wall_frames, 'forget_image'),
             patch.object(wall_state, 'CACHE', Path(tmp.name) / 'cache'),
-            patch.object(wall_frames, 'hyprpaper_shows', side_effect=lambda output: self.shown),
+            patch.object(wall_frames, 'image_shown', side_effect=lambda output: self.shown),
             patch.object(wall_frames, 'static_wallpaper', return_value='/static.png'),
             patch.object(wall_frames, 'still_frame', side_effect=lambda *a: self.still),
             patch.object(wall_session, 'pause_reason', side_effect=lambda *a: self.reason),
@@ -182,6 +192,50 @@ class Daemon(unittest.TestCase):
         self.assertTrue(FakeRenderer.instances[0].stopped)
         self.assertEqual(self.wallpapers, [str(self.still), '/static.png'])
 
+    def test_sigterm_releases_the_live_underlay_without_touching_other_outputs(self):
+        callbacks = {}
+        loop = wall_daemon._daemon_loop
+
+        def terminate_after_a_tick(*, underlays):
+            self.schedule = {}
+            loop(ticks=1, underlays=underlays)
+            self.assertEqual(oninix_wallpaper.shown('DP-3'), str(self.still))
+            callbacks[wall_daemon.signal.SIGTERM]()
+
+        with patch.dict('os.environ', XDG_RUNTIME_DIR=str(self.still.parent)), \
+                patch.object(wall_frames, 'show_image', wraps=lambda output, path: oninix_wallpaper.set(path, output) is None), \
+                patch.object(wall_frames, 'forget_image', side_effect=oninix_wallpaper.clear), \
+                patch.object(wall_daemon, '_daemon_loop', side_effect=terminate_after_a_tick), \
+                patch.object(wall_daemon.signal, 'signal', side_effect=callbacks.__setitem__):
+            oninix_wallpaper.set('/default.png')
+            oninix_wallpaper.set('/other.png', 'DP-4')
+            with self.assertRaises(SystemExit) as stopped:
+                wall_daemon.daemon()
+            self.assertEqual(stopped.exception.code, 0)
+            oninix_wallpaper.set('/next.png')
+            self.assertEqual(oninix_wallpaper.shown('DP-3'), '/next.png')
+            self.assertEqual(oninix_wallpaper.shown('DP-4'), '/other.png')
+            self.assertTrue(FakeRenderer.instances[0].stopped)
+
+    def test_sigterm_while_publishing_the_underlay_still_releases_it(self):
+        callbacks = {}
+        loop = wall_daemon._daemon_loop
+        self.schedule = {}
+
+        def terminate_after_writing(output, path):
+            oninix_wallpaper.set(path, output)
+            callbacks[wall_daemon.signal.SIGTERM]()
+
+        with patch.dict('os.environ', XDG_RUNTIME_DIR=str(self.still.parent)), \
+                patch.object(wall_frames, 'show_image', side_effect=terminate_after_writing), \
+                patch.object(wall_frames, 'forget_image', side_effect=oninix_wallpaper.clear), \
+                patch.object(wall_daemon, '_daemon_loop', side_effect=lambda **kw: loop(ticks=1, **kw)), \
+                patch.object(wall_daemon.signal, 'signal', side_effect=callbacks.__setitem__):
+            oninix_wallpaper.set('/default.png')
+            with self.assertRaises(SystemExit):
+                wall_daemon.daemon()
+            self.assertEqual(oninix_wallpaper.shown('DP-3'), '/default.png')
+
     def test_game_mode_unloads_and_keeps_the_still(self):
         self.drive(2, {2: [lambda: setattr(self, 'game', True)]})
         self.assertTrue(FakeRenderer.instances[0].stopped)
@@ -189,10 +243,10 @@ class Daemon(unittest.TestCase):
         self.assertNotIn('/static.png', self.wallpapers)
         self.assertEqual(self.statuses[-1], {'state': 'unloaded', 'reason': 'game', 'error': '', 'output': 'DP-3'})
 
-    def test_game_mode_scene_still_reaches_hyprpaper_only_after_the_renderer_stops(self):
+    def test_game_mode_scene_still_is_shown_only_after_the_renderer_stops(self):
         frame = Path('/cache/frame.png')
         order = []
-        original = wall_frames.set_hyprpaper.side_effect
+        original = wall_frames.show_image.side_effect
         def record(output, path):
             renderer = FakeRenderer.instances[-1] if FakeRenderer.instances else None
             order.append((str(path), bool(renderer and renderer.running)))
@@ -201,7 +255,7 @@ class Daemon(unittest.TestCase):
         with patch.object(wall_library, 'find_item', side_effect=lambda i: dict(scene) if i == '7' else None), \
                 patch.object(wall_frames, 'frame_path', return_value=frame), \
                 patch.object(wall_frames, 'frame_ready', side_effect=lambda path: self.game), \
-                patch.object(wall_frames, 'set_hyprpaper', side_effect=record):
+                patch.object(wall_frames, 'show_image', side_effect=record):
             self.drive(2, {2: [lambda: setattr(self, 'game', True)]})
         self.assertTrue(FakeRenderer.instances[0].stopped)
         self.assertIn((str(frame), False), order)
@@ -494,13 +548,42 @@ class Daemon(unittest.TestCase):
         self.assertEqual(self.statuses[-1]['state'], 'paused')
         self.assertEqual(FakeRenderer.instances[0].pauses[-1], True)
 
-    def test_theme_replacing_the_underlay_is_noticed(self):
-        self.drive(2, {2: [lambda: setattr(self, 'shown', '/theme-wallpaper.png'), self.event]})
-        self.assertEqual(self.wallpapers, [str(self.still), str(self.still)])
+    def test_theme_changing_the_default_leaves_the_renderer_alone(self):
+        self.drive(3, {2: [self.event]})
+        self.assertEqual(self.wallpapers, [str(self.still)])
+        self.assertEqual(len(FakeRenderer.instances), 1)
+        self.assertTrue(FakeRenderer.instances[0].running)
+
+    def test_another_image_on_the_output_is_put_back_at_the_next_start(self):
+        self.drive(3, {2: [lambda: setattr(self, 'shown', '/other.png'), self.event]})
+        self.assertEqual(self.wallpapers, [str(self.still)])
+        self.assertEqual(len(FakeRenderer.instances), 1)
+
+    def test_recreated_wallpaper_surface_restarts_the_renderer_on_top(self):
+        self.drive(4, {2: [lambda: setattr(self, 'surface', self.now)]})
+        self.assertEqual(len(FakeRenderer.instances), 2)
         self.assertTrue(FakeRenderer.instances[0].stopped)
         self.assertTrue(FakeRenderer.instances[1].running)
+        self.assertEqual(self.wallpapers, [str(self.still)])
 
-    def test_hyprpaper_is_never_changed_under_a_running_renderer(self):
+    def test_recreated_wallpaper_waits_for_the_display_to_wake(self):
+        starts_while_off = []
+        self.drive(9, {
+            2: [lambda: setattr(self, 'reason', 'dpms'), self.event],
+            3: [lambda: setattr(self, 'surface', self.now)],
+            6: [lambda: starts_while_off.append(len(FakeRenderer.instances))],
+            7: [lambda: setattr(self, 'reason', ''), self.event],
+        })
+        self.assertEqual(starts_while_off, [1])
+        self.assertEqual(len(FakeRenderer.instances), 2)
+        self.assertTrue(FakeRenderer.instances[1].running)
+
+    def test_recreated_surface_does_not_start_an_unloaded_renderer(self):
+        self.drive(4, {2: [lambda: setattr(self, 'game', True)], 3: [lambda: setattr(self, 'surface', self.now)]})
+        self.assertEqual(len(FakeRenderer.instances), 1)
+        self.assertEqual(self.statuses[-1]['state'], 'unloaded')
+
+    def test_underlay_is_never_changed_under_a_running_renderer(self):
         scene = dict(ITEM, type='scene', file='')
         ready = {'now': False}
         with patch.object(wall_library, 'find_item', side_effect=lambda i: dict(scene)), \
@@ -511,7 +594,7 @@ class Daemon(unittest.TestCase):
         self.assertEqual(len(FakeRenderer.instances), 1)
 
     def test_underlay_that_cannot_be_set_does_not_loop_restarts(self):
-        with patch.object(wall_frames, 'set_hyprpaper', return_value=False):
+        with patch.object(wall_frames, 'show_image', return_value=False):
             self.drive(5, {3: [self.event]})
         self.assertEqual(len(FakeRenderer.instances), 1)
 

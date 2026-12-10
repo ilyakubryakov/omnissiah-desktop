@@ -90,11 +90,10 @@ class GameModeTests(unittest.TestCase):
 
     def test_call_offer_rechecks_session_and_game(self):
         self.path.write_text('{"name":"call","since":10}')
-        result = subprocess.CompletedProcess([], 0, '123\ndefault\n', '')
-        with patch.object(desktop.subprocess, 'run', return_value=result) as notify, \
+        with patch.object(desktop.oninix_notify, 'wait_action', return_value='default') as notify, \
                 patch.object(desktop, 'profile') as profile, patch.object(desktop, 'game_closed') as closed:
             desktop.game_started()
-        self.assertIn('--urgency=critical', notify.call_args.args[0])
+        self.assertEqual(notify.call_args.kwargs['urgency'], 'critical')
         self.assertEqual(profile.call_args.args, ('game',))
         self.assertTrue(profile.call_args.kwargs['game_prompt'])
         self.assertTrue(profile.call_args.kwargs['expect']({'name': 'call', 'since': 10}))
@@ -103,21 +102,20 @@ class GameModeTests(unittest.TestCase):
 
     def test_manual_game_exit_prompts_once_after_the_last_game(self):
         self.path.write_text('{"name":"game","since":10}')
-        result = subprocess.CompletedProcess([], 0, '123\n', '')
 
         def notify_and_repeat_close(*args, **kwargs):
             desktop.game_closed()
-            return result
+            return None
 
         with patch.object(desktop, 'games_running', side_effect=[False] * 6), \
                 patch.object(desktop.time, 'monotonic', side_effect=range(6)), \
                 patch.object(desktop.time, 'sleep') as sleep, \
-                patch.object(desktop.subprocess, 'run', side_effect=notify_and_repeat_close) as notify, \
+                patch.object(desktop.oninix_notify, 'wait_action', side_effect=notify_and_repeat_close) as notify, \
                 patch.object(desktop, 'profile') as profile, patch.object(desktop, 'run'):
             desktop.game_closed()
         self.assertEqual(sleep.call_count, 5)
         notify.assert_called_once()
-        self.assertIn('--action=default=Return to Normal', notify.call_args.args[0])
+        self.assertEqual(notify.call_args.kwargs['actions'], {'default': 'Return to Normal'})
         profile.assert_not_called()
 
     def test_unreadable_window_list_restarts_quiet_window(self):
@@ -273,16 +271,16 @@ GENERAL.STATE:100 (connected)
             value = shell.dispatch(['ui', '{"last":"audio","scroll":{"audio":-0.01,"quick":1.1,"future":0.4}}'])
         self.assertEqual(value['prefs']['ui']['scroll'], {'audio': 0, 'quick': 1})
 
-    def test_notification_marker_can_be_opened_without_touching_its_mtime(self):
+    def test_notification_rules_roundtrip_and_strict_mode(self):
         temp = self.enterContext(tempfile.TemporaryDirectory())
-        with patch.dict(os.environ, XDG_RUNTIME_DIR=temp):
-            notifications.update_marker()
-            marker = Path(temp) / 'oninix-mako-notify'
-            os.utime(marker, (123, 123))
-            notifications.update_marker()
-            self.assertEqual(marker.stat().st_mtime, 123)
-            notifications.update_marker(changed=True)
-            self.assertGreater(marker.stat().st_mtime, 123)
+        with patch.dict(os.environ, XDG_STATE_HOME=temp):
+            self.assertEqual(notifications.load_rules(strict=True), [])
+            rules = notifications.set_rule('Mail', 'Alerts', 'important')
+            self.assertEqual(notifications.tier('Mail', 'Alerts', rules), 'important')
+            self.assertEqual(notifications.tier('Mail', 'Other', rules), 'normal')
+            notifications.rules_path().write_text('{bad json')
+            self.assertIsNone(notifications.load_rules(strict=True))
+            self.assertEqual(notifications.load_rules(), [])
 
 class KeywatchTests(unittest.TestCase):
     def test_printable_keys_are_anonymous_and_snapshots_are_private(self):

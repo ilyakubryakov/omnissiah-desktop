@@ -21,7 +21,7 @@ weather = load('weather')
 lock_viz = load('lock-viz')
 watcher = load('crash-watch')
 
-from oninix_desktop import agents, cli, common, modes, notifications
+from oninix_desktop import agents, cli
 import oninix_agent_config as agent_config
 from oninix_unread import Unread
 import oninix_shell as shell
@@ -93,42 +93,6 @@ class WeatherAndLock(IsolatedState):
         self.assertEqual(lock_viz.line(['0', '100', 'bad', '50']), '\u00a0█▄')
 
 class Notifications(IsolatedState):
-    def setUp(self):
-        super().setUp()
-        self.owner = 's ":1.42"'
-        self.rows = []
-        self.calls = []
-        self.enterContext(patch.object(common, 'run', side_effect=self.run_bus))
-        self.enterContext(patch.object(modes, 'modes', return_value=[]))
-
-    def run_bus(self, cmd, **kwargs):
-        self.calls.append(cmd)
-        if cmd[0] == 'busctl':
-            return self.owner.encode()
-        if 'list' in cmd:
-            return json.dumps({'data': [self.rows]}).encode()
-        if 'history' in cmd:
-            return b'{"data":[]}'
-        return b''
-
-    def test_critical_rows_stay_separate_and_old_bus_owner_cannot_act(self):
-        self.rows = [dict(id=i, app_name='Editor', summary='News', urgency='critical' if i < 3 else 'normal')
-                     for i in range(1, 5)]
-        value = notifications.notifications(popup_only=True)['current']
-        self.assertEqual([row['count'] for row in value], [1, 1, 2])
-        self.assertTrue(all(row['owner'] == ':1.42' for row in value))
-        self.owner = 's ":1.43"'
-        notifications.popup_dismiss(':1.42', [3, 4])
-        self.assertFalse(any('dismiss' in cmd for cmd in self.calls))
-
-    def test_accepts_real_arrivals_and_preserves_history_on_popup_dismiss(self):
-        self.rows = [{'id': 42, 'app_name': 'Editor'}]
-        notifications.notes.append({'e': 'notify', 'o': ':1.42', 'id': 42}, now=int(time.time()) - 17)
-        data = notifications.notifications()
-        self.assertLess(data['current'][0]['time'], int(time.time()) - 10)
-        notifications.popup_dismiss(':1.42', [42])
-        self.assertTrue(any('dismiss' in cmd and '--no-history' not in cmd for cmd in self.calls))
-
     def test_launcher_counts_survive_partial_update_only_for_current_publisher(self):
         path = self.base / 'unread.json'
         reader = Unread(path)

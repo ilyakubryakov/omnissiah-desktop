@@ -13,8 +13,14 @@ runCommand "oninix-checks" { nativeBuildInputs = [ fleetwright nodejs python3 lu
     node "$test"
   done
   python3 -IB nix/tests/test_desktop_scripts.py
+  HOME=$TMPDIR python3 -IB nix/tests/test_single_shell_scripts.py
+  HOME=$TMPDIR python3 -IB nix/tests/test_vram_guard.py
+  HOME=$TMPDIR python3 -IB nix/tests/test_agents_live.py
+  HOME=$TMPDIR python3 -IB nix/tests/test_shelf_dictation.py
   HOME=$TMPDIR python3 -IB nix/tests/test_updates.py
   HOME=$TMPDIR python3 -IB nix/tests/test_core_hypr.py
+  HOME=$TMPDIR python3 -IB nix/greeter/tests/test_greeter_guard.py
+  HOME=$TMPDIR python3 -IB nix/greeter/tests/test_greeter_qml.py
   ONINIX_TEST_FLEETWRIGHT_LIB=${fleetwright}/libexec/fleetwright/lib HOME=$TMPDIR python3 -IB nix/tests/test_agents.py
   for tool in agent fleet-search agent-ledger agent-budget agent-docs-check agent-drift agent-plan agent-ask agent-task agent-evals agent-smoke agent-review; do
     HOME=$TMPDIR "$tool" --help > /dev/null
@@ -43,15 +49,15 @@ runCommand "oninix-checks" { nativeBuildInputs = [ fleetwright nodejs python3 lu
   for test in nix/tests/*.test.lua; do
     HOME=$TMPDIR lua "$test"
   done
-  for tool in oninix-install nix/layer/oninix-layer-* desktop/bin/* desktop/hypr/scripts/*; do
+  for tool in oninix-install tools/release nix/layer/oninix-layer-* desktop/bin/* desktop/hypr/scripts/*; do
     case "$(head -1 "$tool")" in
       *python*) python3 -I -m py_compile "$tool" ;;
       *bash*|*sh) bash -n "$tool" ;;
     esac
   done
-  python3 -I -m py_compile desktop/lib/*.py desktop/themes/*.py nix/installer/oninix-installer.py
+  python3 -I -m py_compile desktop/lib/*.py desktop/themes/*.py nix/installer/oninix-installer.py nix/greeter/greeter-guard.py nix/greeter/tests/*.py
   python_tools=(desktop/lib/*.py)
-  shell_tools=(oninix-install)
+  shell_tools=(oninix-install tools/release)
   for tool in desktop/bin/*; do
     [ -f "$tool" ] || continue
     case "$tool" in desktop/bin/oninix-spirit) continue ;; esac
@@ -61,10 +67,10 @@ runCommand "oninix-checks" { nativeBuildInputs = [ fleetwright nodejs python3 lu
     esac
   done
   ruff check --isolated --select E9,F --no-cache "''${python_tools[@]}"
-  ruff check --isolated --select E9,F --no-cache nix/installer/oninix-installer.py nix/tests/test_installer.py
+  ruff check --isolated --select E9,F --no-cache nix/installer/oninix-installer.py nix/tests/test_installer.py nix/greeter/greeter-guard.py nix/greeter/tests/*.py
   shellcheck --severity=warning "''${shell_tools[@]}"
-  find desktop/quickshell -name '*.qml' -print0 | xargs -0 -n1 qmlformat > /dev/null
-  for file in desktop/hypr/*.lua; do
+  find desktop/quickshell nix/greeter/quickshell -name '*.qml' -print0 | xargs -0 -n1 qmlformat > /dev/null
+  for file in desktop/hypr/*.lua nix/greeter/quickshell/hyprland.lua; do
     luac -p "$file"
   done
   HOME=$TMPDIR python3 -m unittest discover -s tests

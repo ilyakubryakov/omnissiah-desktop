@@ -82,9 +82,9 @@ class RenderTests(unittest.TestCase):
 
     def test_app_config_defaults_and_nondefault_source_metrics(self):
         defaults = ui_metrics.application_defaults()
-        self.assertEqual({key: defaults[key] for key in ('mako_radius', 'fuzzel_font_size', 'fuzzel_radius',
+        self.assertEqual({key: defaults[key] for key in ('fuzzel_font_size', 'fuzzel_radius',
                                                          'lock_card_radius', 'lock_field_radius', 'lock_clock_size')},
-                         {'mako_radius': 0, 'fuzzel_font_size': 12, 'fuzzel_radius': 12,
+                         {'fuzzel_font_size': 12, 'fuzzel_radius': 12,
                           'lock_card_radius': 8, 'lock_field_radius': 4, 'lock_clock_size': 64})
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / 'ui-metrics.toml'
