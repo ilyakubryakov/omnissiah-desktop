@@ -1,0 +1,36 @@
+{
+  "generated": "Generated from desktop/themes/omnissiah/colors.toml, desktop/themes/ui-metrics.toml and nix/boot/geometry.toml.",
+  "colors": {
+    "background": "#0a0909",
+    "field": "#121010",
+    "text": "#f3cba2",
+    "soft": "#d9c4a3",
+    "muted": "#a68a6f",
+    "accent": "#c1893e",
+    "error": "#b8473a"
+  },
+  "metrics": {
+    "font_family": "Inter",
+    "mono_family": "JetBrainsMono Nerd Font",
+    "clock_size": 32,
+    "date_size": 13,
+    "caption_size": 12,
+    "label_size": 13,
+    "field_radius": 4,
+    "border_width": 1,
+    "field_width": 360,
+    "field_height": 52
+  },
+  "boot": {
+    "emblem_size": 0.3,
+    "emblem_rise": 0.07,
+    "caption_y": 0.68,
+    "pulse_y": 0.74,
+    "font_family": "DejaVu Sans",
+    "font_small": 16,
+    "font_medium": 24,
+    "font_large": 32,
+    "medium_from": 1300,
+    "large_from": 1800
+  }
+}

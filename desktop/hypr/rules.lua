@@ -44,7 +44,8 @@ hl.window_rule({ match = { class = "^(org\\.quickshell)$", title = "^(Control St
 hl.layer_rule({ match = { namespace = "^oninix-(panel|omarchy-bar|dock)$" }, blur = true, ignore_alpha = 0.05, no_anim = true })
 hl.window_rule({ match = { class = "^(org\\.quickshell)$", title = "^(Launchpad)$" }, float = true, center = true, no_anim = true, no_blur = true })
 hl.layer_rule({ match = { namespace = "^oninix-launchpad$" }, blur = true, xray = false, ignore_alpha = 0.5, no_anim = true })
-hl.layer_rule({ match = { namespace = "^oninix-(card|calendar|notebook|notifications|notification-popups|dock-reservation|desktop|desktop-menu)$" }, no_anim = true })
+hl.layer_rule({ match = { namespace = "^oninix-(card|calendar|notebook|notifications|desktop|desktop-menu)$" }, no_anim = true })
+hl.layer_rule({ match = { namespace = "^oninix-(audio-osd|dictation|switcher|tool|notification-popups|click-catcher|dock-reservation|wallpaper|restart-cover|agent-details)$" }, no_anim = true })
 do
     local state = os.getenv("XDG_STATE_HOME")
     if not state or state == "" then state = os.getenv("HOME") .. "/.local/state" end

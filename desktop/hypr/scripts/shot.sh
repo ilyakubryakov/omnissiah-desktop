@@ -46,9 +46,9 @@ if [ "$save" = save ]; then
 fi
 (
     if [ -n "$saved" ]; then
-        action=$(notify-send -a Screenshot -i "$saved" -A default=Edit -A folder="Open folder" -- "Screenshot saved and copied" "${saved##*/}")
+        action=$(oninix-notify wait --timeout 120 -a Screenshot -i "$saved" -A default=Edit -A folder="Open folder" -- "Screenshot saved and copied" "${saved##*/}")
     else
-        action=$(notify-send -a Screenshot -i "$file" -A default=Edit -A save=Save "Screenshot copied" "Click to edit")
+        action=$(oninix-notify wait --timeout 120 -a Screenshot -i "$file" -A default=Edit -A save=Save -- "Screenshot copied" "Click to edit")
     fi
     case "$action" in
         default) mkdir -p "$shots"; swappy -f "${saved:-$file}" -o "$shots/${file##*/}" ;;

@@ -6,6 +6,7 @@ flock -n 9 || exit 0
 
 scripts=$(dirname -- "$0")
 hypr=$(dirname -- "$scripts")
+share=$(dirname -- "$hypr")
 state=${XDG_STATE_HOME:-$HOME/.local/state}
 palette=$state/theme/current/hyprlock-colors.conf
 runtime=$(mktemp -d "$XDG_RUNTIME_DIR/oninix-hyprlock.XXXXXX")
@@ -33,7 +34,9 @@ if [ "${ONINIX_MUSIC_VISUALIZER:-1}" = 1 ] && command -v cava >/dev/null 2>&1; t
     viz=$!
 fi
 
-wp=$(oninix-theme wallpaper-path 2>/dev/null || :)
+main_output=$(oninix-display output main 2>/dev/null || :)
+wp=$(python3 "$share/lib/oninix_wallpaper.py" shown "$main_output" 2>/dev/null || :)
+[ -z "$wp" ] && wp=$(oninix-theme wallpaper-path 2>/dev/null || :)
 case "$wp" in "~"*) wp="$HOME${wp#\~}" ;; esac
 
 wallpaper=

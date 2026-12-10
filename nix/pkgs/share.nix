@@ -1,4 +1,4 @@
-{ lib, stdenvNoCC, python3, bash, makeWrapper, quickshell, wl-clipboard, callPackage
+{ lib, stdenvNoCC, python3, bash, makeWrapper, quickshell, wl-clipboard
 , fetchurl, imagemagick, qt6, monoIcons ? true, softwareRendering ? false } :
 let
   python = python3.withPackages (ps: with ps; [
@@ -10,7 +10,6 @@ let
     recurring-ical-events
     requests
   ]);
-  mako = callPackage ./mako.nix { };
   monoPython = python3.withPackages (ps: [ ps.pillow ps.numpy ]);
   simpleIcons = fetchurl {
     url = "https://registry.npmjs.org/simple-icons/-/simple-icons-16.40.0.tgz";
@@ -42,7 +41,6 @@ stdenvNoCC.mkDerivation {
     patchShebangs $share/bin $share/hypr/scripts $share/themes
     ONINIX_THEME_ROOT=$share HOME=$TMPDIR XDG_STATE_HOME=$TMPDIR/state \
       ${bash}/bin/bash $share/bin/oninix-theme render-only >/dev/null
-    ln -s ${mako}/bin/oninix-mako "$out/bin/oninix-mako"
     ${lib.optionalString monoIcons ''
       mkdir -p "$out/libexec"
       tar -xzf ${simpleIcons}
@@ -67,6 +65,7 @@ stdenvNoCC.mkDerivation {
     done
     makeWrapper ${quickshell}/bin/quickshell $out/bin/oninix-shell \
       --add-flags "-p $share/quickshell/shell.qml" \
+      --prefix QT_PLUGIN_PATH : "${qt6.qtimageformats}/lib/qt-6/plugins" \
       --set-default ONINIX_MONO_ICONS "${if monoIcons then "1" else "0"}" \
       ${lib.optionalString softwareRendering "--set-default QT_QUICK_BACKEND software"}
     runHook postInstall

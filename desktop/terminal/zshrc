@@ -44,20 +44,47 @@ if [[ -n "$KITTY_WINDOW_ID" ]] && (( $+commands[kitten] )); then
 fi
 
 if [[ -n "$TERM" && "$TERM" != dumb ]]; then
-    eval "$(starship init zsh)"
-    source <(fzf --zsh)
+    zmodload -F zsh/stat b:zstat 2>/dev/null
+    _oninix_eval_cached() {
+        local name=$1 bin=$2; shift 2
+        [[ -n $bin ]] || return 1
+        local dir="${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
+        local file="$dir/init-${name}.zsh" stamp="$dir/init-${name}.stamp"
+        local mtime=0 key cur=
+        zstat -A mtime +mtime "$bin" 2>/dev/null || mtime=0
+        key="${bin:A}:${mtime[1]:-0}"
+        [[ -r $stamp ]] && read -r cur <"$stamp" 2>/dev/null
+        if [[ $cur == $key && -s $file ]]; then
+            source "$file"
+            return 0
+        fi
+        mkdir -p "$dir"
+        local tmp="$file.$$"
+        if "$@" >"$tmp" 2>/dev/null && [[ -s $tmp ]]; then
+            mv -f "$tmp" "$file"
+            print -r -- "$key" >"$stamp"
+            source "$file"
+        else
+            rm -f "$tmp"
+            eval "$("$@" 2>/dev/null)"
+        fi
+    }
+
+    _oninix_eval_cached starship "${commands[starship]}" starship init zsh
+    (( $+commands[fzf] )) && _oninix_eval_cached fzf "${commands[fzf]}" fzf --zsh
 
     autoload -Uz add-zsh-hook add-zle-hook-widget
     _oninix_full_prompt=$PROMPT
     _oninix_full_rprompt=$RPROMPT
 
     _oninix_restore_prompt() {
-        PROMPT=$_oninix_full_prompt
-        RPROMPT=$_oninix_full_rprompt
+        PROMPT=${(e)_oninix_full_prompt}
+        RPROMPT=${(e)_oninix_full_rprompt}
     }
+    unsetopt PROMPT_SUBST
 
     _oninix_transient_prompt() {
-        PROMPT="$(starship module character)"
+        PROMPT="%B%(?.%F{green}.%F{red})❯%f%b "
         RPROMPT='%F{8}%T%f'
         zle .reset-prompt
     }

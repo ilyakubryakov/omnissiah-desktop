@@ -31,7 +31,7 @@ in
       description = "Live wallpaper renderer and pause controller";
       wantedBy = [ "graphical-session.target" ];
       partOf = [ "graphical-session.target" ];
-      after = [ "graphical-session.target" "oninix-wallpaper.service" ];
+      after = [ "graphical-session.target" "oninix-theme.service" "oninix-panel.service" ];
       path = [ "/run/wrappers" "/run/current-system/sw" ];
       serviceConfig = {
         ExecStart = "${share}/bin/oninix-livewall daemon";

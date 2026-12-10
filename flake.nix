@@ -216,6 +216,45 @@
           assert demoConfig.systemd.user.services.oninix-migrate.serviceConfig.Type == "exec";
           assert demoConfig.systemd.user.services.oninix-migrate.serviceConfig.RuntimeMaxSec == "330s";
           pkgs.writeText "oninix-release-evaluated" demoConfig.oninix.release.version;
+        greeter-and-single-shell =
+          let
+            isoConfig = self.nixosConfigurations.iso.config;
+            regreetConfig = (self.nixosConfigurations.demo.extendModules {
+              modules = [ { oninix.greeter.quickshell.enable = false; } ];
+            }).config;
+            hyprGreeterConfig = (self.nixosConfigurations.demo.extendModules {
+              modules = [ { oninix.greeter.quickshell.host = "hyprland"; } ];
+            }).config;
+            vramConfig = (self.nixosConfigurations.demo.extendModules {
+              modules = [ { oninix.features.ai = true; oninix.hardware.gpu = "nvidia"; } ];
+            }).config;
+          in
+          assert demoConfig.oninix.greeter.quickshell.enable;
+          assert demoConfig.oninix.greeter.quickshell.host == "cage";
+          assert demoConfig.services.greetd.enable;
+          assert !demoConfig.services.displayManager.regreet.enable;
+          assert builtins.elem "d /run/oninix-greeter 0700 greeter greeter -" demoConfig.systemd.tmpfiles.rules;
+          assert !(hasUnit demoConfig "services" "mako");
+          assert !(hasUnit demoConfig "services" "oninix-wallpaper");
+          assert hasUnit demoConfig "services" "oninix-polkit-agent";
+          assert hasUnit demoConfig "services" "oninix-panel";
+          assert demoConfig.systemd.user.services.oninix-panel.environment.ONINIX_SINGLE_SHELL == "1";
+          assert !demoConfig.oninix.desktop.vramGuard;
+          assert !(hasUnit demoConfig "services" "oninix-vram-guard");
+          assert vramConfig.oninix.desktop.vramGuard;
+          assert hasUnit vramConfig "services" "oninix-vram-guard";
+          assert regreetConfig.services.displayManager.regreet.enable;
+          assert regreetConfig.services.greetd.enable;
+          assert hyprGreeterConfig.oninix.greeter.quickshell.host == "hyprland";
+          assert isoConfig.services.greetd.settings.initial_session.user == "nixos";
+          assert !isoConfig.services.greetd.restart;
+          pkgs.writeText "oninix-greeter-single-shell-evaluated" (builtins.unsafeDiscardStringContext
+            (builtins.concatStringsSep "\n" [
+              demoConfig.services.greetd.settings.default_session.command
+              regreetConfig.services.greetd.settings.default_session.command
+              hyprGreeterConfig.services.greetd.settings.default_session.command
+              vramConfig.systemd.user.services.oninix-vram-guard.serviceConfig.ExecStart
+            ]));
       };
     };
 }

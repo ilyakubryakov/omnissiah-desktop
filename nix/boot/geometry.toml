@@ -1,0 +1,15 @@
+[boot]
+emblem_size = 0.30
+emblem_rise = 0.07
+caption_y = 0.68
+pulse_y = 0.74
+font_family = "DejaVu Sans"
+font_small = 16
+font_medium = 24
+font_large = 32
+medium_from = 1300
+large_from = 1800
+
+[login]
+field_width = 360
+field_height = 52

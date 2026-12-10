@@ -15,7 +15,11 @@ in
 lib.mkIf cfg.enable {
   nix.settings = {
     experimental-features = [ "nix-command" "flakes" ];
-    auto-optimise-store = true;
+    auto-optimise-store = lib.mkDefault false;
+  };
+  nix.optimise = {
+    automatic = lib.mkDefault true;
+    dates = lib.mkDefault [ "weekly" ];
   };
   nixpkgs.config.allowUnfree = true;
 

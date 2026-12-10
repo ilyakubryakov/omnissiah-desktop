@@ -87,9 +87,10 @@ local function build()
     end
     local function regroup(leaf)
         local lead = rep(leaf)
-        if #leaf.members < 2 then return end
+        if not lead or #leaf.members < 2 then return end
         if not lead.group then hl.dispatch(hl.dsp.group.toggle({ window = lead })) end
         lead = win(lead.address)
+        if not lead or not lead.group then return end
         local function member(w)
             for _, m in ipairs(lead.group.members or {}) do
                 if m.address == w.address then return true end

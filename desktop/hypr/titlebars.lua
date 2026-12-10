@@ -49,9 +49,13 @@ local function slurp(path)
     return out
 end
 
+local cached_pid, cached_exe
 local function compositor()
-    local pid = read("echo $PPID")
-    return pid, read("readlink /proc/" .. pid .. "/exe 2>/dev/null")
+    if not cached_pid then
+        cached_pid = read("echo $PPID")
+        cached_exe = read("readlink /proc/" .. cached_pid .. "/exe 2>/dev/null")
+    end
+    return cached_pid, cached_exe
 end
 
 local function boot_id()

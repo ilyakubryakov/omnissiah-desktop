@@ -1,0 +1,86 @@
+--- a/output.c	2026-12-09 12:06:03.670977965 +0200
++++ b/output.c	2026-12-09 12:06:03.672599968 +0200
+@@ -7,11 +7,13 @@
+  * See the LICENSE file accompanying this file.
+  */
+ 
+-#define _POSIX_C_SOURCE 200112L
++#define _POSIX_C_SOURCE 200809L
+ 
+ #include "config.h"
+ 
+ #include <assert.h>
++#include <fcntl.h>
++#include <stdio.h>
+ #include <stdlib.h>
+ #include <unistd.h>
+ #include <wayland-server-core.h>
+@@ -149,6 +151,41 @@
+ }
+ 
+ static void
++handle_output_present(struct wl_listener *listener, void *data)
++{
++	struct cg_output *output = wl_container_of(listener, output, present);
++	struct wlr_output_event_present *event = data;
++
++	if (!event->presented || !output->wlr_output->enabled) {
++		return;
++	}
++
++	const char *marker = getenv("ONINIX_GREETER_PRESENT_FILE");
++	if (!marker || marker[0] == '\0') {
++		return;
++	}
++
++	static time_t last_sec = 0;
++	static unsigned long seq = 0;
++	struct timespec now = {0};
++	if (clock_gettime(CLOCK_MONOTONIC, &now) == 0 && seq > 0 && now.tv_sec == last_sec) {
++		return;
++	}
++
++	int fd = open(marker, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
++	if (fd < 0) {
++		return;
++	}
++	char buf[32];
++	int len = snprintf(buf, sizeof(buf), "%lu\n", seq + 1);
++	if (len > 0 && write(fd, buf, (size_t)len) == (ssize_t)len) {
++		seq++;
++		last_sec = now.tv_sec;
++	}
++	close(fd);
++}
++
++static void
+ handle_output_commit(struct wl_listener *listener, void *data)
+ {
+ 	struct cg_output *output = wl_container_of(listener, output, commit);
+@@ -209,6 +246,7 @@
+ 	wl_list_remove(&output->commit.link);
+ 	wl_list_remove(&output->request_state.link);
+ 	wl_list_remove(&output->frame.link);
++	wl_list_remove(&output->present.link);
+ 	wl_list_remove(&output->link);
+ 
+ 	output_layout_remove(output);
+@@ -273,6 +311,8 @@
+ 	wl_signal_add(&wlr_output->events.destroy, &output->destroy);
+ 	output->frame.notify = handle_output_frame;
+ 	wl_signal_add(&wlr_output->events.frame, &output->frame);
++	output->present.notify = handle_output_present;
++	wl_signal_add(&wlr_output->events.present, &output->present);
+ 
+ 	output->scene_output = wlr_scene_output_create(server->scene, wlr_output);
+ 	if (!output->scene_output) {
+--- a/output.h	1970-01-01 03:00:01.000000000 +0300
++++ b/output.h	2026-12-09 12:06:03.672424986 +0200
+@@ -16,6 +16,7 @@
+ 	struct wl_listener request_state;
+ 	struct wl_listener destroy;
+ 	struct wl_listener frame;
++	struct wl_listener present;
+ 
+ 	struct wl_list link; // cg_server::outputs
+ };

@@ -103,18 +103,26 @@ if omarchy then
             } or nil,
             blur = blur_cfg,
         },
+        group = {
+            groupbar = {
+                gradient_rounding = math.min(10, rounding),
+                gradient_rounding_power = squircle and 3.0 or 2.0,
+                blur = blur_enabled,
+            },
+        },
         animations = { enabled = anim_on },
     })
 
-    hl.curve("omarchyOut", { type = "bezier", points = { { 0.16, 1.0 }, { 0.3, 1.0 } } })
-    hl.curve("omarchySpring", { type = "bezier", points = { { 0.05, 0.9 }, { 0.1, 1.02 } } })
-    hl.curve("omarchyLinear", { type = "bezier", points = { { 0.25, 0.1 }, { 0.25, 1.0 } } })
-    local spring = anim_mode == "spring"
-    hl.animation({ leaf = "global", enabled = true, speed = spring and 3.6 or 2.2, bezier = "omarchyOut" })
-    hl.animation({ leaf = "windows", enabled = true, speed = spring and 3.8 or 2.2, bezier = spring and "omarchySpring" or "omarchyOut", style = spring and "popin 88%" or "popin 95%" })
-    hl.animation({ leaf = "windowsOut", enabled = true, speed = spring and 3.2 or 2.0, bezier = "omarchyOut", style = spring and "popin 90%" or "popin 96%" })
-    hl.animation({ leaf = "fade", enabled = true, speed = spring and 3.0 or 1.8, bezier = "omarchyLinear" })
-    hl.animation({ leaf = "workspaces", enabled = true, speed = spring and 4.0 or 2.4, bezier = "omarchyOut", style = spring and "slidefade 14%" or "fade" })
+    hl.curve("omarchyOut", { type = "bezier", points = { { 0.23, 1.0 }, { 0.32, 1.0 } } })
+    hl.curve("oninixFadeOut", { type = "bezier", points = { { 0.215, 0.61 }, { 0.355, 1.0 } } })
+    local expressive = anim_mode == "spring"
+    hl.animation({ leaf = "global", enabled = true, speed = expressive and 3.6 or 2.2, bezier = "omarchyOut" })
+    hl.animation({ leaf = "windows", enabled = true, speed = expressive and 3.03 or 2.2, bezier = "omarchyOut" })
+    hl.animation({ leaf = "windowsIn", enabled = true, speed = expressive and 3.28 or 2.2, bezier = "omarchyOut", style = expressive and "popin 87%" or "popin 95%" })
+    hl.animation({ leaf = "windowsOut", enabled = true, speed = 1.19, bezier = "omarchyOut", style = expressive and "popin 87%" or "popin 96%" })
+    hl.animation({ leaf = "fade", enabled = true, speed = 2.42, bezier = "oninixFadeOut" })
+    hl.animation({ leaf = "fadeIn", enabled = true, speed = 1.38, bezier = "oninixFadeOut" })
+    hl.animation({ leaf = "fadeOut", enabled = true, speed = 1.17, bezier = "oninixFadeOut" })
     hl.animation({ leaf = "border", enabled = true, speed = 4.0, bezier = "omarchyOut" })
     hl.animation({ leaf = "borderangle", enabled = false })
 else
@@ -144,14 +152,25 @@ else
                 new_optimizations = true,
             },
         },
+        group = {
+            groupbar = {
+                gradient_rounding = soft and math.min(8, metrics.radius_window) or 0,
+                gradient_rounding_power = 2.0,
+                blur = not battery_save,
+            },
+        },
         animations = { enabled = prefs.motion == "subtle" or smooth },
     })
-    hl.curve("oninixEase", { type = "bezier", points = { { 0.2, 0.8 }, { 0.2, 1 } } })
+    hl.curve("oninixEase", { type = "bezier", points = { { 0.23, 1 }, { 0.32, 1 } } })
+    hl.curve("oninixFadeOut", { type = "bezier", points = { { 0.215, 0.61 }, { 0.355, 1.0 } } })
     hl.animation({ leaf = "global", enabled = true, speed = smooth and 2.8 or 1.5, bezier = "oninixEase" })
-    hl.animation({ leaf = "windows", enabled = true, speed = smooth and 2.8 or 1.5, bezier = "oninixEase", style = "popin 98%" })
-    hl.animation({ leaf = "windowsOut", enabled = true, speed = smooth and 2.8 or 1.5, bezier = "oninixEase", style = "popin 98%" })
-    hl.animation({ leaf = "fade", enabled = true, speed = smooth and 2.2 or 1.2, bezier = "oninixEase" })
-    hl.animation({ leaf = "workspaces", enabled = true, speed = smooth and 3.2 or 1.8, bezier = "oninixEase", style = "fade" })
+    hl.animation({ leaf = "windows", enabled = true, speed = smooth and 2.8 or 1.5, bezier = "oninixEase" })
+    hl.animation({ leaf = "windowsIn", enabled = true, speed = smooth and 2.8 or 1.5, bezier = "oninixEase", style = "popin 98%" })
+    hl.animation({ leaf = "windowsOut", enabled = true, speed = smooth and 1.8 or 1.1, bezier = "oninixEase", style = "popin 98%" })
+    hl.animation({ leaf = "fade", enabled = true, speed = smooth and 2.2 or 1.2, bezier = "oninixFadeOut" })
+    hl.animation({ leaf = "fadeIn", enabled = true, speed = smooth and 2.2 or 1.2, bezier = "oninixFadeOut" })
+    hl.animation({ leaf = "fadeOut", enabled = true, speed = smooth and 1.5 or 1.0, bezier = "oninixFadeOut" })
     hl.animation({ leaf = "border", enabled = false })
     hl.animation({ leaf = "borderangle", enabled = false })
 end
+hl.animation({ leaf = "workspaces", enabled = false })

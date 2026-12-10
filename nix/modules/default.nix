@@ -1,4 +1,4 @@
-{ lib, ... }:
+{ config, lib, ... }:
 let
   feature = description: lib.mkEnableOption description;
 in
@@ -7,6 +7,7 @@ in
     ./base.nix
     ./boot-appearance.nix
     ./desktop.nix
+    ./greeter.nix
     ./hardware.nix
     ./features.nix
     ./release.nix
@@ -70,6 +71,12 @@ in
         description = "Build automatic monochrome application icons.";
       };
       gpuRecording = lib.mkEnableOption "hardware-accelerated recording with GPU Screen Recorder";
+      vramGuard = lib.mkOption {
+        type = lib.types.bool;
+        default = config.oninix.features.ai && config.oninix.hardware.gpu == "nvidia";
+        defaultText = lib.literalExpression ''config.oninix.features.ai && config.oninix.hardware.gpu == "nvidia"'';
+        description = "Evict local AI models under VRAM pressure and restart a damaged panel.";
+      };
     };
 
     features = {

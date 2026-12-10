@@ -13,9 +13,9 @@ fun set_text(sprite, text, relative_y, red, green, blue) {
         sprite.SetOpacity(0);
         return;
     }
-    font = "DejaVu Sans 16";
-    if (global.safe_height >= 1300) font = "DejaVu Sans 24";
-    if (global.safe_height >= 1800) font = "DejaVu Sans 32";
+    font = "@geo_font_family@ @geo_font_small@";
+    if (global.safe_height >= @geo_medium_from@) font = "@geo_font_family@ @geo_font_medium@";
+    if (global.safe_height >= @geo_large_from@) font = "@geo_font_family@ @geo_font_large@";
     image = Image.Text(text, red, green, blue, 1, font);
     if (image.GetWidth() > global.safe_width - 32) {
         ratio = (global.safe_width - 32) / image.GetWidth();
@@ -57,15 +57,15 @@ fun layout() {
     global.height = next_height;
     global.safe_width = next_safe_width;
     global.safe_height = next_safe_height;
-    size = Math.Min(next_safe_width, next_safe_height) * 0.30;
+    size = Math.Min(next_safe_width, next_safe_height) * @geo_emblem_size@;
     scale = size / Math.Max(global.original_emblem.GetWidth(), global.original_emblem.GetHeight());
     emblem = global.original_emblem.Scale(global.original_emblem.GetWidth() * scale,
         global.original_emblem.GetHeight() * scale);
     global.crest.SetImage(emblem);
     global.crest.SetPosition((next_width - emblem.GetWidth()) / 2,
-        next_height / 2 - next_safe_height * 0.07 - emblem.GetHeight() / 2, 0);
-    set_text(global.label, global.caption, 0.68, @foregroundR@, @foregroundG@, @foregroundB@);
-    set_text(global.pulse, "·  ·  ·", 0.74, @accentR@, @accentG@, @accentB@);
+        next_height / 2 - next_safe_height * @geo_emblem_rise@ - emblem.GetHeight() / 2, 0);
+    set_text(global.label, global.caption, @geo_caption_y@, @foregroundR@, @foregroundG@, @foregroundB@);
+    set_text(global.pulse, "·  ·  ·", @geo_pulse_y@, @accentR@, @accentG@, @accentB@);
     set_text(global.prompt, global.prompt_text, 0.78, @foregroundR@, @foregroundG@, @foregroundB@);
     set_text(global.entry, global.entry_text, 0.85, @accentR@, @accentG@, @accentB@);
     set_text(global.message, global.message_text, 0.94, @foregroundR@, @foregroundG@, @foregroundB@);

@@ -58,12 +58,15 @@ if [[ $action == install && $ID == ubuntu ]]; then
         die "${PRETTY_NAME:-$ID} provides Hyprland $hyprland_version. OniNix requires Hyprland 0.55 or newer with Lua configuration support."
 fi
 config_home=${XDG_CONFIG_HOME:-$HOME/.config}
+data_home=${XDG_DATA_HOME:-$HOME/.local/share}
 state_home=${XDG_STATE_HOME:-$HOME/.local/state}
 flake="$config_home/oninix/layer"
 layer="$state_home/oninix/layer"
 profile="$layer/profile"
 unit_dir="$config_home/systemd/user"
 session_units="$profile/share/oninix-layer/systemd/user"
+dbus_dir="$data_home/dbus-1/services"
+session_dbus="$profile/share/oninix-layer/dbus-1/services"
 (umask 077; mkdir -p -- "$layer")
 exec 9>"$layer/lock"
 flock 9
@@ -157,6 +160,8 @@ if [[ $action == uninstall ]]; then
     for unit in "$unit_dir"/oninix-*; do
         [[ -L $unit && $(readlink -- "$unit") == "$session_units/${unit##*/}" ]] && rm -- "$unit"
     done
+    dbus_link="$dbus_dir/org.freedesktop.Notifications.service"
+    [[ -L $dbus_link && $(readlink -- "$dbus_link") == "$session_dbus/org.freedesktop.Notifications.service" ]] && rm -- "$dbus_link"
     systemctl --user daemon-reload 2>/dev/null || true
     rm -f -- "$profile" "$profile"-[0-9]*-link "$state_home/oninix/spirit/layer-undo.json"
     log 'Removed. Your OniNix settings, Nix installation and system packages are still available.'

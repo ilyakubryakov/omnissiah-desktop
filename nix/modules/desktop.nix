@@ -2,64 +2,9 @@
 let
   cfg = config.oninix;
   share = pkgs.callPackage ../pkgs/share.nix { inherit (cfg.desktop) monoIcons; };
-  autoLogin = config.services.displayManager.autoLogin;
   keyboardLayout = config.services.xserver.xkb.layout;
   browserThemeInput = "${config.users.users.${cfg.user.name}.home}/.local/state/theme/chrome-policy.json";
   browserThemePath = "opt/chrome/policies/recommended/oninix-theme.json";
-  checkGraphics = pkgs.writeShellScript "oninix-check-graphics" ''
-    for attempt in 1 2 3 4 5 6; do
-      for card in /dev/dri/card[0-9]*; do
-        if [ -c "$card" ]; then exit 0; fi
-      done
-      if [ "$attempt" -lt 6 ]; then sleep 1; fi
-    done
-    message="OniNix: No DRM graphics device found. Use a text console (Ctrl+Alt+F2) or SSH if configured."
-    if [ -x /run/current-system/sw/bin/oninix-installer ]; then
-      message="$message Run oninix-installer to install OniNix."
-    fi
-    printf '%s\n' "$message" | tee /dev/console
-    exit 1
-  '';
-  hyprpaperConfig = pkgs.writeText "oninix-hyprpaper.conf" ''
-    splash = false
-    ipc = on
-  '';
-  applyWallpaper = pkgs.writeShellScript "oninix-wallpaper-apply" ''
-    image=$(${share}/bin/oninix-theme wallpaper-path)
-    for attempt in $(seq 1 40); do
-      if hyprctl hyprpaper wallpaper ",$image" >/dev/null 2>&1; then exit 0; fi
-      sleep 0.25
-    done
-    exit 1
-  '';
-  sessionCommand = "${lib.getExe config.programs.uwsm.package} start -F -e -D Hyprland -- /run/current-system/sw/bin/start-hyprland -- --config ${share}/share/oninix/hypr/hyprland.lua";
-  session = pkgs.writeTextFile {
-    name = "oninix-uwsm";
-    destination = "/share/wayland-sessions/oninix-uwsm.desktop";
-    text = ''
-      [Desktop Entry]
-      Name=OniNix (UWSM)
-      Comment=Hyprland with the OniNix desktop
-      Exec=${sessionCommand}
-      Type=Application
-      DesktopNames=Hyprland
-    '';
-    derivationArgs.passthru.providedSessions = [ "oninix-uwsm" ];
-  };
-  greeter = config.services.displayManager.regreet;
-  greeterDataDirs = lib.makeSearchPath "share" (
-    [ session greeter.iconTheme.package greeter.cursorTheme.package pkgs.glycin-loaders pkgs.shared-mime-info ]
-    ++ lib.optional (greeter.theme.package != null) greeter.theme.package
-  );
-  palette = builtins.fromTOML (builtins.readFile ../../desktop/themes/omnissiah/colors.toml);
-  paletteNames = builtins.attrNames palette;
-  greeterCss = lib.replaceStrings
-    (map (name: "@${name}@") paletteNames)
-    (map (name: palette.${name}) paletteNames)
-    (builtins.readFile ../greeter/style.css.in);
-  cage = pkgs.cage.overrideAttrs (old: {
-    patches = (old.patches or [ ]) ++ [ ../greeter/cage-last-output-teardown.patch ];
-  });
 in
 lib.mkIf cfg.enable {
   programs.hyprland = {
@@ -69,7 +14,6 @@ lib.mkIf cfg.enable {
       patches = (old.patches or [ ]) ++ [ ../pkgs/hyprland-x11-moveresize.patch ];
     }) else pkgs.hyprland);
   };
-  services.displayManager.sessionPackages = [ session ];
   services.xserver.xkb.layout = lib.mkDefault "us,ru";
   systemd.tmpfiles.rules = [ "x /tmp/.X11-unix/X*" "r! /tmp/.X11-unix/X*" ];
   environment.pathsToLink = [ "/share/oninix" "/share/hunspell" "/share/gsettings-schemas" ];
@@ -110,20 +54,14 @@ lib.mkIf cfg.enable {
       RestartSec = "3s";
     };
   };
-  systemd.user.services.mako = {
-    description = "Notification state and actions for OniNix";
-    partOf = [ "graphical-session.target" ];
-    after = [ "wayland-session-waitenv.service" "oninix-theme.service" ];
-    wants = [ "oninix-theme.service" ];
-    serviceConfig = {
-      Type = "dbus";
-      BusName = "org.freedesktop.Notifications";
-      ExecStart = "${share}/bin/oninix-mako";
-      ExecReload = "${lib.getExe' pkgs.mako "makoctl"} reload";
-      Restart = "on-failure";
-      RestartSec = "2s";
-    };
-  };
+  services.dbus.packages = [
+    (pkgs.writeTextDir "share/dbus-1/services/org.freedesktop.Notifications.service" ''
+      [D-BUS Service]
+      Name=org.freedesktop.Notifications
+      Exec=${pkgs.coreutils}/bin/false
+      SystemdService=oninix-panel.service
+    '')
+  ];
   systemd.user.services.oninix-notify-log = {
     description = "Log notification arrivals and actions";
     wantedBy = [ "graphical-session.target" ];
@@ -134,6 +72,8 @@ lib.mkIf cfg.enable {
       ExecStart = "${share}/bin/oninix-notify-log --watch";
       UMask = "0077";
       NoNewPrivileges = true;
+      MemoryHigh = "128M";
+      MemoryMax = "256M";
       Restart = "on-failure";
       RestartSec = "5s";
     };
@@ -146,57 +86,45 @@ lib.mkIf cfg.enable {
   xdg.portal.extraPortals = [ pkgs.xdg-desktop-portal-gtk ];
   xdg.mime.defaultApplications."inode/directory" = "org.kde.dolphin.desktop";
 
-  services.displayManager.regreet = {
-    enable = true;
-    font = { package = pkgs.inter; name = "Inter"; size = 16; };
-    iconTheme = { package = pkgs.papirus-icon-theme; name = "Papirus-Dark"; };
-    cageArgs = [ "-s" "-d" "-m" "last" ];
-    extraCss = greeterCss;
-    settings = {
-      skip_selection = false;
-      background = { path = "${../boot/mechanicus-dark.png}"; fit = "Cover"; };
-      GTK.application_prefer_dark_theme = true;
-      appearance.greeting_msg = "ONINIX · Communing with the machine spirit";
-      widget.clock = { format = "%H:%M · %A, %e %B"; resolution = "1s"; };
-    };
-  };
-  services.greetd.settings.initial_session = lib.mkIf autoLogin.enable {
-    command = sessionCommand;
-    user = autoLogin.user;
-  };
-  services.greetd.settings.default_session.command = lib.concatStringsSep " " [
-    "${lib.getExe' pkgs.coreutils "env"} XDG_DATA_DIRS=${greeterDataDirs}"
-    "PATH=${lib.makeBinPath [ pkgs.bubblewrap ]}:$PATH"
-    "GTK_USE_PORTAL=0 GDK_DEBUG=no-portals GSK_RENDERER=cairo LIBSEAT_BACKEND=logind XKB_DEFAULT_OPTIONS=grp:caps_toggle"
-    "XKB_DEFAULT_LAYOUT=${lib.escapeShellArg keyboardLayout}"
-    "${lib.getExe' pkgs.dbus "dbus-run-session"} ${lib.getExe cage}"
-    "${lib.escapeShellArgs greeter.cageArgs} -- ${lib.getExe greeter.package}"
-  ];
-  services.greetd.restart = !autoLogin.enable;
-  systemd.services.greetd = {
-    after = [ "systemd-udev-trigger.service" ];
-    serviceConfig = {
-      ExecCondition = checkGraphics;
-      RestartSec = "1s";
-    };
-  };
-
   systemd.user.services.oninix-panel = {
     description = "OniNix panels, Control Station and desktop overlays";
+    unitConfig = {
+      ConditionEnvironment = "WAYLAND_DISPLAY";
+      StartLimitIntervalSec = 300;
+      StartLimitBurst = 20;
+    };
     partOf = [ "graphical-session.target" ];
-    after = [ "graphical-session.target" "oninix-theme.service" "mako.service" ];
-    wants = [ "oninix-theme.service" "mako.service" "oninix-wallpaper.service" ];
+    after = [ "graphical-session.target" "oninix-theme.service" ];
+    wants = [ "oninix-theme.service" ];
     path = [ "/run/wrappers" "/run/current-system/sw" ];
     environment = {
       inherit (config.environment.sessionVariables)
         ONINIX_DESKTOP_STYLE ONINIX_LAPTOP_POWER ONINIX_MUSIC_VISUALIZER;
+      ONINIX_SINGLE_SHELL = "1";
     };
     serviceConfig = {
+      Type = "exec";
+      KillMode = "control-group";
       ExecStart = "${share}/bin/oninix-shell -n";
-      MemoryHigh = "1G";
-      MemoryMax = "2G";
+      MemoryHigh = "2G";
+      MemoryMax = "4G";
       Restart = "on-failure";
-      RestartSec = 2;
+      RestartSec = 3;
+    };
+  };
+  systemd.user.services.oninix-vram-guard = lib.mkIf cfg.desktop.vramGuard {
+    description = "Protect desktop VRAM from local models and recover a damaged panel";
+    wantedBy = [ "graphical-session.target" ];
+    partOf = [ "graphical-session.target" ];
+    after = [ "wayland-session-waitenv.service" ];
+    path = [ "/run/wrappers" "/run/current-system/sw" ];
+    serviceConfig = {
+      ExecStart = "${share}/bin/oninix-vram-guard";
+      Restart = "on-failure";
+      RestartSec = 5;
+      Nice = 10;
+      MemoryMax = "128M";
+      NoNewPrivileges = true;
     };
   };
   systemd.user.services.oninix-theme = {
@@ -242,18 +170,6 @@ lib.mkIf cfg.enable {
       OnUnitActiveSec = "10min";
     };
   };
-  systemd.user.services.oninix-wallpaper = {
-    description = "OniNix wallpaper service";
-    partOf = [ "graphical-session.target" ];
-    after = [ "graphical-session.target" ];
-    path = [ "/run/wrappers" "/run/current-system/sw" ];
-    serviceConfig = {
-      ExecStart = "${lib.getExe pkgs.hyprpaper} -c ${hyprpaperConfig}";
-      ExecStartPost = "${applyWallpaper}";
-      Restart = "on-failure";
-      RestartSec = 2;
-    };
-  };
   systemd.user.services.oninix-keep-awake = {
     description = "Suspend automatic idle actions while the desktop is in use";
     partOf = [ "graphical-session.target" ];
@@ -294,6 +210,7 @@ lib.mkIf cfg.enable {
     wantedBy = [ "graphical-session.target" ];
     partOf = [ "graphical-session.target" ];
     after = [ "wayland-session-waitenv.service" ];
+    before = [ "oninix-panel.service" ];
     serviceConfig = {
       ExecStart = "${pkgs.kdePackages.polkit-kde-agent-1}/libexec/polkit-kde-authentication-agent-1";
       Restart = "on-failure";
@@ -388,13 +305,12 @@ lib.mkIf cfg.enable {
   };
 
   environment.systemPackages = with pkgs; [
-    session
     share
     quickshell
     hyprsunset
     kitty
     fuzzel
-    mako
+    imagemagick
     wl-clipboard
     cliphist
     grim

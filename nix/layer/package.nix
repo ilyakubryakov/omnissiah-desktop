@@ -37,48 +37,32 @@ let
       [Unit]
       Description=OniNix desktop layer
       PartOf=graphical-session.target
-      Wants=oninix-theme.service oninix-panel.service oninix-wallpaper.service oninix-notifications.service oninix-notify-log.service
+      Wants=oninix-theme.service oninix-panel.service oninix-notify-log.service
       Wants=oninix-idle.service oninix-dictation.service oninix-voice-profile.service oninix-notebook-reminders.service
       Wants=oninix-update-check.timer oninix-theme-schedule.timer caldash.timer
     '';
     "oninix-panel.service" = ''
       [Unit]
       Description=OniNix panels and Control Station
+      ConditionEnvironment=WAYLAND_DISPLAY
+      StartLimitIntervalSec=300
+      StartLimitBurst=20
       PartOf=oninix-layer.target
-      After=graphical-session.target oninix-theme.service oninix-notifications.service
+      Conflicts=mako.service
+      After=graphical-session.target oninix-theme.service mako.service
 
       [Service]
+      Type=exec
+      KillMode=control-group
+      Environment=ONINIX_SINGLE_SHELL=1
       ExecStart=${launch} oninix-shell -n
-      MemoryMax=3G
+      MemoryMax=4G
       Restart=on-failure
-      RestartSec=2
+      RestartSec=3
     '';
     "oninix-theme.service" = service "Apply the OniNix desktop palette" "oninix-theme" ''
       Type=oneshot
       RemainAfterExit=yes
-    '';
-    "oninix-wallpaper.service" = ''
-      [Unit]
-      Description=OniNix wallpaper
-      After=oninix-theme.service
-      PartOf=oninix-layer.target
-
-      [Service]
-      ExecStart=${launch} bash -c 'exec swaybg -i "$(oninix-theme wallpaper-path)" -m fill'
-    '';
-    "oninix-notifications.service" = ''
-      [Unit]
-      Description=OniNix notifications
-      After=oninix-theme.service
-      PartOf=oninix-layer.target
-      Conflicts=mako.service
-
-      [Service]
-      ExecStart=${launch} oninix-mako
-      Type=dbus
-      BusName=org.freedesktop.Notifications
-      Restart=on-failure
-      RestartSec=2
     '';
     "oninix-idle.service" = service "OniNix idle and lock actions" "sh -c 'exec \"$$ONINIX_SHARE/hypr/scripts/idle.sh\"'" ''
       Restart=always
@@ -175,7 +159,7 @@ in
 buildEnv {
   name = "oninix-layer";
   paths = [ share terminal integration ] ++ (with pkgs; [
-    quickshell fuzzel rofi mako swaybg wl-clipboard cliphist grim slurp swappy wf-recorder
+    quickshell fuzzel rofi imagemagick wl-clipboard cliphist grim slurp swappy wf-recorder
     hyprpicker (tesseract.override { enableLanguages = [ "eng" "rus" ]; }) zbar
     brightnessctl playerctl pavucontrol kdePackages.dolphin papirus-icon-theme cava libcanberra sound-theme-freedesktop
     libnotify glib jq bubblewrap gum nvd pciutils whisper-cpp ffmpeg-headless btop

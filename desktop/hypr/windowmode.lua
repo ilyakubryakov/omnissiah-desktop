@@ -1,6 +1,7 @@
 
 local titlebars = require("titlebars")
-local own_float = require("rules").own_float
+local rules = require("rules")
+local own_float = rules.own_float
 
 local M = { enabled = false, modes = {} }
 local state_dir = (os.getenv("XDG_STATE_HOME") or (os.getenv("HOME") .. "/.local/state")) .. "/oninix/"
@@ -100,8 +101,18 @@ local function top_room(window)
     for _, m in ipairs(members) do
         if titlebars.has_bar(m) then room = titlebars.BAR_HEIGHT; break end
     end
-    if #members > 1 then
-        room = room + (tonumber(hl.get_config("group.groupbar.height")) or 0)
+    if window.group and #members > 0 then
+        local function num_cfg(key)
+            local v = hl.get_config(key)
+            return tonumber(v) or 0
+        end
+        local bar_h = num_cfg("group.groupbar.height")
+        local gaps_out = num_cfg("group.groupbar.gaps_out")
+        local ind_h = num_cfg("group.groupbar.indicator_height")
+        local ind_gap = num_cfg("group.groupbar.indicator_gap")
+        local upper = hl.get_config("group.groupbar.keep_upper_gap")
+        local gap_count = (upper == false or upper == 0) and 1 or 2
+        room = room + bar_h + ind_h + ind_gap + gap_count * gaps_out
     end
     return room
 end
@@ -306,6 +317,9 @@ local function set_up_floating()
         hl.config({ decoration = { shadow = { enabled = true, range = 16, render_power = 3, color = colors.shadow or "rgba(00000059)" } } })
         hl.window_rule({ name = "oninix-no-shadow", match = { class = ".*" }, no_shadow = true })
         hl.window_rule({ name = "oninix-floating-shadow", match = { float = true }, no_shadow = false })
+        if rules.unity_helper then
+            hl.window_rule({ name = "oninix-unity-helper-no-shadow", match = rules.unity_helper, no_shadow = true })
+        end
     end
     return titlebars.setup()
 end

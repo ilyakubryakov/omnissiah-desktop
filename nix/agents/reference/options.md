@@ -15,6 +15,10 @@ Set these in `/etc/nixos/settings.nix` under `oninix`. Everything not listed her
 | `oninix.desktop.musicVisualizer` | bool, true | Music visualizer and lock-screen spectrum. |
 | `oninix.desktop.monoIcons` | bool, true | Automatic monochrome app icons. |
 | `oninix.desktop.gpuRecording` | bool, false | Hardware-accelerated recording. |
+| `oninix.desktop.vramGuard` | bool, `features.ai` and NVIDIA | Evict local AI models under VRAM pressure and recover a damaged panel. |
+| `oninix.greeter.quickshell.enable` | bool, true | Use the Quickshell login screen instead of ReGreet. |
+| `oninix.greeter.quickshell.host` | `cage` or `hyprland`, `cage` | Compositor under the Quickshell login screen. |
+| `oninix.greeter.quickshell.layouts` | list of strings, follows XKB layout | Keyboard layouts for the Hyprland greeter host. |
 | `oninix.features.gaming` | bool, false | Steam, Proton, Game mode, launchers. |
 | `oninix.features.coding` | bool, false | Editors, toolchains, developer tools. |
 | `oninix.features.music` | bool, false | Low-latency audio and a DAW. |
