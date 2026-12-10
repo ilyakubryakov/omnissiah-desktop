@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+case ${1-} in
+    --help|-h)
+        printf '%s\n' 'Usage: oninix-panel-restart' \
+            'Restart oninix-panel.service with a brief screen cover when available.'
+        exit 0 ;;
+    '') [ "$#" -eq 0 ] || exit 2 ;;
+    *) printf '%s\n' 'Usage: oninix-panel-restart' >&2; exit 2 ;;
+esac
+
+unit=oninix-panel.service
+config="${ONINIX_SHARE:-/run/current-system/sw/share/oninix}/quickshell/restart-cover.qml"
+runtime=${XDG_RUNTIME_DIR:-/run/user/$UID}
+
+can_cover() {
+    [[ -n ${WAYLAND_DISPLAY:-} && -n ${HYPRLAND_INSTANCE_SIGNATURE:-} && -r $config && -d $runtime ]] || return 1
+    for cmd in quickshell systemd-run hyprctl jq pidof timeout; do
+        command -v "$cmd" >/dev/null || return 1
+    done
+    [[ $(<"$runtime/oninix-desktop/locked") != 1 ]] || return 1
+    ! pidof -q hyprlock || return 1
+    if [[ -r $runtime/oninix-desktop/mode.json ]] &&
+        jq -e '.name == "game"' "$runtime/oninix-desktop/mode.json" >/dev/null 2>&1; then
+        return 1
+    fi
+    local monitors
+    monitors=$(timeout 0.25s hyprctl -j monitors 2>/dev/null) || return 1
+    jq -e 'any(.[]; (.solitaryBlockedBy | type) == "array" and
+             (.solitaryBlockedBy | index("WORKSPACE") | not))
+        and all(.[]; (.solitaryBlockedBy // []) | index("LOCK") | not)' \
+        >/dev/null 2>&1 <<<"$monitors"
+}
+
+if ! can_cover 2>/dev/null || ! cover_dir=$(mktemp -d "$runtime/oninix-panel-restart.XXXXXXXX"); then
+    exec systemctl --user restart "$unit"
+fi
+
+set_cover() {
+    printf '%s\n' "$1" > "$cover_dir/next" && mv -f -- "$cover_dir/next" "$cover_dir/request"
+}
+trap 'rm -rf -- "$cover_dir"' EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+if ! set_cover wait; then
+    systemctl --user restart "$unit"
+    exit $?
+fi
+
+export LC_ALL=C
+cover_deadline=$((${EPOCHREALTIME/./} + 4000000))
+cover_env=(
+    --setenv="ONINIX_PANEL_COVER_DIR=$cover_dir"
+    --setenv="WAYLAND_DISPLAY=$WAYLAND_DISPLAY"
+    --setenv="HYPRLAND_INSTANCE_SIGNATURE=$HYPRLAND_INSTANCE_SIGNATURE"
+)
+if [[ -n ${QT_QUICK_BACKEND:-} ]]; then
+    cover_env+=(--setenv="QT_QUICK_BACKEND=$QT_QUICK_BACKEND")
+elif [[ ${ONINIX_LAYER:-} == 1 ]]; then
+    cover_env+=(--setenv="QT_QUICK_BACKEND=software")
+fi
+if [[ -n ${QT_PLUGIN_PATH:-} ]]; then
+    cover_env+=(--setenv="QT_PLUGIN_PATH=$QT_PLUGIN_PATH")
+fi
+timeout 0.35s systemd-run --user --no-block --quiet --collect \
+    --unit="${cover_dir##*/}.service" "${cover_env[@]}" \
+    "$(command -v timeout)" --signal=KILL 4s "$(command -v quickshell)" -n -p "$config" \
+    >/dev/null 2>&1
+started=$?
+if (( started == 0 )); then
+    for ((attempt=0; attempt<12; ++attempt)); do
+        [[ -s $cover_dir/captured || -s $cover_dir/done ]] && break
+        sleep 0.05
+    done
+    if [[ -s $cover_dir/captured ]] && can_cover 2>/dev/null && set_cover show; then
+        for ((attempt=0; attempt<6; ++attempt)); do
+            [[ -s $cover_dir/ready || -s $cover_dir/done ]] && break
+            sleep 0.05
+        done
+    fi
+fi
+if [[ -s $cover_dir/ready ]]; then
+    outputs=$(<"$cover_dir/ready")
+else
+    outputs=
+    set_cover cancel 2>/dev/null
+fi
+
+status=0
+systemctl --user restart "$unit" || status=$?
+
+if [[ -n $outputs ]]; then
+    ready=
+    if (( status == 0 )); then
+        pid=
+        for ((attempt=0; attempt<80 && ${EPOCHREALTIME/./}<cover_deadline; ++attempt)); do
+            [[ -s $cover_dir/done ]] && break
+            if [[ ! $pid =~ ^[1-9][0-9]*$ ]]; then
+                pid=$(timeout 0.15s systemctl --user show --property=MainPID --value "$unit" 2>/dev/null) || pid=
+            fi
+            if [[ $pid =~ ^[1-9][0-9]*$ ]]; then
+                ready=$(timeout 0.1s quickshell ipc --pid "$pid" --any-display call restartCover ready "$outputs" 2>/dev/null)
+                [[ $ready == true ]] && break
+            fi
+            sleep 0.05
+        done
+    fi
+    if [[ $ready == true ]] || (( status != 0 )); then
+        set_cover reveal 2>/dev/null
+        for ((attempt=0; attempt<11; ++attempt)); do
+            [[ -s $cover_dir/done ]] && break
+            sleep 0.05
+        done
+    fi
+fi
+exit "$status"

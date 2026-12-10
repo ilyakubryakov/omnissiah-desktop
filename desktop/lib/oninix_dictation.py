@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import signal
 import socket
@@ -175,15 +176,113 @@ class Dictation:
         self.message = 'Recovered text. Copy it when ready.' if self.text else 'An interrupted recording can be retried.' if self.phase == 'error' else ''
         self.nodes = []
         self.nodes_at = 0
+        self._nodes_refreshing = False
         self.download = {}
         self.downloading = False
         self.blocked = 0
         self.closed = False
         self.ducked = False
+        self._duck_gen = 0
+        self._duck_holders = set()
+        self._seq = 0
+        self._boot = f'{os.getpid()}-{int(time.time() * 1000)}'
+        self._watchers = []
+        self._watchers_lock = threading.Lock()
         threading.Thread(target=self.monitor, daemon=True).start()
 
-    def devices(self):
-        if time.monotonic() - self.nodes_at > 3:
+    def add_watcher(self, wfile):
+        entry = (wfile, threading.Lock())
+        with self._watchers_lock:
+            self._watchers.append(entry)
+        return entry
+
+    def remove_watcher(self, entry):
+        with self._watchers_lock:
+            try:
+                self._watchers.remove(entry)
+            except ValueError:
+                pass
+
+    def _send_watcher(self, entry, payload):
+        wfile, wlock = entry
+        try:
+            with wlock:
+                wfile.write(payload)
+                wfile.flush()
+            return True
+        except OSError:
+            return False
+
+    def notify(self):
+        with self.lock:
+            self._seq += 1
+        with self._watchers_lock:
+            watchers = list(self._watchers)
+        if not watchers:
+            return
+        payload = (json.dumps({'event': 'status', 'data': self.status()}, ensure_ascii=False) + '\n').encode()
+        dead = [entry for entry in watchers if not self._send_watcher(entry, payload)]
+        if dead:
+            with self._watchers_lock:
+                for entry in dead:
+                    try:
+                        self._watchers.remove(entry)
+                    except ValueError:
+                        pass
+
+    def _refresh_devices_async(self):
+        with self.lock:
+            if self._nodes_refreshing or self.closed:
+                return
+            self._nodes_refreshing = True
+        def worker():
+            try:
+                nodes = [n for n in speech.devices() if n['kind'] == 'mic']
+                with self.lock:
+                    self.nodes = nodes
+                    self.nodes_at = time.monotonic()
+            except Exception:
+                pass
+            finally:
+                with self.lock:
+                    self._nodes_refreshing = False
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _duck_async(self, gen):
+        holder = f'dictation-{gen}'
+        def worker():
+            try:
+                ducked = oninix_duck.duck(holder) >= 0
+            except Exception:
+                return
+            if not ducked:
+                return
+            to_restore = []
+            with self.lock:
+                if self._duck_gen == gen and self.phase in ('recording', 'transcribing'):
+                    for old in list(self._duck_holders):
+                        if old != holder:
+                            self._duck_holders.discard(old)
+                            to_restore.append(old)
+                    self._duck_holders.add(holder)
+                    self.ducked = True
+                else:
+                    to_restore.append(holder)
+            for old_holder in to_restore:
+                try:
+                    oninix_duck.restore(old_holder)
+                except Exception:
+                    with self.lock:
+                        self._duck_holders.add(old_holder)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def devices(self, allow_stale=False):
+        age = time.monotonic() - self.nodes_at
+        if allow_stale and self.nodes:
+            if age > 3:
+                self._refresh_devices_async()
+            return self.nodes
+        if age > 30 or not self.nodes:
             self.nodes = [n for n in speech.devices() if n['kind'] == 'mic']
             self.nodes_at = time.monotonic()
         return self.nodes
@@ -196,7 +295,7 @@ class Dictation:
                         monitor=self.target.get('monitor',-1), settings=settings(), devices=nodes,
                         microphone=speech.read(STATE/'device.json',{}).get('name','default'),
                         ready=speech.model_ready(settings()['model']) and speech.vad_ready(), download=self.download,
-                        blocked=self.blocked)
+                        blocked=self.blocked, seq=self._seq, boot=self._boot)
 
     def stop_capture(self):
         if self.process:
@@ -236,37 +335,47 @@ class Dictation:
                 if self.text:
                     self.blocked+=1
                     self.message='Previous text is still waiting. Copy or dismiss it, then hold the key again.'
-                    return self.status()
-                voice=speech.profile()
-                if voice and not voice.get('enabled', True):
-                    self.phase='error'; self.message='Voice is off: '+voice.get('reason','')+' Run oninix-voice-profile --force to enable it.'
-                    return self.status()
-                config=settings()
-                if not speech.model_ready(config['model']) or not speech.vad_ready():
-                    self.phase='error'; self.message='Download the dictation models in Notebook → Meet → Setup.'
-                    return self.status()
-                assistant=request.get('mode')=='assistant'
-                self.mode='assistant' if assistant else 'dictation'
-                self.target=focus(allow_empty=assistant)
-                expected=request.get('target')
-                if not assistant and expected is not None and (not isinstance(expected,dict) or
-                        any(expected.get(k) != self.target.get(k) for k in ('address','pid'))):
-                    raise ValueError('Focus changed before recording started. Hold Right Alt again in the text field.')
-                if assistant and not ASSISTANT.exists():
-                    raise ValueError('The machine spirit is not set up yet.')
-                if not assistant:
-                    executable('wl-copy')
-                    executable('wl-paste')
-                self.ducked=oninix_duck.duck('dictation')>=0
-                nodes=self.devices()
-                selected=speech.read(STATE/'device.json',{}).get('name','default')
-                node=next((n for n in nodes if n['default']),nodes[0] if nodes else None) if selected=='default' else next((n for n in nodes if n['name']==selected),None)
-                if not node: raise ValueError('Choose an available microphone in dictation settings.')
-                self.clear_audio(); self.cancelled.clear(); self.keys_up.clear()
-                self.token=token; self.config=config; self.microphone=node['name']; self.message='Hold Right Ctrl to talk to the machine spirit' if assistant else 'Hold Right Alt to speak'
-                self.started=time.monotonic()
-                self.process=subprocess.Popen([speech.binary('pw-record'),'--target',self.microphone,'--rate','16000','--channels','1','--format','s16','--properties','{ node.name = oninix-dictation node.dont-reconnect = true }',str(RUNTIME/'voice.wav')],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
-                self.phase='recording'
+                else:
+                    voice = speech.profile()
+                    if voice and not voice.get('enabled', True):
+                        self.phase = 'error'
+                        self.message = 'Voice is off: ' + voice.get('reason', '') + ' Run oninix-voice-profile --force to enable it.'
+                    else:
+                        config = settings()
+                        if not speech.model_ready(config['model']) or not speech.vad_ready():
+                            self.phase = 'error'
+                            self.message = 'Download the dictation models in Notebook → Meet → Setup.'
+                        else:
+                            assistant = request.get('mode') == 'assistant'
+                            self.mode = 'assistant' if assistant else 'dictation'
+                            self.target = focus(allow_empty=assistant)
+                            expected = request.get('target')
+                            if not assistant and expected is not None and (not isinstance(expected, dict) or
+                                    any(expected.get(k) != self.target.get(k) for k in ('address', 'pid'))):
+                                raise ValueError('Focus changed before recording started. Hold Right Alt again in the text field.')
+                            if assistant and not ASSISTANT.exists():
+                                raise ValueError('The machine spirit is not set up yet.')
+                            if not assistant:
+                                executable('wl-copy')
+                                executable('wl-paste')
+                            nodes = self.devices(allow_stale=True)
+                            selected = speech.read(STATE / 'device.json', {}).get('name', 'default')
+                            node = next((n for n in nodes if n['default']), nodes[0] if nodes else None) if selected == 'default' else next((n for n in nodes if n['name'] == selected), None)
+                            if not node and self.nodes_at > 0:
+                                self.nodes_at = 0
+                                nodes = self.devices()
+                                node = next((n for n in nodes if n['default']), nodes[0] if nodes else None) if selected == 'default' else next((n for n in nodes if n['name'] == selected), None)
+                            if not node:
+                                raise ValueError('Choose an available microphone in dictation settings.')
+                            self.clear_audio(); self.cancelled.clear(); self.keys_up.clear()
+                            self.token = token; self.config = config; self.microphone = node['name']
+                            self.message = 'Hold Right Ctrl to talk to the machine spirit' if assistant else 'Hold Right Alt to speak'
+                            self.started = time.monotonic()
+                            self.started_wall = time.time()
+                            self.process = subprocess.Popen([speech.binary('pw-record'), '--target', self.microphone, '--rate', '16000', '--channels', '1', '--format', 's16', '--properties', '{ node.name = oninix-dictation node.dont-reconnect = true }', str(RUNTIME / 'voice.wav')], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                            self.phase = 'recording'
+                            self._duck_gen += 1
+                            self._duck_async(self._duck_gen)
             elif op == 'release':
                 if token == self.token and request.get('keys_up') is True:
                     self.keys_up.set()
@@ -305,14 +414,18 @@ class Dictation:
                 self.clear_audio(); self.draft.unlink(missing_ok=True)
             else: raise ValueError('Unknown dictation action.')
             if len(self.finished)>128: self.finished={self.token}
-        return self.status()
+            self._seq += 1
+        snap = self.status()
+        self.notify()
+        return snap
 
     def launch_recognition(self, auto_insert):
         self.phase='transcribing'; self.message='Recognizing speech locally…'
-        self.thread=threading.Thread(target=self.recognize,args=(auto_insert,),daemon=True)
+        self.thread=threading.Thread(target=self.recognize,args=(auto_insert, self.token),daemon=True)
         self.thread.start()
 
-    def recognize(self, auto_insert):
+    def recognize(self, auto_insert, rec_token=None):
+        rec_token = self.token if rec_token is None else rec_token
         try:
             speech.run([speech.binary('ffmpeg'),'-nostdin','-y','-v','error','-ignore_length','1','-i',str(RUNTIME/'voice.wav'),'-ar','16000','-ac','1','-c:a','pcm_s16le',str(RUNTIME/'input.wav')],self.cancelled,timeout=30)
             with wave.open(str(RUNTIME/'input.wav')) as f:
@@ -334,14 +447,16 @@ class Dictation:
                 if self.cancelled.is_set(): raise ValueError('Cancelled')
                 self.text=text
                 if not text:
-                    self.phase='empty'; self.message='No speech detected'; self.clear_audio(); return
+                    self.phase='empty'; self.message='No speech detected'; self._seq += 1; self.clear_audio(); return
                 atomic(self.draft,text)
             if auto_insert and self.mode=='assistant':
                 result=subprocess.run([str(ASSISTANT),'ask'],input=text,text=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=20)
                 with self.lock:
+                    if self.cancelled.is_set():
+                        raise ValueError('Cancelled')
                     if result.returncode:
                         raise ValueError('The machine spirit did not take the text. Copy it and retry.')
-                    self.phase='handed'; self.message='Sent to the machine spirit'; self.text=''
+                    self.phase='handed'; self.message='Sent to the machine spirit'; self.text=''; self._seq += 1
                     self.draft.unlink(missing_ok=True); self.clear_audio()
                 return
             if auto_insert:
@@ -355,6 +470,7 @@ class Dictation:
                     self.draft.unlink(missing_ok=True)
                 else:
                     self.phase='review'; self.message='Text is ready. Focus changed or a shortcut key is still held; copy it when ready.'
+                self._seq += 1
                 self.clear_audio()
         except Exception as exc:
             with self.lock:
@@ -363,40 +479,106 @@ class Dictation:
                 else:
                     self.phase='review' if self.text else 'error'
                     self.message=str(exc) if isinstance(exc,ValueError) else 'Dictation failed. Your recording is kept; check the microphone and retry.'
+                self._seq += 1
         finally:
             with self.lock:
-                self.finished.add(self.token)
+                self.finished.add(rec_token)
+                self._seq += 1
+            self.notify()
 
     def monitor(self):
-        previous=time.time()
+        previous = time.time()
+        last_tidy = 0.0
+        last_idle_dev = 0.0
+        self._refresh_devices_async()
         while not self.closed:
             time.sleep(.25)
+            now = time.time()
+            mono = time.monotonic()
+            gap = now - previous
+            previous = now
+            restore_holders = []
+            do_tidy = (mono - last_tidy) >= 10
+            if do_tidy:
+                last_tidy = mono
+            changed = False
+            check_dev = False
+            check_focus = False
+            mode = 'dictation'
+            mic = ''
+            rec_token = ''
             with self.lock:
-                now=time.time(); gap=now-previous; previous=now
-                if self.ducked and self.phase not in ('recording','transcribing'):
-                    self.ducked=False; oninix_duck.restore('dictation')
-                if int(now)%10==0 and now-int(now)<.25:
-                    oninix_duck.tidy()
-                if self.phase!='recording': continue
+                if (self.ducked or self._duck_holders) and self.phase not in ('recording', 'transcribing'):
+                    self.ducked = False
+                    restore_holders = list(self._duck_holders) or ['dictation']
+                    self._duck_holders.clear()
+                if self.phase == 'recording':
+                    try:
+                        if gap > 10:
+                            raise ValueError('Recording interrupted by sleep. Retry or dismiss it.')
+                        if mono - self.started > LIMIT:
+                            self.stop_capture(); self.keys_up.set(); self.launch_recognition(False)
+                            self._seq += 1
+                            changed = True
+                        elif self.process and self.process.poll() is not None:
+                            raise ValueError('Microphone recording stopped. Check the input device.')
+                        else:
+                            check_dev = (mono - self.nodes_at) > 3
+                            check_focus = int(mono * 4) % 4 == 0
+                            mode = self.mode
+                            mic = self.microphone
+                            rec_token = self.token
+                            path = RUNTIME / 'voice.wav'
+                            if path.exists() and path.stat().st_size > 4096:
+                                with path.open('rb') as f:
+                                    f.seek(-4096, 2); values = array.array('h', f.read(4096))
+                                self.level = min(1, (sum(x * x for x in values) / len(values)) ** .5 / 8192)
+                    except Exception as exc:
+                        self.stop_capture(); self.phase = 'error'; self.message = str(exc)
+                        self._seq += 1
+                        changed = True
+                elif (mono - last_idle_dev) >= 45:
+                    last_idle_dev = mono
+                    self._refresh_devices_async()
+            for holder in restore_holders:
                 try:
-                    if gap>10: raise ValueError('Recording interrupted by sleep. Retry or dismiss it.')
-                    if time.monotonic()-self.started>LIMIT:
-                        self.stop_capture(); self.keys_up.set(); self.launch_recognition(False); continue
-                    if self.process.poll() is not None: raise ValueError('Microphone recording stopped. Check the input device.')
-                    if self.microphone not in [n['name'] for n in self.devices()]: raise ValueError('The microphone disconnected.')
-                    if int(time.monotonic()*4)%4==0:
-                        focus(allow_empty=self.mode=='assistant')
-                    path=RUNTIME/'voice.wav'
-                    if path.exists() and path.stat().st_size>4096:
-                        with path.open('rb') as f: f.seek(-4096,2); values=array.array('h',f.read(4096))
-                        self.level=min(1,(sum(x*x for x in values)/len(values))**.5/8192)
+                    oninix_duck.restore(holder)
+                except Exception:
+                    with self.lock:
+                        self._duck_holders.add(holder)
+            if do_tidy:
+                try:
+                    oninix_duck.tidy()
+                except Exception:
+                    pass
+            if check_dev:
+                try:
+                    live = [n for n in speech.devices() if n['kind'] == 'mic']
+                    with self.lock:
+                        self.nodes = live
+                        self.nodes_at = time.monotonic()
+                        if self.phase == 'recording' and self.token == rec_token and mic not in [n['name'] for n in live]:
+                            self.stop_capture(); self.phase = 'error'; self.message = 'The microphone disconnected.'
+                            self._seq += 1
+                            changed = True
+                except Exception:
+                    pass
+            if check_focus:
+                try:
+                    focus(allow_empty=mode == 'assistant')
                 except Exception as exc:
-                    self.stop_capture(); self.phase='error'; self.message=str(exc)
+                    with self.lock:
+                        if self.phase == 'recording' and self.token == rec_token:
+                            self.stop_capture(); self.phase = 'error'; self.message = str(exc)
+                            self._seq += 1
+                            changed = True
+            if changed:
+                self.notify()
 
     def download_models(self):
         try:
             key=settings()['model']
-            self.download=dict(state='downloading',progress=0)
+            self.download=dict(state='downloading',progress=0); self.notify()
             speech.Meetings.download_model(self, key)
             if not speech.model_ready(key) or not speech.vad_ready():
                 raise ValueError('Whisper download failed.')
@@ -404,7 +586,9 @@ class Dictation:
             if self.phase=='error': self.message='Models ready. Hold Right Alt in a text field.'
         except Exception:
             self.download=dict(state='error',message='Model download failed. Check your connection and retry.')
-        finally: self.downloading=False
+        finally:
+            self.downloading=False
+            self.notify()
 
 def serve():
     os.umask(0o077)
@@ -417,12 +601,38 @@ def serve():
             request={}
             try:
                 raw=self.rfile.readline(65537)
+                if not raw:
+                    return
                 if len(raw)>65536:raise ValueError('Request too large.')
-                request=json.loads(raw);result=dict(ok=True,data=manager.handle(request))
+                request=json.loads(raw)
+                if request.get('op')=='watch':
+                    self.connection.settimeout(1.0)
+                    entry=manager.add_watcher(self.wfile)
+                    try:
+                        initial=(json.dumps({'event':'status','data':manager.status()},ensure_ascii=False)+'\n').encode()
+                        if not manager._send_watcher(entry,initial):
+                            return
+                        while not manager.closed:
+                            try:
+                                ready,_,_=select.select([self.connection],[],[],1.0)
+                                if not ready:
+                                    continue
+                                chunk=self.connection.recv(1)
+                                if not chunk:
+                                    break
+                            except OSError:
+                                break
+                    finally:
+                        manager.remove_watcher(entry)
+                    return
+                result=dict(ok=True,data=manager.handle(request))
             except ValueError as exc:
+                changed=False
                 with manager.lock:
                     if request.get('op') in ('press','retry') and manager.phase not in ('recording','transcribing','cancelling'):
-                        manager.phase='error';manager.message=str(exc)
+                        manager.phase='error';manager.message=str(exc);manager._seq+=1;changed=True
+                if changed:
+                    manager.notify()
                 result=dict(ok=False,message=str(exc))
             except Exception:result=dict(ok=False,message='Dictation action failed. Your draft is kept.')
             result['requestId']=request.get('requestId')
@@ -431,10 +641,14 @@ def serve():
     with socketserver.ThreadingUnixStreamServer(str(SOCKET),Handler) as server:
         def close(*_):
             manager.closed=True;manager.cancelled.set()
-            with manager.lock:manager.stop_capture()
-            raise SystemExit(0)
+            threading.Thread(target=server.shutdown,daemon=True).start()
         signal.signal(signal.SIGTERM,close);signal.signal(signal.SIGINT,close)
-        server.serve_forever()
+        try:
+            server.serve_forever()
+        finally:
+            manager.closed=True;manager.cancelled.set()
+            with manager.lock:
+                manager.stop_capture()
 
 def tail_level(path, position, previous):
     try: size = path.stat().st_size

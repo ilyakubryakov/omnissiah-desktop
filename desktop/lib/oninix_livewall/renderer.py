@@ -50,6 +50,7 @@ class Renderer:
         self.paused = False
         self.unloaded = False
         self.started_at = 0.0
+        self.surface_at = 0.0
         self.ran, self.settled = 0.0, False
         self.paused_at = 0.0
         self.frame_play = 0.0
@@ -100,6 +101,7 @@ class Renderer:
         self.started_at = time.monotonic()
         self.ran = 0.0
         self.settled = False
+        self.surface_at = time.time()
 
     def mpv(self, *command):
         try:

@@ -8,31 +8,145 @@ configuration {
     background-color: transparent;
     text-color: @th-fg;
     border-color: @th-border;
+    th-green: @th-accent;
+    th-red: @th-accent;
     spacing: 12px;
 }
 window {
     background-color: @th-bg;
     transparency: "real";
-    width: 960px;
+    width: 1120px;
     location: center;
     anchor: center;
     border: 1px;
     border-radius: 16px;
-    padding: 28px;
+    padding: 24px;
 }
-mainbox { children: [mode-switcher, inputbar, message, listview]; }
-mode-switcher { spacing: 6px; padding: 4px; background-color: @th-surface; border-radius: 12px; }
-button { padding: 10px 14px; border-radius: 8px; text-color: @th-muted; }
-button selected { background-color: @th-selected; text-color: @th-bright; }
-inputbar { padding: 16px; spacing: 16px; children: [prompt, entry]; background-color: @th-input; border-radius: 10px; }
-prompt { text-color: @th-accent; }
-entry { placeholder: "Search..."; placeholder-color: @th-dim; }
-message { padding: 0px 4px 10px; }
-textbox { font: "Inter 10"; text-color: @th-muted; }
-listview { lines: 10; columns: 1; fixed-height: true; scrollbar: false; spacing: 5px; }
-element { padding: 12px; border-radius: 8px; spacing: 14px; }
-element normal.normal { background-color: transparent; text-color: @th-fg; }
-element alternate.normal { background-color: transparent; text-color: @th-fg; }
-element selected.normal { background-color: @th-selected; text-color: @th-bright; }
-element-icon { size: 26px; background-color: inherit; }
-element-text { background-color: inherit; text-color: inherit; highlight: @th-highlight; vertical-align: 0.5; }
+mainbox {
+    spacing: 12px;
+    children: [mode-switcher, inputbar, message, listview];
+}
+mode-switcher {
+    spacing: 4px;
+    padding: 5px;
+    background-color: @th-surface;
+    border: 1px;
+    border-color: @th-border;
+    border-radius: 12px;
+}
+button {
+    font: "Inter 13";
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px;
+    border-color: transparent;
+    text-color: @th-muted;
+}
+button selected {
+    background-color: @th-selected;
+    border-color: @th-accent;
+    text-color: @th-bright;
+}
+inputbar {
+    padding: 14px 16px;
+    spacing: 14px;
+    children: [prompt, entry];
+    background-color: @th-input;
+    border: 1px;
+    border-color: @th-border;
+    border-radius: 10px;
+}
+prompt {
+    text-color: @th-accent;
+    vertical-align: 0.5;
+}
+entry {
+    placeholder: "Type to filter or search...";
+    placeholder-color: @th-dim;
+    vertical-align: 0.5;
+}
+message {
+    padding: 0px 6px 10px;
+    border: 0px 0px 1px 0px;
+    border-color: @th-border;
+}
+textbox {
+    font: "Inter 11";
+    text-color: @th-muted;
+}
+listview {
+    lines: 12;
+    columns: 1;
+    fixed-height: true;
+    scrollbar: true;
+    spacing: 4px;
+    padding: 4px 0px 0px 0px;
+}
+scrollbar {
+    width: 4px;
+    border: 0px;
+    handle-color: @th-muted;
+    handle-width: 4px;
+    padding: 0px 0px 0px 10px;
+}
+element {
+    padding: 10px 14px;
+    border-radius: 9px;
+    spacing: 14px;
+    border: 0px 0px 0px 3px;
+    border-color: transparent;
+}
+element normal.normal {
+    background-color: transparent;
+    text-color: @th-fg;
+}
+element alternate.normal {
+    background-color: transparent;
+    text-color: @th-fg;
+}
+element normal.active {
+    background-color: @th-surface;
+    border-color: @th-accent;
+    text-color: @th-bright;
+}
+element alternate.active {
+    background-color: @th-surface;
+    border-color: @th-accent;
+    text-color: @th-bright;
+}
+element normal.urgent {
+    background-color: @th-surface;
+    border-color: @th-red;
+    text-color: @th-bright;
+}
+element alternate.urgent {
+    background-color: @th-surface;
+    border-color: @th-red;
+    text-color: @th-bright;
+}
+element selected.normal {
+    background-color: @th-selected;
+    border-color: @th-accent;
+    text-color: @th-bright;
+}
+element selected.active {
+    background-color: @th-selected;
+    border-color: @th-green;
+    text-color: @th-bright;
+}
+element selected.urgent {
+    background-color: @th-selected;
+    border-color: @th-red;
+    text-color: @th-bright;
+}
+element-icon {
+    size: 26px;
+    background-color: inherit;
+    vertical-align: 0.5;
+}
+element-text {
+    background-color: inherit;
+    text-color: inherit;
+    highlight: @th-highlight;
+    vertical-align: 0.5;
+}

@@ -2,31 +2,28 @@ from .common import save
 from .common import runtime
 from .common import run
 from .common import read_json
-from .common import ENV
 import fcntl
 import json
 import time
 import subprocess
-import oninix_shell as shell
 import oninix_gaming as gaming
+import oninix_notify
+import oninix_shell as shell
 
 def modes():
-    return run(['makoctl', 'mode']).decode().splitlines()
+    return oninix_notify.modes()
 
-def update_mako_modes(changes):
-    with (runtime() / 'mako-modes.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        current = modes()
-        desired = [name for name in current if name not in changes]
-        desired.extend(name for name, enabled in changes.items() if enabled)
-        if sorted(desired) != sorted(current):
-            run(['makoctl', 'mode', '-s', '--', *desired])
+def update_notification_modes(changes):
+    current = modes()
+    for name, enabled in changes.items():
+        if enabled != (name in current):
+            oninix_notify.set_mode(name, enabled)
 
 def nightlight():
     return json.loads(run(['oninix-theme-schedule', '--status']))['nightlight']
 
 def set_dnd(value):
-    update_mako_modes({'do-not-disturb': value})
+    update_notification_modes({'do-not-disturb': value})
 
 def audio_defaults():
     objects = json.loads(run(['pw-dump']))
@@ -100,10 +97,10 @@ def profile(name, expect=None, auto=None, *, game_prompt=False):
             elif old.get('name') == 'music':
                 run(['oninix-audio', 'music', 'off'])
             if name == 'game' and old.get('name') != 'game':
-                update_mako_modes({'gaming': True})
+                update_notification_modes({'gaming': True})
                 game_state = gaming.enter()
             elif old.get('name') == 'game' and name != 'game':
-                update_mako_modes({'gaming': False})
+                update_notification_modes({'gaming': False})
                 gaming.leave(game_state)
         except Exception:
             rollback = [lambda: set_dnd(current['dnd'])]
@@ -115,9 +112,9 @@ def profile(name, expect=None, auto=None, *, game_prompt=False):
             elif old.get('name') == 'music' and name != 'music':
                 rollback.append(lambda: run(['oninix-audio', 'music', 'on']))
             if name == 'game' and old.get('name') != 'game':
-                rollback.append(lambda: update_mako_modes({'gaming': False}))
+                rollback.append(lambda: update_notification_modes({'gaming': False}))
             elif old.get('name') == 'game' and name != 'game':
-                rollback.append(lambda: update_mako_modes({'gaming': True}))
+                rollback.append(lambda: update_notification_modes({'gaming': True}))
             for restore in rollback:
                 try:
                     restore()
@@ -177,8 +174,8 @@ def game_started():
                    and games_running() is True, auto=auto):
         return
     try:
-        run(['notify-send', '--app-name=Game mode', '--icon=input-gaming', '--', 'Game mode on',
-             f'Turned on for the game. {name.capitalize()} mode comes back when it closes.'])
+        run(oninix_notify.argv('--app-name=Game mode', '--icon=input-gaming', '--', 'Game mode on',
+             f'Turned on for the game. {name.capitalize()} mode comes back when it closes.'))
     except (OSError, subprocess.SubprocessError):
         pass
     game_closed()
@@ -248,20 +245,15 @@ def game_offer(target, *, session=None):
     else:
         action, title = 'Return to Normal', 'Game closed'
         body = 'Click to return to Normal and restore paused apps and services.'
-    options = ['--urgency=critical'] if entering and session is not None else ['--expire-time=15000']
+    urgency = 'critical' if entering and session is not None else 'normal'
+    expire_ms = -1 if entering and session is not None else 15000
     try:
-        result = subprocess.run(['notify-send', '--app-name=Game mode', '--icon=input-gaming', '--wait',
-                                 '--print-id', *options, '--action=default=' + action, '--', title, body],
-                                capture_output=True, text=True, env=ENV, timeout=GAME_OFFER_SECONDS)
-        lines = result.stdout.split()
-    except subprocess.TimeoutExpired as error:
-        lines = (error.stdout or b'').decode(errors='replace').split()
-    if lines[-1:] == ['default']:
+        chosen = oninix_notify.wait_action(
+            title, body, app='Game mode', icon='input-gaming', urgency=urgency,
+            expire_ms=expire_ms, actions={'default': action}, timeout=GAME_OFFER_SECONDS)
+    except oninix_notify.Unavailable:
+        return
+    if chosen == 'default':
         if profile(target, expect=lambda old: mode_session(old) == expected and auto_of(old) is None,
                    game_prompt=True) and entering and session is not None:
             game_closed()
-    elif lines and lines[0].isdigit():
-        try:
-            run(['makoctl', 'dismiss', '-n', lines[0]])
-        except (OSError, subprocess.SubprocessError):
-            pass

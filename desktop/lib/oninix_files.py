@@ -1,7 +1,33 @@
+import contextlib
+import fcntl
 import json
 import os
 from pathlib import Path
 import tempfile
+
+@contextlib.contextmanager
+def file_lock(path, *, mode=0o600):
+    lock_path = Path(path) if str(path).endswith('.lock') else Path(str(path) + '.lock')
+    lock_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, mode)
+    with os.fdopen(fd, 'a+') as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield handle
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+def locked_atomic_write(path, data, *, lock_path=None, mode=0o600, **write_options):
+    with file_lock(lock_path or path):
+        atomic_write(path, data, mode=mode, **write_options)
+
+def locked_atomic_update(path, transform, *, default=None, value_type=None,
+                         lock_path=None, mode=0o600, **write_options):
+    with file_lock(lock_path or path):
+        current = read_json(path, default, value_type=value_type)
+        updated = transform(current)
+        write_json(path, updated, mode=mode, **write_options)
+        return updated
 
 def atomic_write(path, data, *, replace=True, mode=None, parent_mode=0o777,
                  fsync=False, fsync_parent=False, encoding='utf-8'):

@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from .common import save
 from .common import runtime
 from .common import run
@@ -68,8 +69,32 @@ def desktop_entry(path):
 
 def applications():
     dirs = [Path.home() / '.local/share'] + [Path(d) for d in os.environ.get('XDG_DATA_DIRS', '').split(':') if d]
+    bases = [d / 'applications' for d in dirs]
+    sig = []
+    user_apps = bases[0]
+    for base in bases:
+        try:
+            st = base.stat()
+            sig.append([str(base.resolve()), st.st_mtime_ns])
+        except OSError:
+            continue
+    if user_apps.is_dir():
+        for path in sorted(user_apps.rglob('*.desktop')):
+            try:
+                sig.append([str(path), path.stat().st_mtime_ns])
+            except OSError:
+                continue
+    cache_path = None
+    now_ts = time.time()
+    if os.environ.get('XDG_RUNTIME_DIR'):
+        cache_path = runtime() / 'apps-cache.json'
+        cached = read_json(cache_path, None)
+        if (isinstance(cached, dict) and cached.get('sig') == sig
+                and now_ts - float(cached.get('at', 0)) < 60
+                and isinstance(cached.get('apps'), dict)):
+            return {k: {**v, 'path': Path(v['path'])} for k, v in cached['apps'].items()}
     apps = {}
-    for base in (d / 'applications' for d in dirs):
+    for base in bases:
         for path in sorted(base.rglob('*.desktop')) if base.is_dir() else []:
             app_id = str(path.relative_to(base))[:-8].replace('/', '-')
             if app_id in apps:
@@ -80,6 +105,12 @@ def applications():
                             'class': entry.get('StartupWMClass', ''),
                             'shown': entry.get('Type') == 'Application' and entry.get('NoDisplay') != 'true'
                             and entry.get('Hidden') != 'true'}
+    if cache_path is not None:
+        try:
+            serial = {k: {**v, 'path': str(v['path'])} for k, v in apps.items()}
+            save(cache_path, {'at': now_ts, 'sig': sig, 'apps': serial})
+        except OSError:
+            pass
     return apps
 
 def applies_here(entry):
@@ -242,13 +273,14 @@ def system_info():
             'generations': len(generations), 'built': int(built), 'disks': disks}
 
 def default_apps(apps):
-    rows = []
-    for key, label, mimes in DEFAULT_APPS:
+    def query(item):
+        key, label, mimes = item
         current = run(['xdg-mime', 'query', 'default', mimes[0]]).decode().strip().removesuffix('.desktop')
         choices = sorted(({'id': i, 'name': a['name']} for i, a in apps.items() if a['shown'] and mimes[0] in a['mime']),
                          key=lambda c: c['name'].lower())
-        rows.append({'key': key, 'label': label, 'current': current, 'choices': choices})
-    return rows
+        return {'key': key, 'label': label, 'current': current, 'choices': choices}
+    with ThreadPoolExecutor(max_workers=len(DEFAULT_APPS)) as pool:
+        return list(pool.map(query, DEFAULT_APPS))
 
 def workspace_rules():
     rules = [{'class': k, 'workspace': int(v)} for k, v in read_conf('workspaces').items()

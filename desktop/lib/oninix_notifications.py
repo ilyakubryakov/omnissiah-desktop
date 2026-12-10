@@ -6,44 +6,24 @@ from pathlib import Path
 import re
 import time
 
-from oninix_shell import atomic
+from oninix_files import write_json
 
 TIERS = ('important', 'quiet', 'hidden')
 KEEP_DAYS = 21
 URGENCY = ('low', 'normal', 'critical')
-STYLE = {
-    'important': ['invisible=1', 'history=1', 'default-timeout=0', 'ignore-timeout=1'],
-    'quiet': ['invisible=1', 'history=1', 'default-timeout=1', 'ignore-timeout=1'],
-    'hidden': ['invisible=1', 'history=0', 'default-timeout=1', 'ignore-timeout=1'],
-}
+DEFAULT_RULES = []
+
 def state():
     return Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state'))) / 'oninix'
 
 def rules_path():
     return state() / 'notification-rules.json'
 
-def mako_path():
-    return state() / 'notification-rules.conf'
-
 def log_dir():
     return state() / 'notification-log'
 
 def feed_dir():
     return state() / 'notification-feed'
-
-def update_marker(*, changed=False):
-    directory = os.environ.get('XDG_RUNTIME_DIR')
-    if not directory:
-        return
-    marker = Path(directory) / 'oninix-mako-notify'
-    try:
-        if changed:
-            marker.touch(mode=0o600)
-        else:
-            fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-            os.close(fd)
-    except OSError:
-        pass
 
 def clean(text):
     if not isinstance(text, str) or len(text) > 200 or re.search(r'[\x00-\x1f\x7f]', text):
@@ -57,12 +37,16 @@ def valid(rule):
     except ValueError:
         return False
 
-def load_rules():
+def load_rules(*, strict=False):
     try:
         data = json.loads(rules_path().read_text())
+    except FileNotFoundError:
+        return [dict(r) for r in DEFAULT_RULES]
     except (OSError, ValueError):
-        return []
-    rows = data.get('rules', []) if isinstance(data, dict) else []
+        return None if strict else []
+    rows = data.get('rules') if isinstance(data, dict) else None
+    if not isinstance(rows, list) or (strict and not all(valid(r) for r in rows)):
+        return None if strict else []
     return [{'app': r['app'], 'summary': r.get('summary', ''), 'tier': r['tier']} for r in rows if valid(r)]
 
 @contextmanager
@@ -73,6 +57,9 @@ def rules_lock():
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 
+def save_rules(rules):
+    write_json(rules_path(), {'rules': rules}, indent=1, ensure_ascii=False, newline=True)
+
 def set_rule(app, summary, tier):
     app, summary = clean(app), clean(summary)
     if not app or tier not in TIERS + ('normal',):
@@ -81,8 +68,7 @@ def set_rule(app, summary, tier):
         rules = [r for r in load_rules() if (r['app'], r['summary']) != (app, summary)]
         if tier != 'normal':
             rules.append({'app': app, 'summary': summary, 'tier': tier})
-        atomic(rules_path(), json.dumps({'rules': rules}, indent=1, ensure_ascii=False) + '\n')
-        atomic(mako_path(), mako(rules))
+        save_rules(rules)
         return rules
 
 def tier(app, summary, rules):
@@ -93,23 +79,6 @@ def tier(app, summary, rules):
         if r['app'] == app and not r['summary']:
             return r['tier']
     return 'normal'
-
-def quote(value):
-    return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
-
-def mako(rules):
-    out = []
-    for r in sorted(rules, key=lambda r: bool(r['summary'])):
-        head = 'app-name=' + quote(r['app'])
-        if r['summary']:
-            head += ' summary=' + quote(r['summary'])
-        out += ['[' + head + ']'] + STYLE[r['tier']] + ['']
-    out += ['[urgency=critical]', 'invisible=1', 'history=1', 'default-timeout=0', 'ignore-timeout=1', '']
-    return '\n'.join(out)
-
-def render():
-    with rules_lock():
-        atomic(mako_path(), mako(load_rules()))
 
 def append(record, now=None, directory=None):
     now = time.time() if now is None else now
@@ -148,15 +117,6 @@ def read_log(days, now=None):
                 rows.append(row)
     return rows
 
-def arrivals(owner, ids, days=KEEP_DAYS, now=None):
-    wanted, found = set(ids), {}
-    if not owner or not wanted:
-        return found
-    for row in read_log(days, now):
-        if row.get('e') == 'notify' and row.get('o') == owner and row.get('id') in wanted:
-            found[row['id']] = int(row.get('t', 0))
-    return found
-
 class Monitor:
 
     def __init__(self, write, feed=None):
@@ -168,6 +128,8 @@ class Monitor:
         data = (message.get('payload') or {}).get('data') or []
         if kind == 'method_call' and member == 'Notify' and len(data) >= 7:
             hints = data[6] if isinstance(data[6], dict) else {}
+            if (hints.get('transient') or {}).get('data'):
+                return
             level = (hints.get('urgency') or {}).get('data', 1)
             self.pending = {k: v for k, v in self.pending.items() if now - v['at'] < 30}
             self.pending[(message.get('sender'), message.get('cookie'))] = {

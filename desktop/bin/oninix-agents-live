@@ -1,0 +1,1041 @@
+#!/usr/bin/env python3
+import hashlib
+import json
+import os
+import re
+import functools
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+import oninix_hypr
+from oninix_agents import AGENT_NAMES, extra_agent_mode
+from oninix_shell_policy import split_commands
+
+HOME = Path.home()
+CLAUDE = HOME / '.claude'
+PROC = Path('/proc')
+TAIL = 64 * 1024
+POLL = 2.0
+PROC_EVERY = 3
+TMUX_SOCKET = 'agents'
+TMUX_EVERY = 15
+
+WRITE_TOOLS = {'Edit', 'Write', 'MultiEdit', 'NotebookEdit'}
+READ_TOOLS = {'Read', 'Grep', 'Glob', 'LS', 'WebFetch', 'WebSearch', 'ToolSearch', 'LSP'}
+READ_COMMANDS = {'cat', 'sed', 'nl', 'rg', 'grep', 'ls', 'find', 'fd', 'head', 'tail', 'jq',
+                 'wc', 'less', 'tree', 'stat', 'file', 'diff', 'awk'}
+READ_GIT = {'diff', 'log', 'show', 'status', 'blame', 'grep'}
+STATE_ORDER = {'waiting': 0, 'writing': 1, 'running': 1, 'reading': 1, 'thinking': 1, 'idle': 2}
+TASKS = {'oninix-maintenance': 'System update', 'agent-review': 'Review', 'agent-evals': 'Evals',
+         'agent-smoke': 'Smoke test', 'oninix-doctor': 'Doctor fix', 'oninix-doctor-fix': 'Doctor fix',
+         'oninix-spirit': 'Machine Spirit', 'agent-plan': 'Plan'}
+
+def short(text, limit=60):
+    text = ' '.join(str(text).split())
+    return text if len(text) <= limit else text[:limit - 1] + '…'
+
+def project_dir(cwd, claude=CLAUDE):
+    return claude / 'projects' / re.sub(r'[^A-Za-z0-9]', '-', cwd)
+
+def label_for(cwd):
+    path = Path(cwd)
+    return path.name if path != HOME else '~'
+
+def variant(key):
+    return int(hashlib.sha1(key.encode()).hexdigest(), 16) % 6
+
+def read_tail(path, limit=TAIL, enough=None):
+    try:
+        with open(path, 'rb') as handle:
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
+            window = limit
+            while True:
+                handle.seek(max(0, size - window))
+                data = handle.read()
+                lines = data.split(b'\n')
+                if size > window:
+                    lines = lines[1:]
+                entries = []
+                for line in lines:
+                    if not line.strip():
+                        continue
+                    try:
+                        entries.append(json.loads(line))
+                    except ValueError:
+                        continue
+                ready = bool(entries) if enough is None else bool(enough(entries))
+                if ready or size <= window or window >= 1024 * 1024:
+                    return entries
+                window = min(size, window * 4)
+    except OSError:
+        return []
+
+def agy_tail_enough(entries):
+    return any(isinstance(e, dict) and e.get('type') in ('PLANNER_RESPONSE', 'USER_INPUT') for e in entries)
+
+PROGRAM = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,31}')
+GIT_COMMANDS = READ_GIT | {'add', 'commit', 'push', 'pull', 'fetch', 'checkout', 'switch', 'merge',
+                           'rebase', 'reset', 'restore', 'stash', 'tag', 'branch', 'clone', 'worktree',
+                           'rm', 'mv', 'cherry-pick', 'revert', 'ls-files', 'rev-parse', 'remote'}
+
+WRAPPERS = {'sudo', 'env', 'timeout', 'nice', 'command', 'exec', 'time', 'nohup', 'ionice', 'doas'}
+VALUE_OPTIONS = {'sudo': {'-u', '-g', '-C', '-D', '-h', '-p', '-r', '-t', '-U', '--user', '--group'},
+                 'doas': {'-u', '-C'}, 'env': {'-u', '-C', '-S', '--unset', '--chdir'},
+                 'timeout': {'-s', '-k', '--signal', '--kill-after'}, 'nice': {'-n', '--adjustment'},
+                 'ionice': {'-c', '-n', '-p', '--class', '--classdata'}}
+SETUP = {'cd', 'export', 'source', '.', 'set', 'unset', 'pushd', 'popd', 'true', 'echo', 'printf', 'sleep'}
+
+def segments(command):
+    try:
+        return split_commands(command, comments=False)
+    except ValueError:
+        return [command.split()]
+
+@functools.lru_cache(maxsize=256)
+def known_program(name):
+    return bool(PROGRAM.fullmatch(name)) and (shutil.which(name) is not None or name in SHELL_BUILTINS)
+
+SHELL_BUILTINS = SETUP | {'for', 'while', 'if', 'test', '[', 'read', 'wait', 'kill'}
+
+def first_word(words):
+    if isinstance(words, str):
+        words = next(iter(segments(words)), [])
+    skip_value, wrapper = False, ''
+    for token in words:
+        if skip_value:
+            skip_value = False
+            continue
+        if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*=.*', token, re.S):
+            continue
+        if token in WRAPPERS:
+            wrapper = token
+            continue
+        if token.startswith('-') or (wrapper == 'timeout' and re.fullmatch(r'\d+(\.\d+)?[smhd]?', token)):
+            skip_value = token in VALUE_OPTIONS.get(wrapper, ())
+            continue
+        name = os.path.basename(token)
+        return name if known_program(name) else 'command'
+    return ''
+
+def main_command(command):
+    parts = segments(command)
+    for words in parts:
+        word = first_word(words)
+        if word and word not in SETUP:
+            return words
+    return parts[0] if parts else []
+
+def command_state(command):
+    words = main_command(command)
+    word = first_word(words)
+    if word == 'git':
+        rest = words[words.index(next(w for w in words if os.path.basename(w) == 'git')) + 1:]
+        sub, skip = '', False
+        for part in rest:
+            if skip:
+                skip = False
+            elif part in {'-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path'}:
+                skip = True
+            elif not part.startswith('-'):
+                sub = part if part in GIT_COMMANDS else ''
+                break
+        return ('reading' if sub in READ_GIT else 'running'), ('git ' + sub).strip()
+    if word in READ_COMMANDS:
+        return 'reading', short(word)
+    return 'running', short(word or 'command')
+
+def claude_action(entries):
+    for entry in reversed(entries):
+        kind = entry.get('type')
+        if kind == 'user':
+            content = (entry.get('message') or {}).get('content')
+            if isinstance(content, list) and any(part.get('type') == 'tool_result' for part in content if isinstance(part, dict)):
+                return 'thinking', 'Thinking'
+            return 'thinking', 'Reading the request'
+        if kind != 'assistant':
+            continue
+        parts = (entry.get('message') or {}).get('content') or []
+        tools = [part for part in parts if isinstance(part, dict) and part.get('type') == 'tool_use']
+        if not tools:
+            return 'thinking', 'Thinking' if not any(isinstance(p, dict) and p.get('type') == 'text' for p in parts) else 'Answering'
+        tool = tools[-1]
+        name = tool.get('name') or ''
+        args = tool.get('input') or {}
+        target = args.get('file_path') or args.get('notebook_path') or args.get('path') or ''
+        base = os.path.basename(str(target)) if target else ''
+        if name in WRITE_TOOLS:
+            return 'writing', short(('Edit ' if name != 'Write' else 'Write ') + base if base else name)
+        if name in READ_TOOLS:
+            verb = {'Grep': 'Search', 'Glob': 'Find files', 'WebFetch': 'Read a web page',
+                    'WebSearch': 'Search the web'}.get(name, 'Read')
+            return 'reading', short(verb + (' ' + base if base and verb == 'Read' else ''))
+        if name in {'Bash', 'Monitor'}:
+            return command_state(str(args.get('command') or ''))
+        if name in {'Agent', 'Task', 'Workflow'}:
+            return 'running', 'Subagent'
+        return 'running', short(name.split('__')[-1] or 'Tool')
+    return 'thinking', 'Thinking'
+
+NET_TOOLS = {'WebFetch': 'web', 'WebSearch': 'web'}
+NET_SERVICES = {'slack': 'slack', 'gmail': 'mail', 'google_calendar': 'calendar', 'google_drive': 'drive',
+                'claude_docs': 'docs', 'atlassian': 'jira', 'linear': 'linear',
+                'notion': 'notion', 'datadog': 'datadog', 'pagerduty': 'pagerduty'}
+NET_COMMANDS = {'curl': 'web', 'wget': 'web', 'http': 'web', 'gh': 'github', 'ssh': 'ssh', 'scp': 'ssh',
+                'rsync': 'ssh', 'kubectl': 'k8s', 'helm': 'k8s', 'talosctl': 'k8s', 'agy': 'web'}
+GIT_NET = {'push', 'pull', 'fetch', 'clone', 'ls-remote'}
+
+def command_net(command):
+    words = main_command(command)
+    word = first_word(words)
+    if word == 'git':
+        return 'git' if any(w in GIT_NET for w in words) else None
+    return NET_COMMANDS.get(word)
+
+def claude_net(entries):
+    for entry in reversed(entries):
+        if entry.get('type') == 'user':
+            content = (entry.get('message') or {}).get('content')
+            if isinstance(content, list) and any(isinstance(p, dict) and p.get('type') == 'tool_result' for p in content):
+                return None
+            continue
+        if entry.get('type') != 'assistant':
+            continue
+        tools = [p for p in (entry.get('message') or {}).get('content') or []
+                 if isinstance(p, dict) and p.get('type') == 'tool_use']
+        if not tools:
+            return None
+        name, args = tools[-1].get('name') or '', tools[-1].get('input') or {}
+        if name in NET_TOOLS:
+            return NET_TOOLS[name]
+        if name.startswith('mcp__'):
+            server = name.split('__')[1].lower().removeprefix('claude_ai_').removeprefix('plugin_engineering_')
+            return NET_SERVICES.get(server, 'service')
+        if name in ('Bash', 'Monitor'):
+            return command_net(str(args.get('command') or ''))
+        return None
+    return None
+
+def claude_subagents(entries):
+    calls, finished, background, notified = {}, set(), {}, set()
+    for entry in entries:
+        content = (entry.get('message') or {}).get('content')
+        if isinstance(content, str):
+            notified.update(re.findall(r'<task-id>([\w-]+)</task-id>', content))
+            continue
+        for part in content or []:
+            if not isinstance(part, dict):
+                continue
+            if part.get('type') == 'tool_use' and part.get('name') in ('Agent', 'Task'):
+                args = part.get('input') or {}
+                calls[part.get('id')] = (str(args.get('subagent_type') or 'helper'),
+                                         short(args.get('description') or 'Subagent', 40))
+            elif part.get('type') == 'tool_result' and part.get('tool_use_id') in calls:
+                text = json.dumps(part.get('content'))
+                found = re.search(r'agentId:\s*([\w-]+)', text)
+                if found and 'Async agent launched' in text:
+                    background[found.group(1)] = calls[part['tool_use_id']]
+                finished.add(part['tool_use_id'])
+            elif part.get('type') == 'text':
+                notified.update(re.findall(r'<task-id>([\w-]+)</task-id>', part.get('text', '')))
+    running = [value for key, value in calls.items() if key not in finished]
+    running += [value for key, value in background.items() if key not in notified]
+    return running[:6]
+
+def codex_net(entries):
+    for entry in reversed(entries):
+        payload = entry.get('payload') or {}
+        if entry.get('type') == 'response_item' and payload.get('type', '').endswith('_output'):
+            return None
+        if entry.get('type') == 'response_item' and payload.get('type') in {'custom_tool_call', 'function_call', 'local_shell_call'}:
+            text = str(payload.get('input') or payload.get('arguments') or payload.get('action') or '')
+            for command in re.findall(r'cmd\s*:\s*"((?:[^"\\]|\\.)*)"', text):
+                found = command_net(command)
+                if found:
+                    return found
+            return 'web' if 'web_search' in text else None
+    return None
+
+def codex_action(entries):
+    for entry in reversed(entries):
+        kind = entry.get('type')
+        payload = entry.get('payload') or {}
+        sub = payload.get('type')
+        if kind == 'event_msg':
+            if sub in {'task_complete', 'turn_aborted', 'shutdown_complete'}:
+                return 'idle', 'Done'
+            if sub and sub.endswith('approval_request'):
+                return 'waiting', 'Needs approval'
+            if sub == 'task_started':
+                return 'thinking', 'Thinking'
+            continue
+        if kind != 'response_item':
+            continue
+        if sub and sub.endswith('_output'):
+            return 'thinking', 'Thinking'
+        if sub in {'custom_tool_call', 'function_call', 'local_shell_call'}:
+            text = str(payload.get('input') or payload.get('arguments') or payload.get('action') or '')
+            if 'apply_patch' in text or payload.get('name') == 'apply_patch':
+                files = re.findall(r'\*\*\* (?:Update|Add) File: ([^\n\\"]+)', text)
+                return 'writing', short('Edit ' + os.path.basename(files[-1]) if files else 'Edit files')
+            commands = re.findall(r'cmd\s*:\s*"((?:[^"\\]|\\.)*)"', text) or re.findall(r'"command"\s*:\s*\[?\s*"((?:[^"\\]|\\.)*)"', text)
+            if commands:
+                states = [command_state(command) for command in commands]
+                return next((s for s in states if s[0] == 'running'), states[-1])
+            return 'running', short(payload.get('name') or 'Tool')
+        if sub == 'reasoning':
+            return 'thinking', 'Thinking'
+        if sub == 'message':
+            return 'thinking', 'Answering' if payload.get('role') == 'assistant' else 'Reading the request'
+    return 'thinking', 'Thinking'
+
+def _unwrap_agy_str(val):
+    if not isinstance(val, str):
+        return ''
+    s = val.strip()
+    if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+        try:
+            decoded = json.loads(s)
+            if isinstance(decoded, str):
+                return decoded
+        except ValueError:
+            pass
+    return val
+
+def agy_action(entries):
+    for entry in reversed(entries):
+        if not isinstance(entry, dict):
+            continue
+        kind = entry.get('type')
+        if kind == 'PLANNER_RESPONSE':
+            tools = [tc for tc in (entry.get('tool_calls') or []) if isinstance(tc, dict)]
+            if not tools:
+                return ('idle', 'Done') if str(entry.get('status') or '').upper() == 'DONE' else ('thinking', 'Answering')
+            tc = tools[-1]
+            name = str(tc.get('name') or '')
+            args = tc.get('args') if isinstance(tc.get('args'), dict) else {}
+            if name == 'run_command':
+                return command_state(_unwrap_agy_str(args.get('CommandLine')))
+            if name in ('edit_file', 'write_file', 'write_to_file', 'replace_file_content', 'multi_replace_file_content', 'sed_file'):
+                raw_path = next((_unwrap_agy_str(args.get(k)) for k in ('Path', 'TargetFile', 'FilePath', 'File') if isinstance(args.get(k), str) and args.get(k)), '')
+                return 'writing', short('Edit ' + os.path.basename(raw_path) if raw_path else 'Edit files')
+            if name in ('read_file', 'view_file', 'view_file_outline', 'view_code_item'):
+                raw_path = next((_unwrap_agy_str(args.get(k)) for k in ('Path', 'AbsolutePath', 'File') if isinstance(args.get(k), str) and args.get(k)), '')
+                return 'reading', short('Read ' + os.path.basename(raw_path) if raw_path else 'Read files')
+            if name in ('grep_search', 'find_by_name', 'list_dir'):
+                return 'reading', 'Search'
+            if name == 'search_web':
+                return 'reading', 'Web search'
+            if name in ('invoke_subagent', 'swarm'):
+                return 'running', 'Subagent'
+            if name == 'ask_question':
+                return 'waiting', 'Needs your answer'
+            if name.startswith('mcp__'):
+                return 'running', short(name.split('__')[-1])
+            return 'running', short(name or 'Tool')
+        if kind == 'USER_INPUT':
+            return 'thinking', 'Reading the request'
+        if entry.get('source') == 'MODEL':
+            return 'thinking', 'Thinking'
+    return 'thinking', 'Thinking'
+
+def agy_net(entries):
+    for entry in reversed(entries):
+        if not isinstance(entry, dict):
+            continue
+        kind = entry.get('type')
+        if kind == 'PLANNER_RESPONSE':
+            tools = [tc for tc in (entry.get('tool_calls') or []) if isinstance(tc, dict)]
+            if not tools:
+                return None
+            tc = tools[-1]
+            name = str(tc.get('name') or '')
+            args = tc.get('args') if isinstance(tc.get('args'), dict) else {}
+            if name == 'search_web':
+                return 'web'
+            if name.startswith('mcp__'):
+                parts = name.split('__')
+                server = parts[1].lower() if len(parts) > 1 else ''
+                return NET_SERVICES.get(server, 'service')
+            if name == 'run_command':
+                return command_net(_unwrap_agy_str(args.get('CommandLine')))
+            return None
+        if kind == 'USER_INPUT' or entry.get('source') == 'MODEL':
+            return None
+    return None
+
+def open_agy_transcript(proc, pid):
+    try:
+        with os.scandir(proc / str(pid) / 'fd') as fds:
+            for fd in fds:
+                try:
+                    target = os.readlink(fd.path)
+                except OSError:
+                    continue
+                if '/presence/' in target and target.endswith('.lock'):
+                    lock_path = Path(target)
+                    transcript = lock_path.parent.parent / 'brain' / lock_path.stem / '.system_generated' / 'logs' / 'transcript.jsonl'
+                    if transcript.is_file():
+                        return str(transcript)
+    except OSError:
+        pass
+    return None
+
+CODEX_SESSIONS = {None, 'exec', 'review', 'resume', 'fork', 'app-server'}
+CODEX_VALUE_OPTIONS = {'-c', '--config', '-m', '--model', '-p', '--profile', '-s', '--sandbox',
+                       '-a', '--ask-for-approval', '-C', '--cd', '-i', '--image', '--enable', '--disable'}
+
+def codex_subcommand(argv):
+    skip = False
+    for token in argv[1:]:
+        if skip:
+            skip = False
+        elif token in CODEX_VALUE_OPTIONS:
+            skip = True
+        elif token.startswith('-'):
+            continue
+        else:
+            return token if re.fullmatch(r'[a-z][a-z-]*', token) and token in CODEX_KNOWN else None
+    return None
+
+CODEX_KNOWN = CODEX_SESSIONS - {None} | {'exec-server', 'mcp-server', 'mcp', 'login', 'logout', 'apply',
+                                         'completion', 'sandbox', 'debug', 'proto', 'cloud', 'features', 'help'}
+
+def proc_info(proc, pid):
+    base = proc / str(pid)
+    try:
+        comm = (base / 'comm').read_bytes().decode(errors='replace').strip()
+        argv = (base / 'cmdline').read_bytes().split(b'\0')
+        status = (base / 'status').read_bytes().decode(errors='replace')
+    except OSError:
+        return None
+    ppid = int(re.search(r'^PPid:\s*(\d+)', status, re.M).group(1))
+    return {'pid': pid, 'comm': comm, 'argv': [a.decode(errors='replace') for a in argv if a], 'ppid': ppid}
+
+EXTRA_AGENTS = {'agy': 'agy', 'opencode': 'opencode', '.opencode-wrapped'[:15]: 'opencode'}
+AGENT_COMMS = {'.claude-wrapped', 'claude', 'codex', *EXTRA_AGENTS}
+YOUNG = 30
+SHELLS = {'sh', 'bash', 'zsh', 'dash', 'fish'}
+
+def scan_processes(proc=PROC, known=None, now=None):
+    known = {} if known is None else known
+    now = time.monotonic() if now is None else now
+    table, agents, fresh = {}, [], {}
+    with os.scandir(proc) as listing:
+        entries = list(listing)
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        key = (pid, entry.inode())
+        info = known.get(key)
+        if not info or (info['comm'] not in AGENT_COMMS and (now - info['seen'] < YOUNG or info['comm'] in SHELLS)):
+            fresh_info = proc_info(proc, pid)
+            if fresh_info:
+                fresh_info['seen'] = info['seen'] if info else now
+            info = fresh_info
+        if not info:
+            continue
+        fresh[key] = info
+        table[pid] = info
+        if info['comm'] in AGENT_COMMS:
+            agents.append(info)
+    known.clear()
+    known.update(fresh)
+    return agents, table
+
+def ancestors(table, pid, limit=12):
+    chain = []
+    while pid in table and len(chain) < limit:
+        pid = table[pid]['ppid']
+        if pid <= 1 or pid not in table:
+            break
+        chain.append(table[pid])
+    return chain
+
+def task_name(table, info):
+    for parent in ancestors(table, info['pid']):
+        argv = parent['argv']
+        for arg in argv[:2]:
+            name = os.path.basename(arg)
+            if name in TASKS:
+                return TASKS[name]
+    return 'Headless run'
+
+def cwd_of(proc, pid):
+    try:
+        return os.readlink(proc / str(pid) / 'cwd')
+    except OSError:
+        return ''
+
+def open_rollout(proc, pid):
+    try:
+        with os.scandir(proc / str(pid) / 'fd') as fds:
+            for fd in fds:
+                try:
+                    target = os.readlink(fd.path)
+                except OSError:
+                    continue
+                if '/.codex/sessions/' in target and target.endswith('.jsonl'):
+                    return target
+    except OSError:
+        pass
+    return None
+
+def tmux_panes():
+    try:
+        result = subprocess.run(['tmux', '-L', TMUX_SOCKET, 'list-panes', '-a', '-F', '#{pane_pid}\t#{session_name}'],
+                                capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return {}
+    panes = {}
+    for line in result.stdout.splitlines():
+        pid, _, name = line.partition('\t')
+        if pid.isdigit():
+            panes[int(pid)] = name
+    return panes
+
+def tmux_session(table, pid, panes):
+    if pid in panes:
+        return panes[pid]
+    for parent in ancestors(table, pid):
+        if parent['pid'] in panes:
+            return panes[parent['pid']]
+    return None
+
+class Collector:
+
+    def __init__(self, proc=PROC, claude=CLAUDE, panes=tmux_panes):
+        self.proc, self.claude, self.panes_source = proc, claude, panes
+        self.tails = {}
+        self.since = {}
+        self.variants = {}
+        self.known = {}
+        self.session_cache = {}
+        self.rollouts = {}
+        self.agy_transcripts = {}
+        self.used = set()
+        self.claimed = set()
+        self.bound = {}
+        self.meta = {}
+        self.boot = None
+        self.processes = ([], {})
+        self.pane_cache = (frozenset(), {})
+        self.polls = 0
+
+    def entries(self, path, enough=None):
+        path = str(path)
+        self.used.add(path)
+        try:
+            stat = os.stat(path)
+        except OSError:
+            return [], None
+        key = (stat.st_mtime_ns, stat.st_size)
+        cached = self.tails.get(path)
+        if cached and cached[0] == key:
+            return cached[1], stat.st_mtime
+        entries = read_tail(path, enough=enough)
+        self.tails[path] = (key, entries)
+        return entries, stat.st_mtime
+
+    def claude_sessions(self):
+        sessions = {}
+        try:
+            files = list(os.scandir(self.claude / 'sessions'))
+        except OSError:
+            return sessions
+        cache = {}
+        for item in files:
+            if not item.name.endswith('.json'):
+                continue
+            try:
+                stat = item.stat()
+                key = (stat.st_mtime_ns, stat.st_size)
+                cached = self.session_cache.get(item.path)
+                data = cached[1] if cached and cached[0] == key else json.loads(Path(item.path).read_text())
+            except (OSError, ValueError):
+                continue
+            cache[item.path] = (key, data)
+            if isinstance(data, dict) and isinstance(data.get('pid'), int):
+                sessions[data['pid']] = data
+        self.session_cache = cache
+        return sessions
+
+    def panes(self, pids):
+        key = frozenset(pids)
+        if key != self.pane_cache[0] or self.polls % TMUX_EVERY == 0:
+            panes = self.panes_source()
+            if panes is None:
+                return self.pane_cache[1]
+            self.pane_cache = (key, panes)
+        return self.pane_cache[1]
+
+    def collect(self, now=None):
+        now = time.time() if now is None else now
+        if self.polls % PROC_EVERY == 0:
+            self.processes = scan_processes(self.proc, self.known)
+        self.polls += 1
+        agents, table = self.processes
+        sessions = self.claude_sessions()
+        live = [info for info in agents if (self.proc / str(info['pid'])).exists()]
+        panes = self.panes(info['pid'] for info in live)
+        result = []
+        self.used = set()
+        self.claimed = {str(project_dir(s.get('cwd') or '', self.claude) / (s['sessionId'] + '.jsonl'))
+                        for s in sessions.values() if s.get('sessionId')}
+        alive_pids = {info['pid'] for info in live}
+        self.bound = {pid: path for pid, path in self.bound.items()
+                      if pid in alive_pids and path not in self.claimed and os.path.exists(path)}
+        self.claimed |= set(self.bound.values())
+        if self.polls % PROC_EVERY == 1:
+            self.rollouts = {}
+            self.agy_transcripts = {}
+        for info in live:
+            argv = info['argv']
+            joined = ' '.join(argv[1:3])
+            if info['comm'] == 'codex':
+                entry = self.codex_entry(info, table, panes)
+            elif info['comm'] == 'agy':
+                entry = self.agy_entry(info, table, panes)
+            elif info['comm'] in EXTRA_AGENTS:
+                entry = self.extra_entry(info, table, panes)
+            elif 'remote-control' in joined or '--version' in argv:
+                continue
+            else:
+                entry = self.claude_entry(info, table, sessions, panes)
+            if not entry or not (self.proc / str(info['pid'])).exists():
+                continue
+            result.append(entry)
+        owner = {e['pid']: e['id'] for e in result if e.get('pid')}
+        for entry in result:
+            for parent in ancestors(table, entry.get('pid') or 0):
+                if parent['pid'] in owner and owner[parent['pid']] != entry['id']:
+                    entry['parent'] = owner[parent['pid']]
+                    break
+        for entry in result:
+            entry.pop('pid', None)
+        for entry in result:
+            previous = self.since.get(entry['id'])
+            if previous and previous[0] == entry['state']:
+                entry['since'] = previous[1]
+            else:
+                started = now if previous else (entry['since'] or now)
+                self.since[entry['id']] = (entry['state'], started)
+                entry['since'] = started
+            entry['since'] = round(entry['since'] or now, 1)
+        self.assign_variants(result)
+        alive = {entry['id'] for entry in result}
+        self.since = {key: value for key, value in self.since.items() if key in alive}
+        self.tails = {key: value for key, value in self.tails.items() if key in self.used}
+        self.meta = {key: value for key, value in self.meta.items() if key in self.used}
+        result.sort(key=lambda e: (STATE_ORDER[e['state']], e['character'], e['label'], e['id']))
+        return {'version': 1, 'at': round(now, 1), 'agents': result}
+
+    def assign_variants(self, result):
+        taken = {}
+        for entry in sorted(result, key=lambda e: e['id'] not in self.variants):
+            used = taken.setdefault(entry['character'], set())
+            value = self.variants.get(entry['id'], entry['variant'])
+            for step in range(6):
+                if (value + step) % 6 not in used:
+                    value = (value + step) % 6
+                    break
+            used.add(value)
+            entry['variant'] = self.variants[entry['id']] = value
+        alive = {entry['id'] for entry in result}
+        self.variants = {key: value for key, value in self.variants.items() if key in alive}
+
+    def base(self, agent_id, agent, cwd, kind, task, tmux):
+        return {'id': agent_id, 'agent': agent, 'agentName': AGENT_NAMES[agent],
+                'character': agent, 'variant': variant(agent_id),
+                'kind': kind, 'label': label_for(cwd) if cwd else agent, 'task': task,
+                'state': 'idle', 'detail': 'Idle', 'since': None, 'tmux': tmux,
+                'parent': None, 'net': None, 'subagents': [], 'pid': None}
+
+    def claude_entry(self, info, table, sessions, panes):
+        pid = info['pid']
+        session = sessions.get(pid) or {}
+        cwd = session.get('cwd') or cwd_of(self.proc, pid)
+        headless = '-p' in info['argv'] or '--print' in info['argv']
+        if not session and not headless:
+            return None
+        tmux = tmux_session(table, pid, panes)
+        task = task_name(table, info) if headless else None
+        entry = self.base('claude:' + str(pid), 'claude', cwd, 'headless' if headless else 'interactive', task, tmux)
+        status = session.get('status')
+        transcript = None
+        if session.get('sessionId'):
+            transcript = project_dir(cwd, self.claude) / (session['sessionId'] + '.jsonl')
+        elif headless:
+            transcript = self.bound.get(pid)
+            if not transcript:
+                transcript = self.newest(project_dir(cwd, self.claude), self.started(pid), self.claimed)
+                if transcript:
+                    self.bound[pid] = transcript
+                    self.claimed.add(transcript)
+        entries, mtime = self.entries(transcript) if transcript else ([], None)
+        if status == 'waiting':
+            entry['state'], entry['detail'] = 'waiting', 'Needs your answer'
+        elif status == 'idle' or (status is None and not headless):
+            entry['state'], entry['detail'] = 'idle', 'Idle'
+        else:
+            entry['state'], entry['detail'] = claude_action(entries)
+            entry['net'] = claude_net(entries)
+        if entry['state'] != 'idle':
+            entry['subagents'] = [{'kind': kind, 'detail': detail} for kind, detail in claude_subagents(entries)]
+        changed = session.get('statusUpdatedAt')
+        entry['since'] = changed / 1000 if isinstance(changed, (int, float)) else mtime
+        entry['pid'] = pid
+        return entry
+
+    def codex_entry(self, info, table, panes):
+        argv = info['argv']
+        pid = info['pid']
+        command = codex_subcommand(argv)
+        if command not in CODEX_SESSIONS:
+            return None
+        if pid not in self.rollouts:
+            self.rollouts[pid] = open_rollout(self.proc, pid)
+        rollout = self.rollouts[pid]
+        if not rollout and command == 'app-server':
+            return None
+        cwd = cwd_of(self.proc, pid)
+        entries, mtime = self.entries(rollout) if rollout else ([], None)
+        if rollout:
+            cwd = self.rollout_cwd(rollout) or cwd
+        headless = command in {'exec', 'review'}
+        tmux = tmux_session(table, pid, panes)
+        task = task_name(table, info) if headless else None
+        entry = self.base('codex:' + str(pid), 'codex', cwd, 'headless' if headless else 'interactive', task, tmux)
+        if entries:
+            entry['state'], entry['detail'] = codex_action(entries)
+            entry['net'] = codex_net(entries) if entry['state'] != 'idle' else None
+        else:
+            entry['state'], entry['detail'] = ('thinking', 'Starting') if headless else ('idle', 'Idle')
+        entry['since'] = mtime
+        entry['pid'] = pid
+        return entry
+
+    def agy_entry(self, info, table, panes):
+        mode = extra_agent_mode('agy', info['argv'][1:])
+        if mode == 'admin':
+            return None
+        pid = info['pid']
+        if pid not in self.agy_transcripts:
+            self.agy_transcripts[pid] = open_agy_transcript(self.proc, pid)
+        transcript = self.agy_transcripts[pid]
+        cwd = cwd_of(self.proc, pid)
+        headless = mode == 'headless'
+        tmux = tmux_session(table, pid, panes)
+        task = task_name(table, info) if headless else None
+        entry = self.base(f'agy:{pid}', 'agy', cwd, mode, task, tmux)
+        entries, mtime = self.entries(transcript, enough=agy_tail_enough) if transcript else ([], None)
+        if entries:
+            entry['state'], entry['detail'] = agy_action(entries)
+            entry['net'] = agy_net(entries) if entry['state'] != 'idle' else None
+        else:
+            entry['state'], entry['detail'] = ('thinking', 'Starting') if headless else ('idle', 'Session open')
+        entry['since'] = mtime
+        entry['pid'] = pid
+        return entry
+
+    def extra_entry(self, info, table, panes):
+        tool = EXTRA_AGENTS[info['comm']]
+        mode = extra_agent_mode(tool, info['argv'][1:])
+        if mode == 'admin':
+            return None
+        pid = info['pid']
+        entry = self.base(f'{tool}:{pid}', tool, cwd_of(self.proc, pid), mode, None,
+                          tmux_session(table, pid, panes))
+        entry['state'], entry['detail'] = ('running', 'Session open') if mode == 'headless' else ('idle', 'Session open')
+        entry['pid'] = pid
+        return entry
+
+    def rollout_cwd(self, path):
+        if path not in self.meta:
+            cwd = ''
+            try:
+                with open(path, 'rb') as handle:
+                    first = json.loads(handle.readline(TAIL) or b'{}')
+                if first.get('type') == 'session_meta':
+                    cwd = (first.get('payload') or {}).get('cwd') or ''
+            except (OSError, ValueError):
+                pass
+            if not cwd:
+                return ''
+            self.meta[path] = cwd
+        return self.meta[path]
+
+    def started(self, pid):
+        try:
+            fields = (self.proc / str(pid) / 'stat').read_bytes().rsplit(b')', 1)[1].split()
+            ticks = int(fields[19])
+            if self.boot is None:
+                stat = (self.proc / 'stat').read_text()
+                self.boot = int(re.search(r'^btime\s+(\d+)', stat, re.M).group(1))
+            return self.boot + ticks / os.sysconf('SC_CLK_TCK')
+        except (OSError, ValueError, IndexError, AttributeError):
+            return 0
+
+    @staticmethod
+    def newest(folder, after, claimed=()):
+        found = []
+        try:
+            for item in os.scandir(folder):
+                if not item.name.endswith('.jsonl') or item.path in claimed:
+                    continue
+                try:
+                    mtime = item.stat().st_mtime
+                except OSError:
+                    continue
+                if mtime >= after - 5:
+                    found.append((mtime, item.path))
+        except OSError:
+            return None
+        return max(found)[1] if found else None
+
+def visible(snapshot):
+    return [{k: v for k, v in agent.items()} for agent in snapshot['agents']]
+
+def watch(collector, out=sys.stdout, sleep=time.sleep, parent=os.getppid):
+    origin, last = parent(), None
+    while True:
+        if parent() != origin:
+            return 0
+        snapshot = collector.collect()
+        shown = visible(snapshot)
+        if shown != last:
+            try:
+                out.write(json.dumps(snapshot, separators=(',', ':')) + '\n')
+                out.flush()
+            except BrokenPipeError:
+                return 0
+            last = shown
+        sleep(POLL)
+
+def window_pids():
+    try:
+        done = oninix_hypr.run('-j', 'clients', capture_output=True, text=True, timeout=3)
+        return {c['pid']: c['address'] for c in json.loads(done.stdout) if c.get('pid') and c.get('address')}
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
+        return {}
+
+def agent_window(agent, collector):
+    windows = window_pids()
+    if not windows:
+        return None
+    _, table = scan_processes(collector.proc, collector.known)
+    starts = []
+    if agent.get('tmux'):
+        try:
+            done = subprocess.run(['tmux', '-L', TMUX_SOCKET, 'list-clients', '-t', '=' + agent['tmux'],
+                                   '-F', '#{client_pid}'], capture_output=True, text=True, timeout=2)
+            starts += [int(pid) for pid in done.stdout.split() if pid.isdigit()]
+        except (OSError, subprocess.SubprocessError):
+            pass
+    own = agent['id'].partition(':')[2]
+    if own.isdigit():
+        starts.append(int(own))
+    for start in starts:
+        for pid in [start] + [p['pid'] for p in ancestors(table, start)]:
+            if pid in windows:
+                return windows[pid]
+    return None
+
+def focus(address):
+    try:
+        return oninix_hypr.run('dispatch', 'focuswindow', 'address:' + address,
+                               capture_output=True, text=True, timeout=3).stdout.strip() == 'ok'
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+def open_agent(agent_id, collector):
+    snapshot = collector.collect()
+    agent = next((a for a in snapshot['agents'] if a['id'] == agent_id), None)
+    if not agent:
+        print('That agent is no longer running', file=sys.stderr)
+        return 1
+    address = agent_window(agent, collector) if agent['kind'] == 'interactive' else None
+    if address and focus(address):
+        print(json.dumps({'focused': address}))
+        return 0
+    if agent['kind'] != 'interactive' or not agent.get('tmux'):
+        print('This agent has no terminal session to open', file=sys.stderr)
+        return 1
+    try:
+        alive = subprocess.run(['tmux', '-L', TMUX_SOCKET, 'has-session', '-t', '=' + agent['tmux']],
+                               capture_output=True, timeout=2).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        alive = False
+    if not alive:
+        print('Its terminal session has ended', file=sys.stderr)
+        return 1
+    command = ['kitty', '--class', 'org.oninix.agent', '--title', 'agent: ' + agent['label'],
+               'tmux', '-L', TMUX_SOCKET, 'attach-session', '-t', '=' + agent['tmux']]
+    if 'HYPRLAND_INSTANCE_SIGNATURE' in os.environ:
+        command = ['oninix-app', *command]
+    try:
+        launched = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError as error:
+        print('Could not open a terminal: ' + short(error.strerror or 'launcher missing'), file=sys.stderr)
+        return 1
+    try:
+        code = launched.wait(timeout=1.5)
+    except subprocess.TimeoutExpired:
+        return 0
+    if code != 0:
+        print('Could not open a terminal (exit ' + str(code) + ')', file=sys.stderr)
+        return 1
+    return 0
+
+SGR = re.compile(r'(\x1b\[[0-9;]*m)')
+CLAUDE_RULE = re.compile(r'[─━]{8,}')
+
+def styled_chars(line):
+    dim = False
+    for part in SGR.split(line):
+        if part.startswith('\x1b[') and SGR.fullmatch(part):
+            codes = iter(int(value or '0') for value in part[2:-1].split(';'))
+            for code in codes:
+                if code in (38, 48, 58):
+                    count = {2: 3, 5: 1}.get(next(codes, None), 0)
+                    for _ in range(count):
+                        next(codes, None)
+                elif code in (0, 22):
+                    dim = False
+                elif code == 2:
+                    dim = True
+        else:
+            yield from ((ch, dim) for ch in part)
+
+AGY_PLACEHOLDER = re.compile(
+    r'^> (?:(?:Auto|Accept-edits|Plan) mode: .*\(shift\+tab to cycle\)|Ask anything\.\.\.|Type a message\.\.\.)$')
+
+def agy_muted_chars(line):
+    dim = False
+    colored = False
+    for part in SGR.split(line):
+        if part.startswith('\x1b['):
+            body = part[2:-1]
+            codes = iter(int(code) if code else 0 for code in (body.split(';') if body else ['0']))
+            for code in codes:
+                if code == 38:
+                    colored = True
+                    count = {2: 3, 5: 1}.get(next(codes, None), 0)
+                    for _ in range(count):
+                        next(codes, None)
+                elif code in (48, 58):
+                    count = {2: 3, 5: 1}.get(next(codes, None), 0)
+                    for _ in range(count):
+                        next(codes, None)
+                elif code == 0:
+                    dim = False
+                    colored = False
+                elif code == 22:
+                    dim = False
+                elif code == 2:
+                    dim = True
+                elif code == 39:
+                    colored = False
+                elif (30 <= code <= 37) or (90 <= code <= 97):
+                    colored = True
+        else:
+            muted = dim or colored
+            yield from ((ch, muted) for ch in part)
+
+def empty_prompt(agent, x, y, screen):
+    rows = screen.split('\n')[:-1]
+    if x != 2 or not (0 <= y < len(rows)):
+        return False
+    plain = [SGR.sub('', row).rstrip() for row in rows]
+    if agent == 'agy':
+        if not (0 < y < len(rows) - 1):
+            return False
+        if CLAUDE_RULE.fullmatch(plain[y - 1]) is None or CLAUDE_RULE.fullmatch(plain[y + 1]) is None:
+            return False
+        if plain[y] == '>':
+            return True
+        if not AGY_PLACEHOLDER.match(plain[y]):
+            return False
+        chars = list(agy_muted_chars(rows[y].rstrip()))
+        return len(chars) > 2 and all(muted or ch == ' ' for ch, muted in chars[2:])
+    if len(rows) - y > 8:
+        return False
+    if agent == 'claude':
+        return (0 < y < len(rows) - 1 and plain[y] == '❯'
+                and CLAUDE_RULE.fullmatch(plain[y - 1]) is not None
+                and CLAUDE_RULE.fullmatch(plain[y + 1]) is not None)
+    if agent == 'codex':
+        chars = list(styled_chars(rows[y]))
+        if not chars or chars[0] != ('›', False) or (len(chars) > 1 and chars[1][0] != ' '):
+            return False
+        hint = plain[y][2:]
+        return (bool(hint) and hint != 'Input disabled.' and all(dim or ch == ' ' for ch, dim in chars[2:])
+                and (y == 0 or not re.match(r'^\s*\[Image #\d+\]', plain[y - 1]))
+                and (y + 1 == len(plain) or not plain[y + 1]))
+    return False
+
+def idle_pane(pane, collector):
+    socket = os.environ.get('FLEETWRIGHT_ASK_TMUX_SOCKET', '')
+    if not (socket.startswith('/') and Path(socket).name == TMUX_SOCKET and re.fullmatch(r'%[0-9]+', pane)):
+        return 1
+    try:
+        pane_info = subprocess.run(['tmux', '-S', socket, 'display-message', '-p', '-t', pane,
+                                    '#{pane_id} #{pane_pid} #{cursor_x} #{cursor_y} #{pane_in_mode} #{cursor_flag}',
+                                    ';', 'capture-pane', '-p', '-e', '-t', pane],
+                                   stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=2, check=True,
+                                   env={**os.environ, 'LC_ALL': 'C.UTF-8'})
+        header, _, screen = pane_info.stdout.partition('\n')
+        found, pid, x, y, mode, cursor = header.split()
+        if (found, mode, cursor) != (pane, '0', '1'):
+            return 1
+        pid, x, y = int(pid), int(x), int(y)
+        agents, table = scan_processes(collector.proc, collector.known)
+        sessions = collector.claude_sessions()
+        for info in agents:
+            if info['pid'] != pid and not any(p['pid'] == pid for p in ancestors(table, info['pid'])):
+                continue
+            agent = 'claude' if info['comm'] == '.claude-wrapped' else info['comm']
+            if not empty_prompt(agent, x, y, screen):
+                continue
+            if agent == 'claude' and sessions.get(info['pid'], {}).get('status') == 'idle':
+                if '-p' not in info['argv'] and '--print' not in info['argv']:
+                    return 0
+            if agent == 'codex':
+                entry = collector.codex_entry(info, table, {})
+                if entry and (entry['kind'], entry['state'], entry['detail']) == ('interactive', 'idle', 'Done'):
+                    return 0
+            if agent == 'agy':
+                entry = collector.agy_entry(info, table, {})
+                if entry and (entry['kind'], entry['state']) == ('interactive', 'idle') and entry['detail'] in ('Done', 'Session open'):
+                    return 0
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return 1
+
+def main(args):
+    collector = Collector()
+    if not args:
+        print(json.dumps(collector.collect(), indent=1))
+        return 0
+    if args == ['watch']:
+        return watch(collector)
+    if len(args) == 2 and args[0] == 'open':
+        return open_agent(args[1], collector)
+    if len(args) == 2 and args[0] == 'idle':
+        return idle_pane(args[1], collector)
+    print('Usage: oninix-agents-live [watch | open ID | idle PANE]', file=sys.stderr)
+    return 2
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(0)

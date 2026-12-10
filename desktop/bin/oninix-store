@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+import fcntl
+import json
+import os
+from pathlib import Path
+import shlex
+import sqlite3
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+import oninix_notifications as notes
+import oninix_notify
+import oninix_store
+
+PRUNE_EVERY = 6 * 3600
+BUS_NAME = 'org.freedesktop.Notifications'
+
+def parent_key():
+    pid = os.getppid()
+    try:
+        boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+        started = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+    except (OSError, IndexError):
+        raise ValueError('Cannot identify the parent notification server') from None
+    return f'{boot}:{pid}:{started}'
+
+def parent_owner():
+    command = ['busctl', '--user', '--timeout=1s', 'call', 'org.freedesktop.DBus',
+               '/org/freedesktop/DBus', 'org.freedesktop.DBus']
+
+    def call(method, name):
+        reply = subprocess.run([*command, method, 's', name], text=True, capture_output=True,
+                               timeout=1.5, stdin=subprocess.DEVNULL, check=True)
+        return shlex.split(reply.stdout)
+
+    try:
+        owner = call('GetNameOwner', BUS_NAME)
+        if len(owner) != 2 or owner[0] != 's' or not owner[1].startswith(':'):
+            return None
+        if call('GetConnectionUnixProcessID', owner[1]) != ['u', str(os.getppid())]:
+            return None
+        if call('GetNameOwner', BUS_NAME) == owner:
+            return owner[1]
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    return None
+
+def tier_of(note, rules):
+    if note.get('urgency') == 'critical':
+        return 'critical'
+    if rules is None:
+        return None
+    return notes.tier(str(note.get('app_name') or ''), str(note.get('summary') or ''), rules)
+
+class Service:
+    def __init__(self):
+        self.store, self.epoch, self.pruned = None, 0, 0.0
+        self.leader = None
+        self.rules = None
+
+    def read_rules(self):
+        rules = notes.load_rules(strict=True)
+        if rules is not None:
+            self.rules = rules
+        return rules
+
+    def database(self, key, live):
+        path = oninix_store.default_path()
+        if self.leader is None:
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            leader = os.open(path.with_name(path.name + '.panel.lock'),
+                             os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(leader, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BaseException:
+                os.close(leader)
+                raise
+            self.leader = leader
+        if self.store is None:
+            self.store = oninix_store.Store(path, check=True, recover=True)
+        self.epoch = self.store.begin_epoch(key, live)
+        self.maybe_prune()
+        return self.store
+
+    def maybe_prune(self):
+        now = time.time()
+        if now - self.pruned > PRUNE_EVERY:
+            self.store.prune()
+            self.pruned = now
+
+    def drop(self):
+        if self.store is not None:
+            try:
+                self.store.close()
+            except sqlite3.Error:
+                pass
+        self.store, self.epoch = None, 0
+
+    def snapshot(self, fresh_rules, suggestions=False):
+        store = self.store
+        rules = self.rules
+        history = store.history(predicate=lambda row: tier_of(row, rules) != 'hidden')
+        for row in history:
+            row['tier'] = tier_of(row, rules)
+        waiting = store.open_rows(self.epoch) + history
+        out = {'history': history, 'rules': fresh_rules, 'suggestions': [],
+               'unread': sum(1 for r in waiting if not r['seen'] and tier_of(r, rules) not in ('quiet', 'hidden'))}
+        if suggestions:
+            try:
+                out['suggestions'] = notes.suggestions(rules=rules)
+            except OSError:
+                pass
+        return out
+
+    def handle(self, request):
+        op = request.get('op')
+        if op in ('claim', 'hello'):
+            owner = parent_owner()
+            if owner is None:
+                return {'error': 'owner'}
+            key = parent_key()
+            if op == 'hello' and request.get('key') != key:
+                return {'error': 'owner'}
+            rules = self.read_rules()
+            identity = {'key': key, 'owner': owner, 'rules': rules}
+            if op == 'claim':
+                return identity
+            live = request.get('live')
+            if not isinstance(live, list):
+                raise ValueError('Missing live notification ids')
+            if rules is None:
+                return {**identity, 'ready': False, 'modes': oninix_notify.mode_state()}
+            try:
+                store = self.database(key, live)
+                out = {'epoch': self.epoch, 'recreated': store.recreated, 'database': store.database_id(),
+                       'modes': oninix_notify.mode_state(store=store), **self.snapshot(rules)}
+            except (sqlite3.Error, OSError):
+                self.drop()
+                return {**identity, 'ready': False, 'modes': oninix_notify.mode_state()}
+            return {**identity, 'ready': True, **out}
+        if op == 'classify':
+            rules = self.read_rules()
+            return {'rules': rules,
+                    'tiers': {str(i.get('wire')): tier_of(i, self.rules) for i in request.get('items', [])
+                              if isinstance(i, dict)}}
+        if op == 'modes':
+            return oninix_notify.mode_state(store=self.store)
+        if op == 'arrive':
+            note = request.get('note') if isinstance(request.get('note'), dict) else {}
+            rules = self.read_rules()
+            tier = tier_of(note, self.rules)
+
+            def unavailable():
+                return {'tier': tier, 'row': 0, 'time': int(time.time()), 'stored': False, 'committed': False}
+
+            if not self.epoch or (rules is None and tier != 'critical'):
+                return unavailable()
+
+            def arrive():
+                row = self.store.arrive(self.epoch, note.get('wire', 0), note, tier,
+                                        carried=bool(request.get('carried')))
+                return {'tier': tier, 'row': row['row'] if row else 0,
+                        'time': row['time'] if row else int(time.time()), 'stored': bool(row),
+                        'received_ms': row['received_ms'] if row else note.get('received_ms'),
+                        'committed': True}
+
+            try:
+                self.maybe_prune()
+                return self.store.apply_once(self.epoch, request.get('operation'), op, arrive)
+            except (sqlite3.Error, OSError):
+                self.drop()
+                return unavailable()
+        if not self.epoch:
+            return {'error': 'store'}
+        if op == 'snapshot':
+            rules = self.read_rules()
+            if rules is None:
+                return {'error': 'rules'}
+            return self.snapshot(rules, bool(request.get('suggestions')))
+        if op == 'restore':
+            rules = self.read_rules()
+            if rules is None:
+                return {'row': None}
+            restored = self.store.last_closed(
+                request.get('exclude', []), predicate=lambda row: tier_of(row, rules) not in ('quiet', 'hidden'))
+            if restored:
+                restored['tier'] = tier_of(restored, rules)
+            return {'row': restored}
+
+        def mutate():
+            store = self.store
+            if op == 'close':
+                store.close_notification(self.epoch, request.get('wire', 0), request.get('reason'),
+                                         hide=bool(request.get('hide')))
+            elif op == 'action':
+                store.action(self.epoch, request.get('wire', 0), request.get('key', ''))
+            elif op == 'seen':
+                store.mark_seen()
+            elif op == 'hide':
+                store.hide(request.get('rows', []))
+            elif op == 'clear':
+                store.hide_all()
+            else:
+                raise ValueError('Unknown request')
+            return {'committed': True}
+
+        self.maybe_prune()
+        return self.store.apply_once(self.epoch, request.get('operation'), op, mutate)
+
+def serve():
+    service = Service()
+    for line in sys.stdin:
+        identifier = None
+        try:
+            request = json.loads(line)
+            identifier = request.get('id')
+            result = service.handle(request)
+            reply = {'id': identifier, 'ok': 'error' not in result, **result}
+        except (sqlite3.Error, OSError):
+            service.drop()
+            reply = {'id': identifier, 'error': 'store'}
+        except (ValueError, TypeError, AttributeError, KeyError):
+            reply = {'id': identifier, 'error': 'request'}
+        sys.stdout.write(json.dumps(reply, ensure_ascii=False) + '\n')
+        sys.stdout.flush()
+
+def check():
+    store = None
+    try:
+        path = oninix_store.default_path()
+        path.stat()
+        store = oninix_store.Store(path, readonly=True)
+        status = 'ok' if store.integrity() else 'damaged'
+    except FileNotFoundError:
+        status = 'missing'
+    except sqlite3.Error as error:
+        status = 'damaged' if oninix_store.Store._is_corrupt(error) else 'unavailable'
+    except OSError:
+        status = 'unavailable'
+    finally:
+        if store is not None:
+            store.close()
+    print(status)
+    return 0 if status == 'ok' else 1
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    if sys.argv[1:] == ['serve']:
+        serve()
+    elif sys.argv[1:] == ['check']:
+        sys.exit(check())
+    else:
+        sys.exit('Usage: oninix-store serve|check')

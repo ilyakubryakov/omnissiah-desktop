@@ -61,17 +61,10 @@ wallpaper_path() {
 }
 
 reload_wallpaper() {
-    if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
-        local image output
-        image=$(wallpaper_path)
-        if ! hyprctl hyprpaper wallpaper ",$image" >/dev/null 2>&1; then
-            systemctl --user restart --no-block oninix-wallpaper.service
-            return
-        fi
-        hyprctl -j monitors 2>/dev/null | python3 -c 'import json, sys; [print(m["name"]) for m in json.load(sys.stdin)]' 2>/dev/null |
-            while read -r output; do
-                hyprctl hyprpaper wallpaper "$output,$image" >/dev/null 2>&1 || true
-            done
+    local image
+    image=$(wallpaper_path) || return 0
+    if [ -n "$image" ]; then
+        python3 "$REPO/lib/oninix_wallpaper.py" apply "$image" || printf 'Could not apply wallpaper: %s\n' "$image" >&2
     fi
 }
 
@@ -246,8 +239,8 @@ apply_desktop() {
     if [ "$LAYER" = 1 ]; then
         icon_mode=$(sed -n 's/^mode *= *"\(.*\)"/\1/p' "$(palette_file "$1")")
         icontheme=$(python3 "$REPO/themes/icons.py" variant "${icon_mode:-dark}")
-        printf '%s\n' "$icontheme" >"$STATE/icon-theme"
-        printf '[main]\nicon-theme=%s\n' "$icontheme" >"$STATE/fuzzel-icons.ini"
+        icon_tmp=$(mktemp "$STATE/.icon-theme.XXXXXX") && printf '%s\n' "$icontheme" >"$icon_tmp" && chmod 0644 "$icon_tmp" && mv -f "$icon_tmp" "$STATE/icon-theme"
+        fuzzel_tmp=$(mktemp "$STATE/.fuzzel-icons.XXXXXX") && printf '[main]\nicon-theme=%s\n' "$icontheme" >"$fuzzel_tmp" && chmod 0644 "$fuzzel_tmp" && mv -f "$fuzzel_tmp" "$STATE/fuzzel-icons.ini"
         return 0
     fi
     ui_font=$(sed -n 's/^font=//p' "$STATE/kde-fonts.ini")
@@ -308,11 +301,13 @@ apply_desktop() {
                 esac
             fi
             if [ -f "$css" ]; then
-                css_tmp=$(mktemp)
-                sed '/\/\* oninix-theme \*\//d' "$css" >"$css_tmp"
-                [ ! -L "$css" ] || rm -- "$css"
-                cat "$css_tmp" >"$css"
-                rm -f "$css_tmp"
+                css_tmp=$(mktemp "$gtk_dir/.gtk.css.XXXXXX")
+                if sed '/\/\* oninix-theme \*\//d' "$css" >"$css_tmp"; then
+                    chmod 0644 "$css_tmp"
+                    mv -f "$css_tmp" "$css"
+                else
+                    rm -f "$css_tmp"
+                fi
             fi
             continue
         fi
@@ -326,12 +321,13 @@ apply_desktop() {
                     rm -- "$css" ;;
             esac
         fi
-        css_tmp=$(mktemp)
-        printf '%s\n' "$gtk_import" >"$css_tmp"
-        if [ -f "$css" ]; then sed '/\/\* oninix-theme \*\//d' "$css" >>"$css_tmp"; fi
-        [ ! -L "$css" ] || rm -- "$css"
-        cat "$css_tmp" >"$css"
-        rm -f "$css_tmp"
+        css_tmp=$(mktemp "$gtk_dir/.gtk.css.XXXXXX")
+        if { printf '%s\n' "$gtk_import"; [ -f "$css" ] && sed '/\/\* oninix-theme \*\//d' "$css" || true; } >"$css_tmp"; then
+            chmod 0644 "$css_tmp"
+            mv -f "$css_tmp" "$css"
+        else
+            rm -f "$css_tmp"
+        fi
     done
     if [ -n "$colorscheme" ] && command -v plasma-apply-colorscheme >/dev/null 2>&1; then
         if [ "$scheme_changed" = 1 ] && command -v kwriteconfig6 >/dev/null 2>&1; then
@@ -357,8 +353,8 @@ apply_desktop() {
             kwriteconfig6 --file "$qt_conf" --group Appearance --key color_scheme_path "$(out_dir "$1")/qt5ct.colors"
             kwriteconfig6 --file "$qt_conf" --group Appearance --key icon_theme "$icontheme"
         done
-        printf '%s\n' "$icontheme" >"$STATE/icon-theme"
-        printf '[main]\nicon-theme=%s\n' "$icontheme" >"$STATE/fuzzel-icons.ini"
+        icon_tmp=$(mktemp "$STATE/.icon-theme.XXXXXX") && printf '%s\n' "$icontheme" >"$icon_tmp" && chmod 0644 "$icon_tmp" && mv -f "$icon_tmp" "$STATE/icon-theme"
+        fuzzel_tmp=$(mktemp "$STATE/.fuzzel-icons.XXXXXX") && printf '[main]\nicon-theme=%s\n' "$icontheme" >"$fuzzel_tmp" && chmod 0644 "$fuzzel_tmp" && mv -f "$fuzzel_tmp" "$STATE/fuzzel-icons.ini"
         if command -v dbus-send >/dev/null 2>&1; then
             dbus-send --session --type=signal /KIconLoader org.kde.KIconLoader.iconChanged int32:0 2>/dev/null || true
         fi
@@ -393,7 +389,7 @@ apply_desktop() {
         mkdir -p "$(dirname "$dest")"
         install -m 0644 "$REPO/themes/icons/$keepawake_icon" "$dest"
         printf 'keepawake icon %s\n' "$keepawake_icon"
-        command -v kbuildsycoca6 >/dev/null 2>&1 && kbuildsycoca6 --noincremental >/dev/null 2>&1
+        command -v kbuildsycoca6 >/dev/null 2>&1 && { kbuildsycoca6 --noincremental >/dev/null 2>&1 || true; }
         touch "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
     fi
 }
@@ -502,28 +498,8 @@ if [ "$LAYER" != 1 ] && command -v gsettings >/dev/null 2>&1; then
     scheme=$(sed -n 's/^mode *= *"\(.*\)"/\1/p' "$(palette_file "$name")")
     gsettings set org.gnome.desktop.interface color-scheme "prefer-${scheme:-dark}" 2>/dev/null || true
 fi
-mako_dir="${XDG_CONFIG_HOME:-$HOME/.config}/mako"
-rules="${XDG_STATE_HOME:-$HOME/.local/state}/oninix/notification-rules.conf"
-oninix-desktop notification-render >/dev/null 2>&1 || true
-(
-    temp_mako=$(mktemp "$STATE/.mako.conf.XXXXXX")
-    trap 'rm -f -- "$temp_mako"' EXIT
-    {
-        printf 'invisible=1\ninclude=%s/mako.conf\n' "$CURRENT_LINK"
-        if [ -f "$rules" ]; then printf 'include=%s\n' "$rules"; fi
-    } >"$temp_mako"
-    mv -f -- "$temp_mako" "$STATE/mako.conf"
-)
-if [ "$LAYER" != 1 ] && [ ! -e "$mako_dir/config" ] && [ ! -L "$mako_dir/config" ]; then
-    mkdir -p "$mako_dir"
-    ln -s "$STATE/mako.conf" "$mako_dir/config"
-fi
-if command -v makoctl >/dev/null 2>&1 &&
-    [ "$(busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus NameHasOwner s org.freedesktop.Notifications 2>/dev/null)" = "b true" ]; then
-    makoctl reload >/dev/null 2>&1 || true
-fi
 if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && command -v hyprctl >/dev/null 2>&1; then
-    hyprctl reload >/dev/null && echo "hyprland reloaded"
+    hyprctl reload >/dev/null 2>&1 && echo "hyprland reloaded" || true
     oninix-shell ipc call colors reload >/dev/null 2>&1 && echo "reloaded bar" || true
 fi
 echo "theme: $name"

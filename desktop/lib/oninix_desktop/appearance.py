@@ -126,8 +126,13 @@ def appearance():
         import tomllib
         colors = tomllib.loads((directory / 'colors.toml').read_text())
         palettes.append({'id': directory.name, 'mode': colors['mode'],
-                         'background': colors['background'], 'accent': colors['accent'],
-                         'foreground': colors['foreground']})
+                         'background': colors['background'],
+                         'surface': colors.get('light_background', colors['background']),
+                         'accent': colors['accent'],
+                         'foreground': colors['foreground'],
+                         'muted': colors.get('muted', colors['foreground']),
+                         'warn': colors.get('yellow', colors['accent']),
+                         'error': colors.get('red', colors['accent'])})
     schedule = json.loads(common.run(['oninix-theme-schedule', '--status']))
     metric_settings, metric_values = ui_metrics.resolve(desktop_preferences())
     return {'desktop': desktop_preferences(), 'metrics': {'settings': metric_settings, 'effective': metric_values},
@@ -243,7 +248,7 @@ def appearance_action(args):
         'adaptive-panels', 'group-tone', 'group-strength', 'button-mode', 'button-tone', 'button-strength',
         'dock-visibility', 'dock-position', 'dock-icon-size', 'dock-magnify', 'dock-icon-style', 'dock-running', 'dock-shelf',
         'dock-opacity', 'dock-bar-style', 'dock-bar-height', 'dock-bar-opacity', 'dock-bar-background',
-        'dock-adaptive-bar', 'dock-telemetry', 'dock-glass-popups',
+        'dock-adaptive-bar', 'dock-telemetry', 'dock-glass-popups', 'wallpaper-dim',
         'icon-tint', 'icon-tint-role', 'icon-tint-scope',
     }:
         state = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state'))) / 'theme'
@@ -312,6 +317,8 @@ def appearance_action(args):
                 config['dockTelemetry'] = values[0]
             elif kind == 'dock-glass-popups' and len(values) == 1 and values[0] in {'on', 'off'}:
                 config['dockGlassPopups'] = values[0] == 'on'
+            elif kind == 'wallpaper-dim' and len(values) == 1 and values[0] in {'on', 'off'}:
+                config['wallpaperDimOnWindows'] = values[0] == 'on'
             elif kind == 'icon-tint' and len(values) == 1 and values[0] in ICON_TINT_MODES:
                 config['iconTint'] = values[0]
             elif (kind == 'icon-tint-role' and len(values) == 2
@@ -327,7 +334,7 @@ def appearance_action(args):
                 'adaptivePanels', 'groupStrength', 'groupTones', 'buttonMode', 'buttonTones', 'buttonStrength',
                 'dockVisibility', 'dockPosition', 'dockIconSize', 'dockMagnify', 'dockIconStyle', 'dockRunning', 'dockShelf',
                 'dockOpacity', 'dockBarStyle', 'dockBarHeight', 'dockBarOpacity', 'dockBarBackground',
-                'dockAdaptiveBar', 'dockTelemetry', 'dockGlassPopups', 'iconTint',
+                'dockAdaptiveBar', 'dockTelemetry', 'dockGlassPopups', 'wallpaperDimOnWindows', 'iconTint',
                 *ICON_TINT_SLOTS.values(), *ICON_TINT_SCOPES.values()}}
             if config.get('layout') not in {'classic', 'omarchy'}:
                 config['layout'] = 'classic'

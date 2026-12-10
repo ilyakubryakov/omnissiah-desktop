@@ -11,17 +11,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 import oninix_notifications as notes
 from oninix_unread import LAUNCHER_MATCH, OWNER_MATCH, Unread
 
-def record(event):
-    notes.append(event)
-    notes.update_marker(changed=True)
-
 def watch():
     notes.prune()
-    monitor = notes.Monitor(record)
+    monitor = notes.Monitor(notes.append)
     unread = Unread()
     pruned = time.monotonic()
-    with subprocess.Popen(['busctl', '--user', 'monitor', '--json=short', LAUNCHER_MATCH, OWNER_MATCH,
-                           'org.freedesktop.Notifications'],
+    notify_call = ("type='method_call',interface='org.freedesktop.Notifications',"
+                   "path='/org/freedesktop/Notifications',member='Notify'")
+    with subprocess.Popen(['busctl', '--user', f'--match={notify_call}', LAUNCHER_MATCH, OWNER_MATCH,
+                           'monitor', '--json=short', 'org.freedesktop.Notifications'],
                           stdout=subprocess.PIPE, text=True) as bus:
         for line in bus.stdout:
             try:

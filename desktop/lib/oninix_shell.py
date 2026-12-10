@@ -33,6 +33,9 @@ POPUP_PLACEMENTS = ('top-left', 'top-center', 'top-right', 'bottom-left', 'botto
 POPUP_ORDERS = ('edge', 'top')
 POPUP_SCREEN = re.compile(r'[\w.:-]{1,64}', re.ASCII)
 NOTIFICATION_POPUPS = {'placement': 'top-right', 'screen': 'main', 'order': 'edge'}
+AI_CHIP_PROVIDERS = ('codex', 'claude', 'google')
+AI_CHIP_WINDOWS = ('max', 'short', 'long')
+AI_CHIP = {'pinned': [], 'window': 'max'}
 DEFAULT = {'version': 1, 'favorites': list(TILES[:6]),
            'layouts': {'primary': deepcopy(LAYOUT), 'secondary': deepcopy(LAYOUT)},
            'items': deepcopy(ITEMS),
@@ -40,6 +43,7 @@ DEFAULT = {'version': 1, 'favorites': list(TILES[:6]),
            'desktopCardLayouts': {key: {'locked': True} for key in DESKTOP_CARDS},
            'launchpad': LAUNCHPAD.copy(),
            'notificationPopups': NOTIFICATION_POPUPS.copy(),
+           'aiChip': AI_CHIP.copy(),
            'ui': {'last': 'quick', 'scroll': {}}}
 LOOK_FILES = ('name', 'shell.json', 'panels.json', 'desktop.conf', 'icons.conf', 'launchers.json', 'schedule.conf')
 
@@ -112,6 +116,20 @@ def notification_popup_patch(value):
         raise ValueError('Invalid notification popup screen')
     return dict(value)
 
+def ai_chip_patch(value):
+    if not isinstance(value, dict) or not value or set(value) - set(AI_CHIP):
+        raise ValueError('Invalid AI usage chip setting')
+    patch = dict(value)
+    if 'pinned' in value:
+        pins = value['pinned']
+        if (not isinstance(pins, list) or any(pin not in AI_CHIP_PROVIDERS for pin in pins)
+                or len(pins) != len(set(pins))):
+            raise ValueError('Invalid AI usage chip subscriptions')
+        patch['pinned'] = [pin for pin in AI_CHIP_PROVIDERS if pin in pins]
+    if 'window' in value and (not isinstance(value['window'], str) or value['window'] not in AI_CHIP_WINDOWS):
+        raise ValueError('Invalid AI usage chip window')
+    return patch
+
 def preferences():
     value = read(state() / 'theme/control-center.json', DEFAULT)
     result = deepcopy(DEFAULT)
@@ -156,6 +174,15 @@ def preferences():
         for key in NOTIFICATION_POPUPS:
             try:
                 result['notificationPopups'].update(notification_popup_patch({key: popups[key]}))
+            except (KeyError, ValueError):
+                pass
+    chip = value.get('aiChip')
+    if isinstance(chip, dict):
+        if isinstance(chip.get('pinned'), str):
+            chip = dict(chip, pinned=[chip['pinned']] if chip['pinned'] else [])
+        for key in AI_CHIP:
+            try:
+                result['aiChip'].update(ai_chip_patch({key: chip[key]}))
             except (KeyError, ValueError):
                 pass
     ui = value.get('ui', {})
@@ -294,6 +321,20 @@ def dispatch(args):
             save_preferences(prefs)
         elif command == 'notification-popups':
             prefs['notificationPopups'].update(notification_popup_patch(value))
+            save_preferences(prefs)
+        elif command == 'ai-chip':
+            prefs['aiChip'].update(ai_chip_patch(value))
+            save_preferences(prefs)
+        elif command == 'ai-chip-pin':
+            if (not isinstance(value, dict) or set(value) != {'id', 'enabled'}
+                    or value['id'] not in AI_CHIP_PROVIDERS or not isinstance(value['enabled'], bool)):
+                raise ValueError('Invalid AI usage chip pin')
+            pins = set(prefs['aiChip']['pinned'])
+            if value['enabled']:
+                pins.add(value['id'])
+            else:
+                pins.discard(value['id'])
+            prefs['aiChip']['pinned'] = [pin for pin in AI_CHIP_PROVIDERS if pin in pins]
             save_preferences(prefs)
         elif command == 'devices':
             if not isinstance(value, dict) or value.get('mode') not in ('work', 'call', 'game', 'music'):

@@ -5,11 +5,13 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
 import time
 import urllib.parse
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 CREDENTIAL_MARKER = re.compile(
@@ -39,6 +41,8 @@ DATA_SUFFIX = {'image/png': '.png', 'image/jpeg': '.jpg', 'image/webp': '.webp',
 ADOPT = 'adopt'
 SENSITIVE_HINT = 'x-kde-passwordManagerHint'
 PATH_PART = re.compile(r'[\w.@+-]+')
+AGENTS_SOCKET = 'agents'
+PROC = Path('/proc')
 
 class ShelfError(ValueError):
     code = 'error'
@@ -71,6 +75,14 @@ def state_dir():
 def home():
     return Path(os.environ.get('HOME') or Path.home())
 
+def downloads_dir():
+    return home() / 'Downloads'
+
+def downloads_watch_flag():
+    return state_dir() / 'watch-downloads'
+
+def downloads_watch_enabled():
+    return downloads_watch_flag().exists()
 def inside(path, folder):
     try:
         return Path(path).resolve().is_relative_to(Path(folder).resolve())
@@ -541,6 +553,7 @@ class Shelf:
         items = self.data['items']
         return {'version': 1, 'items': [self.row(i) for i in items],
                 'stacks': [self.stack_row(s) for s in self.data['stacks']],
+                'downloads_watch': downloads_watch_enabled(),
                 'capacity': {'items': len(items), 'max_items': VISIBLE_MAX,
                              'bytes': self.runtime_bytes(), 'max_bytes': BYTES_MAX,
                              'pinned': sum(1 for i in items if i.get('pinned')), 'max_pinned': PINNED_MAX,
@@ -866,6 +879,91 @@ def save(keys):
         d.pop('shown', None)
     return {'saved': done}
 
+def guard(items, action, confirm):
+    reasons = {r for i in items for r in ('sensitive',) if i.get(r)}
+    if reasons and not confirm:
+        raise NeedsConfirm(reasons, action)
+
+def live_agents():
+    try:
+        done = run([tool('oninix-agents-live')], timeout=15)
+        snapshot = json.loads(done.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        raise ShelfError('Cannot read the live agents') from None
+    result = []
+    for agent in snapshot.get('agents', []):
+        if agent.get('kind') == 'interactive' and agent.get('tmux') and re.fullmatch(r'(agy|claude|codex|opencode):\d+', agent.get('id', '')):
+            result.append({'id': agent['id'], 'agent': agent.get('agent'), 'label': agent.get('label'),
+                           'state': agent.get('state'), 'tmux': agent['tmux']})
+    return result
+
+def stat_field(pid, index):
+    try:
+        stat = (PROC / str(pid) / 'stat').read_text()
+        return int(stat.rsplit(')', 1)[1].split()[index])
+    except (OSError, ValueError, IndexError):
+        return None
+
+def parent_pid(pid):
+    return stat_field(pid, 1)
+
+def agent_in_foreground(agent, pane):
+    pid = int(agent['id'].split(':', 1)[1])
+    group = stat_field(pid, 2)
+    return group is not None and group > 0 and stat_field(pane['pid'], 5) == group
+
+def agent_pane(agent):
+    pid = int(agent['id'].split(':', 1)[1])
+    done = run([tool('tmux'), '-L', AGENTS_SOCKET, 'list-panes', '-s', '-t', '=' + agent['tmux'],
+                '-F', '#{pane_id}\t#{pane_pid}\t#{pane_in_mode}\t#{pane_dead}'], timeout=5, check=False)
+    if done.returncode:
+        raise ShelfError("The agent's terminal session has ended")
+    panes = {}
+    for line in done.stdout.decode(errors='replace').splitlines():
+        fields = line.split('\t')
+        if len(fields) == 4 and fields[1].isdigit():
+            panes[int(fields[1])] = {'pane': fields[0], 'pid': int(fields[1]), 'in_mode': fields[2] == '1',
+                                     'dead': fields[3] == '1'}
+    current = pid
+    for _ in range(16):
+        if current in panes:
+            return panes[current]
+        current = parent_pid(current)
+        if not current or current <= 1:
+            break
+    raise ShelfError("Cannot find the agent's pane")
+
+def send_agent(keys, agent_id, dry_run=False, confirm=False):
+    agent = next((a for a in live_agents() if a['id'] == agent_id), None)
+    if not agent:
+        raise ShelfError('This agent is not running in a terminal session')
+
+    def ready_pane():
+        pane = agent_pane(agent)
+        if pane['dead']:
+            raise ShelfError("The agent's pane has exited")
+        if pane['in_mode']:
+            raise ShelfError("The agent's pane is scrolled back (copy mode); leave it first")
+        if not agent_in_foreground(agent, pane):
+            raise ShelfError("The agent does not have its pane's keyboard; nothing was sent")
+        return pane
+    with Shelf() as shelf:
+        items = shelf.resolve(keys)
+        guard(items, 'send-agent', confirm)
+        paths = [i['path'] for i in items]
+        text = ' '.join(shlex.quote(p) for p in paths) + ' '
+        if re.search(r'[\x00-\x1f\x7f]', text):
+            raise ShelfError('A file name has control characters; drag it instead')
+        pane = ready_pane()
+        target = {'agent': agent['id'], 'label': agent['label'], 'kind': agent['agent'], 'tmux': agent['tmux'],
+                  'pane': pane['pane']}
+        if dry_run:
+            return {'target': target, 'paths': paths}
+        mark_handed(items)
+        shelf.save()
+        pane = ready_pane()
+        run([tool('tmux'), '-L', AGENTS_SOCKET, 'send-keys', '-t', pane['pane'], '-l', '--', text], timeout=5)
+        return {'target': dict(target, pane=pane['pane']), 'sent': [i['id'] for i in items]}
 def ocr(key, tile=False):
     with Shelf() as shelf:
         items = shelf.resolve([key])
@@ -912,6 +1010,210 @@ def edit(key):
         new['id'] = item_id
         return {'item': shelf.row(shelf.insert(new))}
 
+def copy_path(keys):
+    with Shelf() as shelf:
+        items = shelf.resolve(keys)
+        mark_handed(items)
+        paths = [i['path'] for i in items]
+        hidden = any(i.get('sensitive') for i in items)
+        shelf.save()
+    text = '\n'.join(paths)
+    subprocess.run([tool('wl-copy')] + (['--sensitive'] if hidden else []) + ['--type', 'text/plain;charset=utf-8'],
+                   input=text.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=6, check=True)
+    notify('Path copied', f'{len(paths)} path(s) on the clipboard')
+    return {'copied': [i['id'] for i in items], 'paths': paths}
+
+def zip_items(keys, name=None):
+    with Shelf() as shelf:
+        items = shelf.resolve(keys)
+        stack_name = None
+        if len(keys) == 1:
+            matched_stack = next((s for s in shelf.data['stacks'] if s['id'] == keys[0]), None)
+            if matched_stack:
+                stack_name = matched_stack['name']
+        base_name = (name or '').strip() or stack_name or time.strftime('Shelf-%Y%m%d-%H%M')
+        if not base_name.lower().endswith('.zip'):
+            base_name += '.zip'
+        archive_name = clean_name(base_name, 'Shelf.zip')
+        sources = [(i['path'], clean_name(i['name'], 'file')) for i in items]
+        total_bytes = 0
+        for src_path, _ in sources:
+            try:
+                total_bytes += Path(src_path).stat().st_size
+            except OSError as exc:
+                raise ShelfError('Source file is no longer readable') from exc
+        if total_bytes > BYTES_MAX:
+            raise ShelfError('The selected files exceed the shelf archive size limit')
+        item_id = new_id()
+        target = shelf.item_dir('pending-' + item_id) / archive_name
+        sensitive = any(i.get('sensitive') for i in items)
+        parent = keys[0] if len(keys) == 1 else None
+    used_arcnames = set()
+    read_total = 0
+    try:
+        with zipfile.ZipFile(target, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+            for src_path, raw_name in sources:
+                arcname = raw_name
+                suffix_n = 2
+                stem, suffix = os.path.splitext(raw_name)
+                while arcname.casefold() in used_arcnames:
+                    arcname = f'{stem} ({suffix_n}){suffix}'
+                    suffix_n += 1
+                used_arcnames.add(arcname.casefold())
+                zinfo = zipfile.ZipInfo.from_file(src_path, arcname=arcname)
+                zinfo.compress_type = zipfile.ZIP_DEFLATED
+                with open(src_path, 'rb') as inp, zf.open(zinfo, 'w') as out:
+                    while True:
+                        chunk = inp.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        read_total += len(chunk)
+                        if read_total > BYTES_MAX:
+                            raise ShelfError('The selected files exceed the shelf archive size limit')
+                        out.write(chunk)
+                if target.stat().st_size > BYTES_MAX:
+                    raise ShelfError('The archive is too large for the shelf')
+        target.chmod(0o600)
+        if target.stat().st_size > BYTES_MAX:
+            raise ShelfError('The archive is too large for the shelf')
+        with Shelf() as shelf:
+            new = shelf.make_item(target, owned=True, origin='zip', sensitive=sensitive, parent=parent)
+            new['id'] = item_id
+            try:
+                shelf.commit([new])
+            except BaseException:
+                shelf.discard([new])
+                raise
+            row = shelf.row(new)
+    except BaseException:
+        shutil.rmtree(target.parent, ignore_errors=True)
+        raise
+    notify('Archive created', f"{public_name(new)} ({len(sources)} files)")
+    return {'item': row, 'count': len(sources)}
+
+OPTIMIZE_FORMATS = {'webp': '.webp', 'png': '.png', 'jpg': '.jpg', 'jpeg': '.jpg'}
+INPUT_CODERS = {'.png': 'png:', '.jpg': 'jpeg:', '.jpeg': 'jpeg:', '.webp': 'webp:', '.gif': 'gif:'}
+
+def optimize(key, max_dim=1920, fmt=None):
+    try:
+        max_dim = int(max_dim)
+    except (TypeError, ValueError):
+        raise ShelfError('--max must be a positive integer') from None
+    if max_dim < 64 or max_dim > 8192:
+        raise ShelfError('--max must be between 64 and 8192')
+    with Shelf() as shelf:
+        items = shelf.resolve([key])
+        if len(items) != 1 or items[0]['kind'] != 'image':
+            raise ShelfError('Optimize works on one picture')
+        item = dict(items[0])
+        src_path = Path(item['path'])
+        before_size = src_path.stat().st_size
+        if fmt:
+            fmt_key = fmt.lower().lstrip('.')
+            if fmt_key not in OPTIMIZE_FORMATS:
+                raise ShelfError('Supported formats: webp, png, jpg')
+            ext = OPTIMIZE_FORMATS[fmt_key]
+        else:
+            ext = src_path.suffix.lower()
+            if ext not in IMAGE_MIMES or ext == '.gif':
+                ext = '.png'
+        coder = INPUT_CODERS.get(src_path.suffix.lower())
+        if not coder:
+            raise ShelfError('Unsupported image format')
+        item_id = new_id()
+        out_name = clean_name(f"{Path(item['name']).stem} ({max_dim}px){ext}", f'image{ext}')
+        target = shelf.item_dir('pending-' + item_id) / out_name
+    cmd = [tool('magick'), f'{coder}{src_path}', '-auto-orient', '-resize', f'{max_dim}x{max_dim}>', '-strip']
+    if ext in ('.jpg', '.webp'):
+        cmd += ['-quality', '85']
+    cmd.append(str(target))
+    try:
+        done = run(cmd, timeout=60, check=False)
+        if done.returncode != 0 or not target.is_file() or target.stat().st_size == 0:
+            raise ShelfError('Image optimization failed')
+        target.chmod(0o600)
+        after_size = target.stat().st_size
+        if after_size > BYTES_MAX:
+            raise ShelfError('Optimized image is too large for the shelf')
+        with Shelf() as shelf:
+            new = shelf.make_item(target, owned=True, origin='optimize',
+                                  sensitive=item.get('sensitive', False),
+                                  parent=item['id'])
+            new['id'] = item_id
+            try:
+                shelf.commit([new])
+            except BaseException:
+                shelf.discard([new])
+                raise
+            row = shelf.row(new)
+    except BaseException:
+        shutil.rmtree(target.parent, ignore_errors=True)
+        raise
+    notify('Picture optimized', f"{public_name(new)} ({after_size // 1024} KB)")
+    return {'item': row, 'before': before_size, 'after': after_size}
+
+PREVIEW_TEXT_MAX = 32 * 1024
+TEXT_PREVIEW_MIMES = ('text/', 'application/json', 'application/xml', 'application/yaml',
+                      'application/x-yaml', 'application/toml', 'application/javascript',
+                      'application/x-shellscript')
+TEXT_PREVIEW_EXTS = {'.txt', '.md', '.json', '.yaml', '.yml', '.toml', '.nix', '.py', '.js', '.cjs',
+                     '.ts', '.qml', '.lua', '.sh', '.zsh', '.bash', '.conf', '.ini', '.cfg', '.log',
+                     '.csv', '.xml', '.html', '.css', '.rs', '.go', '.c', '.h', '.cpp', '.java', '.sql'}
+
+def preview_item(key):
+    with Shelf() as shelf:
+        stack_obj = next((s for s in shelf.data['stacks'] if s['id'] == key), None)
+        if stack_obj is not None:
+            row = shelf.stack_row(stack_obj)
+            members = [shelf.row(i) for i in shelf.data['items'] if i.get('stack') == stack_obj['id']]
+            return {'preview': {'id': row['id'], 'kind': 'stack', 'name': row['name'],
+                                'count': row['count'], 'size': row['size'],
+                                'sensitive': row['sensitive'],
+                                'members': [{'id': m['id'], 'name': m['name'], 'kind': m['kind'],
+                                             'size': m['size'], 'thumb': m['thumb']} for m in members]}}
+        items = shelf.resolve([key])
+        if len(items) != 1:
+            raise ShelfError('Preview works on one item or stack')
+        row = shelf.row(items[0])
+    result = {'id': row['id'], 'kind': row['kind'], 'name': row['name'], 'path': row['path'],
+              'uri': row['uri'], 'mime': row['mime'], 'size': row['size'], 'thumb': row['thumb'],
+              'sensitive': row['sensitive'], 'text': None, 'truncated': False,
+              'blocked': None}
+    if row['kind'] == 'image':
+        return {'preview': result}
+    if row['sensitive']:
+        result['blocked'] = 'sensitive'
+        return {'preview': result}
+    path = Path(row['path'])
+    mime = row.get('mime') or ''
+    is_text = row['kind'] == 'text' or path.suffix.lower() in TEXT_PREVIEW_EXTS or any(
+        mime.startswith(prefix) for prefix in TEXT_PREVIEW_MIMES)
+    if is_text and path.is_file():
+        try:
+            with path.open('rb') as stream:
+                raw = stream.read(PREVIEW_TEXT_MAX + 1)
+        except OSError:
+            return {'preview': result}
+        if b'\x00' not in raw[:4096]:
+            result['truncated'] = len(raw) > PREVIEW_TEXT_MAX
+            result['text'] = raw[:PREVIEW_TEXT_MAX].decode(errors='replace')
+    return {'preview': result}
+
+def downloads_watch(action=None):
+    flag = downloads_watch_flag()
+    if action in (None, 'status'):
+        return {'enabled': flag.exists()}
+    if action == 'on':
+        flag.write_text('1\n')
+        flag.chmod(0o600)
+    elif action == 'off':
+        flag.unlink(missing_ok=True)
+    else:
+        raise ShelfError('downloads-watch accepts status, on or off')
+    with Shelf() as shelf:
+        shelf.save()
+    return {'enabled': flag.exists()}
+
 def listing():
     with Shelf() as shelf:
         return shelf.view()
@@ -951,9 +1253,12 @@ def search(text):
     return {'items': items, 'history': past}
 
 ROW_MARK = '⁣'
+ROFI_PROMPT = '\U000F1296  Shelf'
 ICONS = {'image': 'image-x-generic', 'text': 'text-x-generic', 'file': 'text-x-generic'}
 
 def rofi(argv):
+    from html import escape
+
     retv = int(os.environ.get('ROFI_RETV', '0'))
     info = os.environ.get('ROFI_INFO', '')
     if retv in (1, 10) and info:
@@ -971,31 +1276,42 @@ def rofi(argv):
         except ShelfError as error:
             notify('Shelf', str(error))
         return 0
-    print('\0prompt\x1fShelf')
-    print('\0message\x1fEnter: copy (history: put back on the shelf)   Alt+1: open')
+    print(f'\0prompt\x1f{ROFI_PROMPT}')
+    print('\0message\x1fEnter: copy (history: put back on the shelf)  ·  Shift+Enter: open')
     print('\0no-custom\x1ftrue')
     print('\0use-hot-keys\x1ftrue')
+    print('\0markup-rows\x1ftrue')
     view = listing()
     stacks = {s['id']: s['name'] for s in view['stacks']}
 
     def clean(text):
         return str(text).replace('\0', ' ').replace('\x1f', ' ').replace('\n', ' ')
-    for row in view['items']:
+
+    def header(title, count):
+        return (f'<span size="small" weight="bold" letter_spacing="1024" alpha="72%">'
+                f'{escape(title.upper())}</span>  <span size="small" alpha="45%">· {count}</span>')
+
+    live_items = view['items']
+    earlier = [entry for entry in history()['history'] if not entry['live'] and entry['path']]
+    for row in live_items:
         extra = [x for x in (stacks.get(row['stack']), 'pinned' if row['pinned'] else None,
                              row['device']) if x]
-        label = row['name'] + (f"   · {', '.join(extra)}" if extra else '')
+        detail = f'   <span alpha="55%">{escape(clean(" · ".join(extra)))}</span>' if extra else ''
+        display = f"  <b>{escape(clean(row['name']))}</b>{detail}"
         icon = row['path'] if row['kind'] == 'image' else ICONS[row['kind']]
-        print(f"{ROW_MARK}{clean(row['name'])}\0display\x1f{clean(label)}\x1finfo\x1flive:{row['id']}\x1ficon\x1f{icon}")
-    for entry in history()['history']:
-        if entry['live'] or not entry['path']:
-            continue
-        label = f"{entry['name']}   · earlier"
+        flag = '\x1factive\x1ftrue' if row['pinned'] else ''
+        print(f"{ROW_MARK}{clean(row['name'])}\0display\x1f{display}\x1finfo\x1flive:{row['id']}\x1ficon\x1f{icon}{flag}")
+    if earlier and live_items:
+        print(f"{header('\U000F0954  Earlier', len(earlier))}\0nonselectable\x1ftrue")
+    for entry in earlier:
+        display = f"  {escape(clean(entry['name']))}   <span alpha=\"50%\">· earlier</span>"
         icon = entry['thumb'] or ICONS.get(entry.get('kind'), 'text-x-generic')
-        print(f"{ROW_MARK}{clean(entry['name'])}\0display\x1f{clean(label)}\x1finfo\x1fhist:{entry['id']}\x1ficon\x1f{icon}")
+        print(f"{ROW_MARK}{clean(entry['name'])}\0display\x1f{display}\x1finfo\x1fhist:{entry['id']}\x1ficon\x1f{icon}")
     return 0
 
 USAGE = 'Usage: oninix-shelf COMMAND ... (see oninix-shelf --help)'
-ACTIONS_WITH_NOTICE = {'add', 'add-text', 'copy', 'pin', 'unpin', 'stack', 'ocr', 'edit', 'save', 'readd', 'remove'}
+ACTIONS_WITH_NOTICE = {'add', 'add-text', 'copy', 'copy-path', 'pin', 'unpin', 'stack', 'zip', 'optimize',
+                       'send-agent', 'ocr', 'edit', 'save', 'readd', 'remove'}
 
 def take(args, flag, has_value=False):
     if flag not in args:
@@ -1048,6 +1364,8 @@ def dispatch(argv, stdin=None):
         return handed(args)
     if command == 'copy':
         return copy(args)
+    if command == 'copy-path':
+        return copy_path(args)
     if command == 'pin':
         confirm = take(args, '--confirm')
         return pin(args, confirm)
@@ -1058,6 +1376,30 @@ def dispatch(argv, stdin=None):
         return stack(args, name)
     if command == 'unstack' and len(args) == 1:
         return unstack(args[0])
+    if command == 'zip':
+        name = take(args, '--name', True)
+        if not args:
+            raise ShelfError('zip needs one or more items or a stack')
+        return zip_items(args, name)
+    if command == 'optimize':
+        max_dim = take(args, '--max', True) or 1920
+        fmt = take(args, '--format', True)
+        if len(args) != 1:
+            raise ShelfError('optimize needs one picture')
+        return optimize(args[0], max_dim=max_dim, fmt=fmt)
+    if command == 'preview' and len(args) == 1:
+        return preview_item(args[0])
+    if command == 'downloads-watch':
+        return downloads_watch(args[0] if args else None)
+    if command == 'agents':
+        return {'agents': live_agents()}
+    if command == 'send-agent':
+        agent = take(args, '--agent', True)
+        dry = take(args, '--dry-run')
+        confirm = take(args, '--confirm')
+        if not agent:
+            raise ShelfError('send-agent needs --agent ID')
+        return send_agent(args, agent, dry, confirm)
     if command == 'ocr' and args:
         tile = take(args, '--tile')
         return ocr(args[0], tile)
@@ -1078,7 +1420,7 @@ def dispatch(argv, stdin=None):
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] in (['-h'], ['--help']):
-        print('Usage: oninix-shelf list|add|add-text|clip|copy|handed|pin|unpin|stack|unstack|ocr|edit|save|history|search|readd|remove|rofi')
+        print('Usage: oninix-shelf list|add|add-text|clip|copy|copy-path|handed|pin|unpin|stack|unstack|zip|optimize|preview|downloads-watch|agents|send-agent|ocr|edit|save|history|search|readd|remove|rofi')
         return 0
     if argv[:1] == ['rofi']:
         return rofi(argv[1:])

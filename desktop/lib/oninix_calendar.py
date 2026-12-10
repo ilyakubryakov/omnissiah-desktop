@@ -6,7 +6,6 @@ import hmac
 import html
 import json
 from oninix_files import write_json as write_state
-import locale
 import os
 import re
 import secrets
@@ -43,8 +42,7 @@ def private_dir(path):
     path.chmod(0o700)
 
 def write_json(path, value):
-    write_state(path, value, ensure_ascii=False, fsync=True,
-                encoding=locale.getpreferredencoding(False))
+    write_state(path, value, ensure_ascii=False, fsync=True)
 
 def read_json(path, default=None):
     if not path.exists():

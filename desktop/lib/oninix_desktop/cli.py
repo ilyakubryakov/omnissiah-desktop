@@ -5,11 +5,12 @@ import re
 import subprocess
 import sys
 import oninix_notifications as notes
+import oninix_notify
 import oninix_shell as shell
 import oninix_shelf
 from oninix_hypr import argv as hypr
 from oninix_power import set_profile as set_power_profile
-from . import agents, appearance, clipboard, modes, network, notifications, settings
+from . import agents, appearance, clipboard, modes, network, settings
 from .common import ENV, SHARE, run, runtime
 from .settings import ONINIX_STATE
 
@@ -51,7 +52,7 @@ def action(command, args):
     elif command == 'keep-awake' and not args:
         run([SHARE / 'hypr/scripts/keep-awake.sh'], timeout=15)
     elif command == 'dnd' and not args:
-        modes.set_dnd('do-not-disturb' not in modes.modes())
+        oninix_notify.set_mode('do-not-disturb', None)
     elif command == 'nightlight' and not args:
         run(['oninix-theme-schedule', '--nightlight', 'toggle'])
     elif command == 'network-dns' and len(args) == 2:
@@ -88,7 +89,7 @@ def action(command, args):
             subprocess.run(['wl-copy'], input=clipboard.decode(line), stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=6, check=True, env=ENV)
         else:
-            run(['cliphist', 'delete'], (line+'\n').encode())
+            run(['cliphist', 'delete'], (line + '\n').encode())
     elif command == 'shelf-add' and args:
         copy = args[0] == '--copy'
         clipboard.shelf_add(args[1:] if copy else args, copy)
@@ -99,38 +100,14 @@ def action(command, args):
         clipboard.shelf_remove(args[0])
     elif command == 'shelf-copy' and len(args) == 1:
         oninix_shelf.copy(args)
-    elif command == 'notification-fullscreen' and len(args) == 1 and args[0] in {'00', '01', '10', '11'}:
-        modes.update_mako_modes({'fullscreen-quiet': args[0][0] == '1', 'fullscreen-quiet-actions': args[0][1] == '1'})
-    elif command == 'popup-dismiss' and 2 <= len(args) <= 201 and re.fullmatch(r':\d+\.\d+', args[0]) and all(a.isdigit() for a in args[1:]):
-        notifications.popup_dismiss(args[0], [int(a) for a in args[1:]])
-    elif command == 'popup-open' and len(args) == 2 and re.fullmatch(r':\d+\.\d+', args[0]) and args[1].isdigit():
-        notifications.popup_open(args[0], int(args[1]))
     elif command == 'clear-previews' and not args:
         for p in (runtime() / 'clipboard').glob('*.preview'):
             p.unlink()
-    elif command == 'dismiss-all' and not args:
-        run(['makoctl', 'dismiss', '--all'])
-    elif command == 'mark-seen' and not args:
-        data = notifications.notifications()
-        notifications.notification_update(data['owner'], seen=data['latest'])
-    elif command == 'clear' and not args:
-        data = notifications.notifications()
-        run(['makoctl', 'dismiss', '--all', '--no-history'])
-        notifications.notification_update(data['owner'], cleared=data['latest'], seen=data['latest'], hidden=[])
-    elif command == 'restore' and not args:
-        run(['makoctl', 'restore'])
-    elif command == 'dismiss' and args and len(args) <= 200 and all(a.isdigit() for a in args):
-        snapshot = notifications.notifications()
-        for identifier in args:
-            notifications.notification_hide(int(identifier), snapshot)
     elif command == 'notification-rule' and len(args) == 3:
         notes.set_rule(args[1], args[2], args[0])
-        run(['makoctl', 'reload'])
-    elif command == 'notification-render' and not args:
-        notes.render()
-    elif command == 'notification-copy-code' and len(args) == 1 and args[0].isdigit():
-        data = notifications.notifications()
-        item = next((n for n in data['current'] + data['history'] if str(n['id']) == args[0]), None)
+        oninix_notify.tell('reloadRules')
+    elif command == 'notification-copy-code' and len(args) == 1 and oninix_notify.valid_reference(args[0]):
+        item = oninix_notify.lookup(args[0])
         if not item:
             raise ValueError('Notification is no longer available')
         text = re.sub(r'<[^>]*>', '', item.get('summary', '') + ' ' + item.get('body', ''))
@@ -141,10 +118,6 @@ def action(command, args):
             raise ValueError('No verification code found')
         subprocess.run(['wl-copy', '--sensitive'], input=code[0].encode(), check=True, timeout=6,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=ENV)
-    elif command == 'notification-open' and len(args) == 1 and args[0].isdigit():
-        notifications.notification_open(int(args[0]))
-    elif command == 'invoke' and len(args) == 2 and args[0].isdigit():
-        run(['makoctl', 'invoke', '-n', args[0], '--', args[1]])
     elif not settings.settings_action(command, args):
         raise ValueError('Unknown desktop action')
     return {'ok': True}
@@ -165,20 +138,20 @@ def main():
                 'dock-visibility', 'dock-position', 'dock-icon-size', 'dock-magnify', 'dock-icon-style',
                 'dock-running', 'dock-shelf', 'dock-opacity', 'dock-bar-style', 'dock-bar-height',
                 'dock-bar-opacity', 'dock-bar-background', 'dock-adaptive-bar', 'dock-telemetry',
-                'dock-glass-popups', 'icon-tint', 'icon-tint-role', 'icon-tint-scope'}:
+                'dock-glass-popups', 'wallpaper-dim', 'icon-tint', 'icon-tint-role', 'icon-tint-scope'}:
             with shell.change_lock():
                 before = shell.snapshot()
                 result = action(command, args)
                 shell.remember(before)
         elif command == 'wallpaper-preview' and len(args) <= 1:
             result = appearance.wallpaper_thumbnail(*args)
-        elif command == 'data' and args == ['notifications', '--suggestions']:
-            result = notifications.notifications(include_suggestions=True)
         elif command == 'data' and args in (['agent-budget'], ['agent-budget', '--refresh']):
             result = agents.spending(refresh=len(args) == 2)
         elif command == 'data' and len(args) == 1:
-            result = {'controls': network.controls, 'notifications': notifications.notifications, 'notification-popups': lambda: notifications.notifications(popup_only=True), 'clipboard': clipboard.clipboard, 'shelf': clipboard.shelf,
-                      'appearance': appearance.appearance, 'wallpapers': appearance.wallpaper_gallery, 'wifi': network.wifi, 'settings': settings.settings, 'agents': agents.accounts, 'agents-harness': agents.harness}[args[0]]()
+            result = {'controls': network.controls, 'clipboard': clipboard.clipboard, 'shelf': clipboard.shelf,
+                      'appearance': appearance.appearance, 'wallpapers': appearance.wallpaper_gallery,
+                      'wifi': network.wifi, 'settings': settings.settings, 'agents': agents.accounts,
+                      'agents-harness': agents.harness}[args[0]]()
         else:
             result = action(command, args)
         print(json.dumps(result))

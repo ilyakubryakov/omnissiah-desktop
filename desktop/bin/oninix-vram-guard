@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+import oninix_vram_guard
+
+if __name__ == '__main__':
+    sys.exit(oninix_vram_guard.main(sys.argv[1:]))

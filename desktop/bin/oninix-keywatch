@@ -128,6 +128,12 @@ class Device:
         self.dropping = False
         self.reported = set()
 
+def query_locked():
+    try:
+        return json.loads(run(['hyprctl', '-j', 'locked'], timeout=.3)).get('locked') is not False
+    except (ValueError, AttributeError):
+        return True
+
 class Recorder:
     def __init__(self):
         self.devices = {}
@@ -142,10 +148,7 @@ class Recorder:
         now = time.monotonic()
         if not force and now - self.lock_checked < LOCK_CHECK_SECONDS:
             return
-        try:
-            locked = json.loads(run(['hyprctl', '-j', 'locked'], timeout=.3)).get('locked') is not False
-        except (ValueError, AttributeError):
-            locked = True
+        locked = query_locked()
         if locked and not self.locked:
             for key in reversed(list(self.buckets)):
                 if key[0] + BUCKET_SECONDS <= self.lock_checked:
@@ -276,11 +279,18 @@ class Recorder:
         return fresh
 
     def mark_reported(self, holds):
-        for dev, code in holds:
-            dev.reported.add(code)
+        for hold in holds:
+            if len(hold) == 3:
+                dev, code, started = hold
+                if dev.down.get(code) == started:
+                    dev.reported.add(code)
+            else:
+                dev, code = hold
+                dev.reported.add(code)
 
-    def context(self, minutes):
-        nodes = {dev.node: dev.name for dev in self.devices.values()}
+    def context(self, minutes, nodes=None):
+        if nodes is None:
+            nodes = {dev.node: dev.name for dev in self.devices.values()}
         holders = {}
         for link in glob.glob('/proc/[0-9]*/fd/*'):
             try:
@@ -319,34 +329,49 @@ class Recorder:
             'usb_kernel_events': {k: {'count': n, 'at': times[k][-10:]} for k, n in usb.items()},
         }
 
-    def snapshot(self, reason, minutes=10):
+    def capture_state(self, reason, minutes=10):
         self.refresh_lock(force=True)
         if self.locked:
             return None
         horizon = time.monotonic() - minutes * 60
-        held = {}
-        for dev in self.devices.values():
-            try:
-                held[dev.name] = [held_name(c) for c in held_keys(dev.node)]
-            except OSError as error:
-                held[dev.name] = f'unreadable ({error.errno})'
         now = time.monotonic()
-        report = {
+        return {
             'reason': reason,
+            'minutes': minutes,
             'taken': time.strftime('%Y-%m-%d %H:%M:%S'),
-            'kernel_held_now': held,
+            'nodes': {dev.node: dev.name for dev in self.devices.values()},
             'held_by_recorder': [{'device': dev.name, 'key': held_name(code), 'seconds': int(now - since)}
                                  for dev in self.devices.values() for code, since in dev.down.items()],
-            **self.context(minutes),
             'devices': [{'time': n['time'], 'device': n['device'], 'event': n['event']}
                         for n in self.notes if n['m'] >= horizon],
-            'activity_per_10_seconds': [{'device': name, **counts}
+            'activity_per_10_seconds': [{'device': name, **counts, 'named': list(counts['named'])}
                                         for (sec, name), counts in self.buckets.items() if sec >= horizon],
         }
-        self.refresh_lock(force=True)
-        if not self.locked:
+
+    def finalize_snapshot(self, captured):
+        if captured is None:
+            return None
+        held = {}
+        for node, name in captured['nodes'].items():
+            try:
+                held[name] = [held_name(c) for c in held_keys(node)]
+            except OSError as error:
+                held[name] = f'unreadable ({error.errno})'
+        report = {
+            'reason': captured['reason'],
+            'taken': captured['taken'],
+            'kernel_held_now': held,
+            'held_by_recorder': captured['held_by_recorder'],
+            **self.context(captured['minutes'], nodes=captured['nodes']),
+            'devices': captured['devices'],
+            'activity_per_10_seconds': captured['activity_per_10_seconds'],
+        }
+        if not query_locked():
             return write_snapshot(report)
         return None
+
+    def snapshot(self, reason, minutes=10):
+        return self.finalize_snapshot(self.capture_state(reason, minutes))
 
 def private_dir(path):
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -378,23 +403,35 @@ def not_dumpable():
     except (OSError, AttributeError):
         return False
 
-def serve(control, recorder):
+def serve(control, recorder, write_lock=None):
     conn, _ = control.accept()
-    with conn:
-        conn.settimeout(2)
-        try:
-            minutes = max(1, min(10, int(conn.recv(16).decode().strip() or 10)))
-        except (ValueError, OSError):
-            minutes = 10
-        try:
-            snapshot = recorder.snapshot('requested', minutes)
-            reply = str(snapshot) if snapshot else 'error: screen is locked'
-        except OSError as error:
-            reply = f'error: snapshot not written ({error.errno})'
-        with contextlib.suppress(OSError):
-            conn.sendall(reply.encode())
+    conn.settimeout(2)
+    try:
+        minutes = max(1, min(10, int(conn.recv(16).decode().strip() or 10)))
+    except (ValueError, OSError):
+        minutes = 10
+    captured = recorder.capture_state('requested', minutes)
+    if captured is None:
+        with conn:
+            with contextlib.suppress(OSError):
+                conn.sendall(b'error: screen is locked')
+        return
+    def worker():
+        with conn:
+            try:
+                ctx = write_lock if write_lock is not None else contextlib.nullcontext()
+                with ctx:
+                    snapshot = recorder.finalize_snapshot(captured)
+                    reply = str(snapshot) if snapshot else 'error: screen is locked'
+            except OSError as error:
+                reply = f'error: snapshot not written ({error.errno})'
+            with contextlib.suppress(OSError):
+                conn.sendall(reply.encode())
+    import threading
+    threading.Thread(target=worker, daemon=True).start()
 
 def daemon():
+    import threading
     if not not_dumpable():
         print('cannot make the process non-dumpable; not reading keyboards', file=sys.stderr)
         return 1
@@ -417,26 +454,46 @@ def daemon():
     if not recorder.devices:
         print('No readable keyboard event devices; waiting for a device with existing access.', file=sys.stderr)
     last_try = 0.0
+    stuck_busy = threading.Event()
+    write_lock = threading.Lock()
+    reported_lock = threading.Lock()
+    pending_reported = []
     while True:
+        if pending_reported:
+            with reported_lock:
+                done_holds, pending_reported = pending_reported, []
+            for h in done_holds:
+                recorder.mark_reported(h)
         ready = select.select([control, *recorder.devices], [], [], LOCK_CHECK_SECONDS)[0]
         recorder.refresh_lock()
         for fd in ready:
             if fd is control:
-                serve(control, recorder)
+                serve(control, recorder, write_lock)
             elif fd in recorder.devices:
                 recorder.read(fd)
         if time.monotonic() - recorder.last_scan > RESCAN_SECONDS:
             recorder.scan()
         holds = [hold for hold in recorder.new_stuck() if not (hold[1] == KEY_RIGHTALT and dictating())]
-        if holds and time.monotonic() - last_try > STUCK_RETRY:
+        if holds and not stuck_busy.is_set() and time.monotonic() - last_try > STUCK_RETRY:
             last_try = time.monotonic()
-            try:
-                if recorder.snapshot('stuck key'):
-                    recorder.mark_reported(holds)
-                    last_try = 0.0
-                    print('snapshot written: stuck key', flush=True)
-            except OSError:
-                print('snapshot failed: stuck key', flush=True)
+            captured = recorder.capture_state('stuck key')
+            if captured is None:
+                continue
+            stuck_busy.set()
+            stamped_holds = [(dev, code, dev.down.get(code)) for dev, code in holds]
+            def stuck_worker(cap=captured, held=stamped_holds):
+                try:
+                    with write_lock:
+                        written = recorder.finalize_snapshot(cap)
+                    if written is not None:
+                        with reported_lock:
+                            pending_reported.append(held)
+                        print('snapshot written: stuck key', flush=True)
+                except OSError:
+                    print('snapshot failed: stuck key', flush=True)
+                finally:
+                    stuck_busy.clear()
+            threading.Thread(target=stuck_worker, daemon=True).start()
 
 def main():
     command = sys.argv[1] if len(sys.argv) > 1 else ''

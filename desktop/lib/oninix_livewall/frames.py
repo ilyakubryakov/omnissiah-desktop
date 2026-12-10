@@ -8,7 +8,7 @@ import zlib
 import subprocess
 import time
 
-import oninix_hypr
+import oninix_wallpaper
 
 from . import config as wall_config
 from . import session as wall_session
@@ -218,26 +218,30 @@ def still_frame(item, output, placement):
         part.replace(target)
     return target
 
-def set_hyprpaper(output, path):
+def show_image(output, path):
     if not path:
         return False
     try:
-        out = oninix_hypr.run('hyprpaper', 'wallpaper', f'{output},{path}', capture_output=True,
-                             text=True, timeout=12)
-    except (OSError, subprocess.SubprocessError):
+        oninix_wallpaper.set(path, output)
+    except (OSError, ValueError):
         return False
-    return out.returncode == 0 and out.stdout.strip().lower() in {'', 'ok'}
+    return True
 
-def hyprpaper_shows(output):
+def forget_image(output, expected):
     try:
-        out = oninix_hypr.run('hyprpaper', 'listactive', capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    for line in out.stdout.splitlines():
-        name, _, path = line.partition(':')
-        if name.strip() == output:
-            return path.strip()
-    return None
+        if output:
+            oninix_wallpaper.clear(output, expected)
+    except (OSError, ValueError):
+        pass
+
+def image_shown(output):
+    return oninix_wallpaper.shown(output)
+
+def surface_recreated(output, since):
+    stamp = oninix_wallpaper.surface_stamp(output)
+    return stamp is not None and stamp > since and time.time() - stamp >= SURFACE_SETTLE
+
+SURFACE_SETTLE = 1.0
 
 def static_wallpaper():
     try:

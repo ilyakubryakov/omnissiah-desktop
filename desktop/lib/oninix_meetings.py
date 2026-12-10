@@ -22,7 +22,7 @@ import uuid
 import wave
 
 from oninix_notebook import atomic, vault
-from oninix_notify import send, spawn
+import oninix_notify
 
 STATE = Path(os.environ.get('ONINIX_MEETINGS_STATE', str(Path.home() / '.local/state/oninix/meetings')))
 CONFIG = Path(os.environ.get('ONINIX_MEETINGS_CONFIG', str(Path.home() / '.config/oninix/meetings.json')))
@@ -60,8 +60,8 @@ BUSY = {'queued', 'transcribing', 'summarizing'}
 
 def read(path, default=None):
     try:
-        return json.loads(path.read_text())
-    except FileNotFoundError:
+        return json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
         return default
 
 def write(path, value):
@@ -319,6 +319,7 @@ class Meetings:
         self.download = {}
         self.device_cache = []
         self.device_time = 0
+        self.live_levels = {}
         self.wake = threading.Event()
         self.closed = False
         for job in self.jobs():
@@ -356,38 +357,34 @@ class Meetings:
         while True:
             wait = max(60, (start + timedelta(minutes=10) - datetime.now().astimezone()).total_seconds())
             body = f'Starts at {start:%H:%M}. Recording begins only when you press Record.'
-            actions = ['--action=record=Record']
+            actions = {'record': 'Record'}
             if previous:
                 if previous[1]:
                     body += f' Last time: {previous[1]} open task' + ('' if previous[1] == 1 else 's') + '.'
-                actions.append('--action=last=Last notes')
-            p = spawn('--app-name=OniNix Meetings', '--urgency=critical', '--icon=media-record', '--print-id',
-                                  *actions, '--action=dismiss=Dismiss', '--', event['title'], body,
-                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                actions['last'] = 'Last notes'
+            actions['dismiss'] = 'Dismiss'
             try:
-                lines = p.communicate(timeout=wait)[0].split()
-            except subprocess.TimeoutExpired:
-                p.kill()
-                lines = p.communicate()[0].split()
-                if lines:
-                    subprocess.run(['makoctl', 'dismiss', '-n', lines[0]], timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                action = oninix_notify.wait_action(event['title'], body, app='OniNix Meetings', urgency='critical',
+                                                   icon='media-record', actions=actions, timeout=wait)
+            except oninix_notify.Unavailable:
                 return
-            if 'last' in lines[1:] and previous:
+            if action == 'last' and previous:
                 subprocess.run(['xdg-open', 'obsidian://open?path=' + quote(str(previous[0]), safe='')], timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 previous = None
                 continue
             break
-        if 'record' not in lines[1:] or self.capture:
+        if action != 'record' or self.capture:
             return
         try:
             nodes = devices()
             pick = lambda kind: next((n['name'] for n in nodes if n['kind'] == kind and n['default']), '')
             self.handle(dict(op='start', title=event['title'], output=pick('output'), mic=pick('mic')), event=event)
         except Exception as exc:
-            send('--app-name=OniNix Meetings', '--', 'Recording did not start', str(exc)[:200], timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            oninix_notify.send('--app-name=OniNix Meetings', '--', 'Recording did not start', str(exc)[:200], timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def jobs(self):
-        return sorted([read(p) for p in STATE.glob('*/job.json')], key=lambda j: j['created'], reverse=True)
+        items = [j for p in STATE.glob('*/job.json') if isinstance((j := read(p)), dict) and 'created' in j]
+        return sorted(items, key=lambda j: j['created'], reverse=True)
 
     def folder(self, job):
         return STATE / job['id']
@@ -416,8 +413,11 @@ class Meetings:
     def status(self):
         with self.lock:
             rows = self.jobs()[:40]
+            live_levels = getattr(self, 'live_levels', None) or {}
             for job in rows:
                 job['elapsed'] = max(0, time.time() - job['started']) if job['state'] in ACTIVE else job.get('duration', 0)
+                if job['id'] in live_levels and job['state'] == 'recording':
+                    job['levels'] = live_levels[job['id']]
                 job.pop('transcript', None)
                 job.pop('summary', None)
                 job['url'] = (self.folder(job)).as_uri()
@@ -461,38 +461,75 @@ class Meetings:
 
     def monitor(self):
         previous = time.time()
+        last_dev_check = 0.0
         while not self.closed:
             time.sleep(1)
             now = time.time()
+            mono = time.monotonic()
             gap = now - previous
             previous = now
+            check_dev = False
+            sources = {}
+            seg_files = {}
+            job_id = None
+            seg_count = 0
+            folder = None
+            started = 0
             with self.lock:
                 if not self.capture:
                     continue
                 job = self.get(self.capture)
                 if job['state'] != 'recording':
                     continue
+                job_id = job['id']
+                started = job['started']
+                seg_count = len(job['segments'])
                 try:
                     if gap > 30:
                         raise ValueError('Recording was interrupted by sleep or a long system pause. Recorded audio is kept.')
                     if any(p.poll() is not None for p in self.processes):
                         raise ValueError('Audio capture stopped unexpectedly.')
-                    live = {d['name'] for d in self.audio_devices()}
-                    if any(s not in live for s in job['sources'].values()):
-                        raise ValueError('A recording device disconnected.')
                     if shutil.disk_usage(STATE).free < 200 * 1024 * 1024:
                         raise ValueError('Recording stopped because storage is nearly full.')
-                    levels = {}
-                    for role, name in job['segments'][-1]['files'].items():
-                        path = self.folder(job) / name
-                        if path.exists() and path.stat().st_size > 8192:
-                            with path.open('rb') as f:
-                                f.seek(-8192, 2); samples = array.array('h', f.read(8192))
-                            levels[role] = min(1, math.sqrt(sum(x*x for x in samples) / len(samples)) / 8192)
-                    self.patch(job['id'], levels=levels)
+                    sources = dict(job['sources'])
+                    seg_files = dict(job['segments'][-1]['files'])
+                    folder = self.folder(job)
+                    check_dev = (mono - last_dev_check) >= 5
                 except Exception as exc:
                     self.stop_capture(); self.capture = None
-                    self.patch(job['id'], state='interrupted', duration=time.time() - job['started'], error=str(exc))
+                    self.live_levels.pop(job_id, None)
+                    self.patch(job_id, state='interrupted', duration=time.time() - started, error=str(exc))
+                    continue
+            try:
+                if check_dev:
+                    last_dev_check = mono
+                    live_nodes = devices()
+                    live = {d['name'] for d in live_nodes}
+                    with self.lock:
+                        self.device_cache = live_nodes
+                        self.device_time = time.monotonic()
+                    if any(s not in live for s in sources.values()):
+                        raise ValueError('A recording device disconnected.')
+                levels = {}
+                for role, name in seg_files.items():
+                    path = folder / name
+                    if path.exists() and path.stat().st_size > 8192:
+                        with path.open('rb') as f:
+                            f.seek(-8192, 2); samples = array.array('h', f.read(8192))
+                        levels[role] = min(1, math.sqrt(sum(x * x for x in samples) / len(samples)) / 8192)
+                with self.lock:
+                    if self.capture == job_id:
+                        cur = self.get(job_id)
+                        if cur['state'] == 'recording' and len(cur['segments']) == seg_count:
+                            self.live_levels[job_id] = levels
+            except Exception as exc:
+                with self.lock:
+                    if self.capture == job_id:
+                        cur = self.get(job_id)
+                        if cur['state'] == 'recording' and len(cur['segments']) == seg_count:
+                            self.stop_capture(); self.capture = None
+                            self.live_levels.pop(job_id, None)
+                            self.patch(job_id, state='interrupted', duration=time.time() - started, error=str(exc))
 
     def handle(self, request, *, event=None):
         op = request.get('op')
@@ -693,7 +730,7 @@ class Meetings:
             except Exception:
                 self.patch(job['id'], error='Transcript and summary are ready, but Obsidian export failed. Check the vault and Save to Obsidian again.')
         try:
-            send('--app-name=OniNix Notebook', 'Meeting ready', 'Transcript and notes are ready in Notebook → Meetings.', timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            oninix_notify.send('--app-name=OniNix Notebook', '--', 'Meeting ready', 'Transcript and notes are ready in Notebook → Meetings.', timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except (OSError, subprocess.TimeoutExpired):
             pass
 
@@ -792,12 +829,15 @@ def serve():
     with socketserver.ThreadingUnixStreamServer(str(SOCKET), Handler) as server:
         def close(*_):
             manager.closed = True; manager.cancel.set()
-            with manager.lock:
-                manager.stop_capture()
-            raise SystemExit(0)
+            threading.Thread(target=server.shutdown, daemon=True).start()
         signal.signal(signal.SIGTERM, close)
         signal.signal(signal.SIGINT, close)
-        server.serve_forever()
+        try:
+            server.serve_forever()
+        finally:
+            manager.closed = True; manager.cancel.set()
+            with manager.lock:
+                manager.stop_capture()
 
 def rpc(request):
     private_directory(SOCKET.parent)

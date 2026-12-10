@@ -10,6 +10,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 from oninix_agent_config import default_agent
+from oninix_agents import INSTRUCTION_FILES, default_launch_flags
 
 PROJECTS = Path(os.environ.get("ONINIX_PROJECTS") or Path.home() / "Projects").expanduser().resolve()
 EXCLUDED = {".git", "node_modules", ".venv", ".terraform", "__pycache__", "target", "build", "dist", ".next", ".cache"}
@@ -59,7 +60,7 @@ def git_dir(path):
 
 def project_rows(path, depth=1):
     git = git_dir(path)
-    marked = any((path / name).is_file() for name in ("CLAUDE.md", "AGENTS.md"))
+    marked = any((path / name).is_file() for name in INSTRUCTION_FILES)
     children = project_dirs(path) if not git and depth < 5 and not (path / ".obsidian").is_dir() else []
     if children and not marked:
         return [row for child in children for row in project_rows(child, depth + 1)]
@@ -127,7 +128,7 @@ def open_selection(action: int) -> None:
     if action == 12:
         agent = default_agent()
         if agent:
-            launch([kitty, "--hold", "--directory", str(directory), agent])
+            launch([kitty, "--hold", "--directory", str(directory), agent, *default_launch_flags(agent)])
         return
     command = commands.get(action, ["xdg-open", str(path)])
     launch(command)
@@ -140,18 +141,19 @@ def workstation_actions() -> dict:
         "mixer": ("Audio: devices and application volumes", "audio-volume-high", ["pavucontrol"]),
         "wallpaper": ("Appearance: themes and wallpapers", "preferences-desktop-wallpaper", ["oninix-shell", "ipc", "call", "desktop", "toggle", "appearance"]),
         "nightlight": ("Night light: toggle", "weather-clear-night", ["oninix-theme-schedule", "--nightlight", "toggle"]),
+        "panel-restart": ("Restart desktop panels", "view-refresh", ["oninix-panel-restart"]),
         "network": ("Network connections", "network-wired", ["kitty", "-e", "nmtui"]),
     }
-    if shutil.which("makoctl"):
+    if shutil.which("oninix-notify"):
         try:
-            modes = subprocess.run(["makoctl", "mode"], capture_output=True, text=True, timeout=2).stdout.splitlines()
+            modes = subprocess.run(["oninix-notify", "mode"], capture_output=True, text=True, timeout=2).stdout.splitlines()
         except (OSError, subprocess.TimeoutExpired):
             modes = []
         state = "ON" if "do-not-disturb" in modes else "off"
         actions.update({
             "dnd": (f"Notifications: do not disturb [{state}] - toggle", "notifications-disabled", ["oninix-desktop", "dnd"]),
-            "notification-restore": ("Notifications: restore last", "preferences-system-notifications", ["makoctl", "restore"]),
-            "notification-dismiss": ("Notifications: dismiss visible", "edit-clear", ["makoctl", "dismiss", "--all"]),
+            "notification-restore": ("Notifications: restore last", "preferences-system-notifications", ["oninix-notify", "restore"]),
+            "notification-dismiss": ("Notifications: dismiss visible", "edit-clear", ["oninix-notify", "dismiss", "--all"]),
         })
     if shutil.which("ollama"):
         actions.update({

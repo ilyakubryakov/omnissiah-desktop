@@ -147,7 +147,7 @@ def describe(root, path):
     if path.parent.parent == root:
         try:
             metadata = json.loads((path.parent / "session.json").read_text())
-        except FileNotFoundError:
+        except (OSError, ValueError):
             return result
         for key in ("game", *LABELS, "launched_at"):
             if key in metadata:

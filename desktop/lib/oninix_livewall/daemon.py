@@ -71,27 +71,34 @@ def output_stamp():
 
 def daemon():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    underlays = {}
     try:
-        _daemon_loop()
+        _daemon_loop(underlays=underlays)
     finally:
-        for renderer in (wall_overlay.CAPTURE_RENDERER[0], CURRENT_RENDERER[0]):
-            if renderer:
-                renderer.stop()
+        try:
+            for renderer in (wall_overlay.CAPTURE_RENDERER[0], CURRENT_RENDERER[0]):
+                if renderer:
+                    renderer.stop()
+        finally:
+            for output, paths in underlays.items():
+                for path in paths:
+                    wall_frames.forget_image(output, path)
 
 CURRENT_RENDERER = [None]
 
-def _daemon_loop(ticks=None):
+def _daemon_loop(ticks=None, *, underlays=None):
     while not wall_session.session_env():
         time.sleep(2)
     events, renderer, item = None, None, None
     chosen = None
     output = wall_status.main_output()
+    if underlays is None:
+        underlays = {}
     monitor_stamp, events_buffer = output_stamp(), b''
     underlay = None
     underlay_path = None
     failures, failed_at, reason, refresh, verify_tick = 0, 0.0, '', True, 0
     waiting_vram = False
-    replaced = False
     chosen_at = time.monotonic()
     active_choice = None
     last_tick = time.monotonic()
@@ -109,6 +116,15 @@ def _daemon_loop(ticks=None):
     static_seen = [None, None]
     static_failed = None
 
+    def show_image(path):
+        previous = underlays.get(output, ())
+        underlays[output] = (*previous, path)
+        if not wall_frames.show_image(output, path):
+            underlays[output] = previous
+            return False
+        underlays[output] = (path,)
+        return True
+
     def show_static():
         nonlocal underlay, underlay_path, static_failed
         stamp = wallpaper_stamp()
@@ -123,7 +139,7 @@ def _daemon_loop(ticks=None):
             static_failed = None
             static_seen[:] = [wallpaper_stamp(), path]
         path = static_seen[1]
-        if (underlay != 'static' or underlay_path != path) and wall_frames.set_hyprpaper(output, path):
+        if (underlay != 'static' or underlay_path != path) and show_image(path):
             underlay, underlay_path = 'static', path
 
     def show_still(item, placement, properties):
@@ -142,7 +158,7 @@ def _daemon_loop(ticks=None):
             path = path if wall_frames.frame_ready(path) else None
         if path is None:
             show_static()
-        elif underlay != ('still', str(path)) and wall_frames.set_hyprpaper(output, path):
+        elif underlay != ('still', str(path)) and show_image(path):
             underlay, underlay_path = ('still', str(path)), str(path)
             wall_frames.prune_cache({path})
 
@@ -184,6 +200,8 @@ def _daemon_loop(ticks=None):
             new_output = wall_status.main_output()
             if new_output != output:
                 stop_renderer()
+                for path in underlays.get(output, ()):
+                    wall_frames.forget_image(output, path)
                 output, underlay = new_output, None
         if renderer and (topology or verify_tick == 29):
             size = wall_frames.output_size(output, fresh=True)
@@ -198,8 +216,8 @@ def _daemon_loop(ticks=None):
         verify_tick = (verify_tick + 1) % 30
         if (underlay and (topology or (last_mode != 'static' and verify_tick == 0)
                           or (underlay == 'static' and static_seen[0] != wallpaper_stamp()))
-                and wall_frames.hyprpaper_shows(output) not in {underlay_path, None}):
-            underlay, replaced = None, True
+                and wall_frames.image_shown(output) not in {underlay_path, None}):
+            underlay = None
         config = wall_config.read_config()
         try:
             stamp = wall_state.CONFIG.stat().st_mtime
@@ -223,7 +241,7 @@ def _daemon_loop(ticks=None):
         if config['mode'] != 'live':
             stop_renderer()
             show_static()
-            reason, replaced = '', False
+            reason = ''
             static_due = time.monotonic() + 5.0
         elif not item:
             stop_renderer()
@@ -262,9 +280,10 @@ def _daemon_loop(ticks=None):
                     print(f'yielded the GPU ({free} MiB free) on {output}, item {item["id"]}', flush=True)
                     show_still(item, renderer.placement, renderer.properties)
             properties = wall_config.property_args(item, config)
-            if renderer and replaced and not renderer.unloaded:
+            if (renderer and not renderer.unloaded and not renderer.paused and not reason
+                    and wall_frames.surface_recreated(output, renderer.surface_at)):
+                print(f'wallpaper surface recreated: restarting the renderer on {output}', flush=True)
                 stop_renderer()
-            replaced = False
             if renderer is None and failures < 3:
                 show_still(item, placement, properties)
                 if not wall_session.game_mode():

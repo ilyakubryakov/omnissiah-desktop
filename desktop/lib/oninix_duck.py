@@ -56,7 +56,8 @@ def _locked(change):
         now = time.time()
         state['holders'] = {h: t for h, t in state['holders'].items() if now - t < STALE}
         result = change(state)
-        STATE.write_text(json.dumps(state))
+        from oninix_files import write_json
+        write_json(STATE, state, mode=0o600)
         return result
 
 def _restore_saved(state):

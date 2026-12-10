@@ -4,12 +4,13 @@ import datetime as dt
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
-from oninix_agent_usage import SummaryError, cached, claude_usage, codex_usage, number
+from oninix_agent_usage import SummaryError, cached, claude_usage, codex_usage, number, quota
 from oninix_ollama import models
 
 CLUSTERS = []
@@ -111,7 +112,43 @@ def ollama_usage():
     return {'windows': [], 'note': f'Local · {len(running)} loaded model(s) · {resident / 1073741824:.1f} GiB VRAM · no account quota'}
 
 def google_usage():
-    return {'windows': [], 'note': 'Antigravity / Gemini · sign in in the client; account quota integration pending'}
+    agy = shutil.which('agy')
+    if not agy:
+        raise SummaryError('Antigravity CLI is not installed')
+    cwd = Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache')) / 'oninix'
+    cwd.mkdir(parents=True, exist_ok=True)
+    try:
+        done = subprocess.run([agy, '-p', '/usage', '--output-format', 'json'], cwd=cwd, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=30)
+        data = json.loads(done.stdout)
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+        raise SummaryError('Antigravity limits unavailable') from None
+    groups = ((data.get('command') or {}).get('data') or {}).get('groups')
+    if data.get('status') != 'SUCCESS' or not isinstance(groups, list):
+        raise SummaryError('Sign in to Antigravity (agy) on this machine')
+    names = {'Gemini Models': 'Gemini', 'Claude and GPT models': 'Claude/GPT'}
+    minutes = {'5h': 300, 'weekly': 10080}
+    windows = []
+    for group in groups:
+        if not isinstance(group, dict):
+            continue
+        label = names.get(group.get('name'), group.get('name') or 'Models')
+        group_rows = []
+        for idx, bucket in enumerate(group.get('buckets') or []):
+            remaining = bucket.get('remaining_fraction') if isinstance(bucket, dict) else None
+            if not number(remaining):
+                continue
+            row = quota(str(bucket.get('id') or label), label, round((1 - remaining) * 100, 1),
+                        minutes.get(bucket.get('window')), bucket.get('reset_time'))
+            if row:
+                if remaining >= 1 and row['resetsAt'] is None:
+                    row['unused'] = True
+                group_rows.append((row['windowMinutes'] or 10**9, idx, row))
+        group_rows.sort(key=lambda item: (item[0], item[1]))
+        windows.extend(item[2] for item in group_rows)
+    if not windows:
+        raise SummaryError('No limits returned by Antigravity')
+    return {'windows': windows}
 
 def backup_rows():
     return {'backups': []}
@@ -120,9 +157,10 @@ def main():
     if sys.argv[1:] == ['ai']:
         def collect_ai(target):
             key, fetch = target
-            return {**cached(key, 120, fetch), 'id': key}
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-            result = {'providers': list(pool.map(collect_ai, [('codex', codex_usage), ('claude', claude_usage), ('opencode', opencode_usage), ('ollama', ollama_usage), ('google', google_usage)]))}
+            return {**cached(key, 90, fetch), 'id': key}
+        targets = [('codex', codex_usage), ('claude', claude_usage), ('google', google_usage), ('opencode', opencode_usage), ('ollama', ollama_usage)]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(targets)) as pool:
+            result = {'providers': list(pool.map(collect_ai, targets))}
     elif sys.argv[1:] == ['clusters']:
         def collect(target):
             key, label, filename, context = target

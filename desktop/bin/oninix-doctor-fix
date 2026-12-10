@@ -13,7 +13,8 @@ STATE = CACHE / 'doctor-fix.json'
 REPAIRABLE = {
     'oninix-notebook-reminders.service',
     'oninix-polkit-agent.service',
-    'oninix-wallpaper.service',
+    'oninix-panel.service',
+    'oninix-vram-guard.service',
     'oninix-notify-log.service',
     'oninix-power-policy.service',
 }
