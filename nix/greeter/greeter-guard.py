@@ -162,9 +162,11 @@ def next_count(count, outcome):
     return count + 1 if outcome == BROKEN else count
 
 def watch(*, now, begun, started, beat_at, launched_at, startup_timeout, heartbeat_timeout, exit_timeout,
-          compositor_at=None, present_at=None):
+          compositor_at=None, present_at=None, client_exited_at=None):
     if launched_at is not None:
         return 'lingering' if now - launched_at > exit_timeout else None
+    if client_exited_at is not None:
+        return 'login client exited without a session' if now - client_exited_at > exit_timeout else None
     if not started:
         return 'no login screen' if now - begun > startup_timeout else None
     if beat_at is not None and now - beat_at > heartbeat_timeout:
@@ -536,7 +538,7 @@ def run_guard(args, clock=time.monotonic, sleep=time.sleep):
         signal.signal(signum, stop)
 
     reason = state_error = None
-    last_beat = beat_at = launched_at = compositor_at = None
+    last_beat = beat_at = launched_at = client_exited_at = compositor_at = None
     last_present = present_at = None
     my_vt = current_vt()
     vt_active_path = Path(args.vt_active_file) if args.vt_active_file else None
@@ -556,7 +558,11 @@ def run_guard(args, clock=time.monotonic, sleep=time.sleep):
                 if launched_at is None and marker_stat(run / 'launched') is not None:
                     launched_at = now
                     probe.close()
-                active_vt = True if launched_at is not None else vt_is_active(my_vt, vt_active_path)
+                if launched_at is None and client_exited_at is None and marker_stat(run / 'client-status') is not None:
+                    client_exited_at = now
+                    probe.close()
+                exiting = launched_at is not None or client_exited_at is not None
+                active_vt = True if exiting else vt_is_active(my_vt, vt_active_path)
                 if not active_vt:
                     startup_begun += dt
                     if beat_at is not None:
@@ -574,7 +580,7 @@ def run_guard(args, clock=time.monotonic, sleep=time.sleep):
                         compositor_at = now
                     if present_at is not None:
                         present_at = now
-                elif started and launched_at is None:
+                elif started and not exiting:
                     current = beat(run / 'heartbeat')
                     if beat_at is None or (current is not None and current != last_beat):
                         last_beat, beat_at = current, now
@@ -592,19 +598,22 @@ def run_guard(args, clock=time.monotonic, sleep=time.sleep):
                 reason = watch(now=now, begun=startup_begun, started=started, beat_at=beat_at, launched_at=launched_at,
                                startup_timeout=args.startup_timeout, heartbeat_timeout=args.heartbeat_timeout,
                                exit_timeout=args.exit_timeout, compositor_at=compositor_at,
-                               present_at=present_at)
-                if launched_at is None and marker_stat(run / 'client-status') is not None:
-                    reason = reason or 'login client exited without a session'
+                               present_at=present_at, client_exited_at=client_exited_at)
             except StateError as error:
                 state_error = error
                 break
             if reason:
+                if reason in ('lingering', 'login client exited without a session') and child.poll() is not None:
+                    reason = None
+                    break
                 log(f'{reason}: stopping the greeter')
                 break
-            sleep(0.2)
+            if child.poll() is not None:
+                break
+            sleep(0.05 if exiting else 0.2)
     finally:
         probe.close()
-    elapsed = clock() - begun
+    elapsed = (client_exited_at if client_exited_at is not None else clock()) - begun
     tight_stop = state['stopping'] is not None or reason == 'lingering'
     gone = stop_tree(child, min(args.kill_grace, 1.5) if tight_stop else args.kill_grace)
     if not gone:

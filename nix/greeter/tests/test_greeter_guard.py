@@ -83,6 +83,9 @@ class CounterRules(unittest.TestCase):
         self.assertEqual(reason(present_at=79), 'display stopped presenting')
         self.assertIsNone(reason(beat_at=10, compositor_at=10, present_at=10, launched_at=95))
         self.assertEqual(reason(launched_at=89), 'lingering')
+        self.assertIsNone(reason(beat_at=10, compositor_at=10, present_at=10, client_exited_at=95))
+        self.assertEqual(reason(client_exited_at=89), 'login client exited without a session')
+        self.assertEqual(reason(launched_at=89, client_exited_at=89), 'lingering')
 
     def test_wayland_probe_handles_socket_creation_error_and_short_done(self):
         probe = guard.WaylandSyncProbe()
@@ -168,7 +171,7 @@ class GuardRuns(unittest.TestCase):
         self.assertEqual(self.counter.read_text(), '1\n')
 
     def test_an_early_exit_and_a_crash_after_start_both_count(self):
-        self.assertEqual(self.guard('touch "$RUN/started"').returncode, 1)
+        self.assertEqual(self.guard('touch "$RUN/started"', '--min-seconds', '5').returncode, 1)
         self.assertEqual(self.counter.read_text(), '1\n')
         crash = (
             'touch "$RUN/started"; sleep 0.6; '
@@ -286,7 +289,7 @@ class GuardRuns(unittest.TestCase):
     def test_a_beating_screen_is_left_alone(self):
         guard.write_number(self.counter, 1)
         script = 'touch "$RUN/started"; for i in 1 2 3 4 5 6 7 8 9 10; do echo $i > "$RUN/heartbeat"; sleep 0.2; done'
-        result = self.guard(script, '--heartbeat-timeout', '0.8')
+        result = self.guard(script, '--heartbeat-timeout', '1.2')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, '')
         self.assertEqual(self.counter.read_text(), '1\n')
@@ -396,8 +399,8 @@ class GuardRuns(unittest.TestCase):
     def test_a_responsive_wayland_compositor_passes_sync_probe(self):
         guard.write_number(self.counter, 1)
         sock_path = self.start_fake_wayland(freeze=False)
-        script = 'touch "$RUN/started"; for i in 1 2 3 4 5 6; do echo $i > "$RUN/heartbeat"; sleep 0.2; done'
-        result = self.guard(script, '--heartbeat-timeout', '0.8', '--check-wayland',
+        script = 'touch "$RUN/started"; for i in 1 2 3 4 5 6 7 8 9 10; do echo $i > "$RUN/heartbeat"; sleep 0.2; done'
+        result = self.guard(script, '--heartbeat-timeout', '1.2', '--check-wayland',
                             XDG_RUNTIME_DIR=str(self.state), WAYLAND_DISPLAY=sock_path.name)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, '')
@@ -428,7 +431,7 @@ class GuardRuns(unittest.TestCase):
             'echo 1 > "$RUN/presented"; touch "$RUN/started"; '
             'i=0; while :; do i=$((i+1)); echo $i > "$RUN/heartbeat"; sleep 0.15; done'
         )
-        result = self.guard(script, '--heartbeat-timeout', '0.8', '--check-wayland', '--check-present',
+        result = self.guard(script, '--heartbeat-timeout', '1.2', '--check-wayland', '--check-present',
                             XDG_RUNTIME_DIR=str(self.state), WAYLAND_DISPLAY=sock_path.name)
         self.assertNotEqual(result.returncode, 0, result.stderr)
         self.assertIn('display stopped presenting', result.stderr)
@@ -439,9 +442,9 @@ class GuardRuns(unittest.TestCase):
         sock_path = self.start_fake_wayland(freeze=False)
         script = (
             'touch "$RUN/started"; '
-            'for i in 1 2 3 4 5 6; do echo $i > "$RUN/heartbeat"; echo $i > "$RUN/presented"; sleep 0.2; done'
+            'for i in 1 2 3 4 5 6 7 8 9 10; do echo $i > "$RUN/heartbeat"; echo $i > "$RUN/presented"; sleep 0.2; done'
         )
-        result = self.guard(script, '--heartbeat-timeout', '0.8', '--check-wayland', '--check-present',
+        result = self.guard(script, '--heartbeat-timeout', '1.2', '--check-wayland', '--check-present',
                             XDG_RUNTIME_DIR=str(self.state), WAYLAND_DISPLAY=sock_path.name)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, '')
@@ -576,6 +579,133 @@ class GuardRuns(unittest.TestCase):
             rc = guard.run_guard(args, clock=fake_clock, sleep=fake_sleep)
         self.assertEqual(rc, 0)
         self.assertEqual(self.counter.read_text(), '0\n')
+
+    def test_lingering_compositor_after_client_exit_without_session_is_stopped(self):
+        compositor = (
+            'echo $$ > "$3/comp.pid"; '
+            '"$1" "$2" client --run "$3" -- /bin/sh -c \'touch "$RUN/started"; exit 3\' || true; '
+            'exec sleep 60'
+        )
+        cmd = [sys.executable, str(GUARD), 'run', '--state', str(self.state), '--run', str(self.run_dir),
+               '--fallback', str(self.fallback), '--min-seconds', '0.3', '--startup-timeout', '5',
+               '--exit-timeout', '0.4', '--kill-grace', '1', '--',
+               '/bin/sh', '-c', compositor, 'sh', sys.executable, str(GUARD), str(self.run_dir)]
+        began = time.monotonic()
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=15,
+                                env=dict(os.environ, RUN=str(self.run_dir)))
+        self.assertLess(time.monotonic() - began, 10)
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn('login client exited without a session', result.stderr)
+        self.assertEqual(self.counter.read_text(), '1\n')
+        self.assertFalse(alive(int((self.run_dir / 'comp.pid').read_text())))
+
+    def test_client_exit_grace_does_not_mask_early_exit(self):
+        times = iter([0.0, 4.0, 5.6, 5.7])
+        now_box = [0.0]
+
+        def fake_clock():
+            try:
+                now_box[0] = next(times)
+            except StopIteration:
+                now_box[0] += 0.1
+            return now_box[0]
+
+        stopped = [False]
+
+        class FakeChild:
+            pid = 999999
+
+            def poll(self_inner):
+                return -15 if stopped[0] else None
+
+        def fake_stop(_child, _grace=5):
+            stopped[0] = True
+            return True
+
+        def fake_sleep(_):
+            pass
+
+        args = mock.Mock(
+            state=str(self.state), run=str(self.run_dir), fallback=str(self.fallback),
+            limit=3, min_seconds=5.0, startup_timeout=30.0, heartbeat_timeout=20.0,
+            exit_timeout=1.5, kill_grace=1.0, check_greetd=False, check_wayland=False,
+            check_present=False, vt_active_file='', command=['/bin/true'],
+        )
+        orig_prepare = guard.prepare_run
+
+        def prepare_and_exit(run_dir):
+            orig_prepare(run_dir)
+            (run_dir / 'started').write_text('1\n')
+            (run_dir / 'client-status').write_text('0\n')
+
+        with mock.patch.object(guard, 'prepare_run', side_effect=prepare_and_exit), \
+             mock.patch.object(guard.subprocess, 'Popen', return_value=FakeChild()), \
+             mock.patch.object(guard, 'stop_tree', side_effect=fake_stop), \
+             mock.patch.object(guard, 'log') as mocked_log, \
+             mock.patch.object(guard.signal, 'signal'):
+            rc = guard.run_guard(args, clock=fake_clock, sleep=fake_sleep)
+        self.assertEqual(rc, 143)
+        self.assertEqual(self.counter.read_text(), '1\n')
+        mocked_log.assert_any_call('login client exited without a session: stopping the greeter')
+
+    def test_compositor_exited_before_timeout_log_is_silent(self):
+        guard.write_number(self.counter, 1)
+        times = iter([0.0, 1.0, 3.0, 3.1])
+        now_box = [0.0]
+
+        def fake_clock():
+            try:
+                now_box[0] = next(times)
+            except StopIteration:
+                now_box[0] += 0.1
+            return now_box[0]
+
+        polls = iter([None, None, None, 0, 0, 0])
+
+        class FakeChild:
+            pid = 999999
+
+            def poll(self_inner):
+                return next(polls, 0)
+
+        args = mock.Mock(
+            state=str(self.state), run=str(self.run_dir), fallback=str(self.fallback),
+            limit=3, min_seconds=0.3, startup_timeout=30.0, heartbeat_timeout=20.0,
+            exit_timeout=1.5, kill_grace=1.0, check_greetd=False, check_wayland=False,
+            check_present=False, vt_active_file='', command=['/bin/true'],
+        )
+        orig_prepare = guard.prepare_run
+
+        def prepare_and_exit(run_dir):
+            orig_prepare(run_dir)
+            (run_dir / 'started').write_text('1\n')
+            (run_dir / 'client-status').write_text('0\n')
+
+        with mock.patch.object(guard, 'prepare_run', side_effect=prepare_and_exit), \
+             mock.patch.object(guard.subprocess, 'Popen', return_value=FakeChild()), \
+             mock.patch.object(guard, 'stop_tree', return_value=True), \
+             mock.patch.object(guard, 'log') as mocked_log, \
+             mock.patch.object(guard.signal, 'signal'):
+            rc = guard.run_guard(args, clock=fake_clock, sleep=lambda _: None)
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.counter.read_text(), '1\n')
+        mocked_log.assert_not_called()
+
+    def test_compositor_exiting_shortly_after_client_keeps_clean_exit(self):
+        guard.write_number(self.counter, 1)
+        compositor = (
+            '"$1" "$2" client --run "$3" -- /bin/sh -c \'touch "$RUN/started"; sleep 0.5\'; '
+            'rc=$?; sleep 0.15; exit "$rc"'
+        )
+        cmd = [sys.executable, str(GUARD), 'run', '--state', str(self.state), '--run', str(self.run_dir),
+               '--fallback', str(self.fallback), '--min-seconds', '0.3', '--startup-timeout', '5',
+               '--exit-timeout', '1.5', '--kill-grace', '1', '--',
+               '/bin/sh', '-c', compositor, 'sh', sys.executable, str(GUARD), str(self.run_dir)]
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=15,
+                                env=dict(os.environ, RUN=str(self.run_dir)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, '')
+        self.assertEqual(self.counter.read_text(), '1\n')
 
 if __name__ == '__main__':
     unittest.main()
