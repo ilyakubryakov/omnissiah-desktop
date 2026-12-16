@@ -21,7 +21,8 @@ PanelWindow {
     property int shotSerial: 0
     property bool showing: false
     property bool active: false
-    readonly property bool saving: (saveProc.running || saveProc.pending) && saveProc.shotToken === shotSerial
+    readonly property bool saveBusy: saveProc.running || saveProc.pending
+    readonly property bool saving: saveBusy && saveProc.shotToken === shotSerial
     property bool saveFailed: false
     property int durationMs: Logic.DEFAULT_DURATION_MS
     property int remainingMs: Logic.DEFAULT_DURATION_MS
@@ -387,7 +388,7 @@ PanelWindow {
                         implicitHeight: Shared.DesktopStyle.px(24)
                         radius: Shared.DesktopStyle.radiusSmall
                         color: saveMouse.containsMouse ? Colors.controlHoverOnCard : Colors.controlFill
-                        opacity: root.saving ? Shared.DesktopStyle.disabledOpacity : 1
+                        opacity: root.saveBusy ? Shared.DesktopStyle.disabledOpacity : 1
 
                         Text {
                             anchors.centerIn: parent
@@ -401,7 +402,7 @@ PanelWindow {
                             id: saveMouse
                             anchors.fill: parent
                             hoverEnabled: true
-                            enabled: !root.saving
+                            enabled: !root.saveBusy
                             cursorShape: Qt.PointingHandCursor
                             onClicked: root.saveNow()
                         }

@@ -5,7 +5,16 @@ session_dbus="$profile/share/oninix-layer/dbus-1/services"
 dbus_dir="${XDG_DATA_HOME:-$HOME/.local/share}/dbus-1/services"
 
 dbus_name() {
-    sed -n 's/^Name=//p' -- "$1" 2>/dev/null | head -n 1
+    [ -r "$1" ] || return 0
+    awk '
+        /^[[:space:]]*\[/ { in_sec = ($0 ~ /^[[:space:]]*\[D-BUS Service\][[:space:]]*$/) ; next }
+        in_sec && /^[[:space:]]*Name[[:space:]]*=/ {
+            sub(/^[[:space:]]*Name[[:space:]]*=[[:space:]]*/, "")
+            sub(/[[:space:]]*$/, "")
+            print
+            exit
+        }
+    ' < "$1" 2>/dev/null
 }
 
 owned_link() {

@@ -321,8 +321,31 @@ var USER_DIR_PLACES = [
 
 function expandUserDir(value, home) {
     var raw = String(value || "").trim();
-    if (raw.length >= 2 && raw.charAt(0) === '"' && raw.charAt(raw.length - 1) === '"')
-        raw = raw.slice(1, -1).replace(/\\(["\\$`])/g, "$1");
+    if (raw.charAt(0) === '"') {
+        var out = "";
+        var closed = false;
+        for (var i = 1; i < raw.length; i++) {
+            var ch = raw.charAt(i);
+            if (ch === '\\' && i + 1 < raw.length) {
+                var next = raw.charAt(i + 1);
+                if (next === '"' || next === '\\' || next === '$' || next === '`') {
+                    out += next;
+                    i++;
+                    continue;
+                }
+            }
+            if (ch === '"') {
+                closed = true;
+                break;
+            }
+            out += ch;
+        }
+        if (!closed) return "";
+        raw = out;
+    } else {
+        var hash = raw.indexOf("#");
+        if (hash !== -1) raw = raw.slice(0, hash).trim();
+    }
     if (raw === "$HOME") raw = home;
     else if (raw.indexOf("$HOME/") === 0) raw = home + raw.slice(5);
     else if (raw.charAt(0) !== "/") return "";
