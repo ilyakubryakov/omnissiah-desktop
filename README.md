@@ -5,7 +5,7 @@
 
 ![Control Station](docs/screenshots/control-station.png)
 
-This is the desktop I work in every day, packed as a distribution. Classic panels or an Omarchy-style dock, Control Station, notes, local dictation, and a machine spirit that changes the system when you ask it. Under it sits NixOS: system rebuilds keep earlier generations, and if something goes sideways I can boot a retained one from GRUB. No heroics.
+This is the desktop I work in every day, packed as a distribution. Four live-switchable desktop styles (Classic twin panels, Omarchy Dock, BeOS / Haiku Deskbar with yellow title tabs, and KDE Plasma 6 Breeze), Control Station, Luciole native file manager, local dictation, and a machine spirit that changes the system when you ask it. Under it sits NixOS: system rebuilds keep earlier generations, and if something goes sideways I can boot a retained one from GRUB. No heroics.
 
 ## Why not just Omarchy
 
@@ -18,9 +18,9 @@ Omarchy is great. It inspired a lot of this and I'm not ashamed. It even has Btr
 | Changing the system | Menus, scripts, the package manager | Ask the machine spirit, read the diff, apply or don't |
 | Settings | Omarchy menu and dotfiles | Control Station, with search |
 | Dictation | Superwhisper, local model optional | Local Whisper, sized to your hardware by a benchmark |
-| Windows | Tiling, scrolling, and floating workspaces with titlebars in 4.6 | Floating or tiling per workspace, with the titlebars plugin loaded only when it matches the running Hyprland |
+| Windows | Tiling, scrolling, and floating workspaces with titlebars in 4.6 | Floating or tiling per workspace, animated Pin button, Haiku yellow tabs, and the titlebars plugin loaded only when it matches the running Hyprland |
 | Wallpapers | Static images | Static, or live from Wallpaper Engine's Workshop, paused under your windows |
-| Look | Lots of themes | Live palettes and Mechanicus from GRUB to the lock screen |
+| Look | Lots of themes | Four desktop styles, Retrosmart/Papirus/Breeze icons, live palettes and Mechanicus from GRUB to the lock screen |
 
 [Omarchy snapshots](https://omarchy.org/manual/system-snapshots/) · [Omarchy dictation](https://omarchy.org/news/2026/11/omarchy-4-5/)
 
@@ -63,11 +63,13 @@ For first-run troubleshooting, see the [dictation status on a VM without GPU acc
 
 ## What is inside
 
-- Classic has two panels, with islands that join when windows fill the screen. Omarchy gives you a NixOS-marked top bar with Quiet telemetry and a compact Dock on the bottom, left or right. Panel and compositor styles are independent.
-- Tiling or floating per workspace: a floating workspace works like a classic desktop, with windows at a comfortable size, shadows and titlebars (close, maximize, minimize to the panel).
+- Four live-switchable desktop styles: Classic (two panels with islands that join when windows fill the screen), Omarchy Dock (NixOS-marked top bar with Quiet telemetry and a compact Dock on the bottom, left or right), BeOS / Haiku (vertical Deskbar with live replicants, window list and yellow Haiku window title tabs), and KDE Plasma 6 Breeze (floating panel, Kickoff menu and system tray drawer). Panel and compositor styles are independent.
+- Tiling or floating per workspace: a floating workspace works like a classic desktop, with windows at a comfortable size, shadows and titlebars (animated left-aligned Pin button, close, maximize, minimize to the panel).
+- Luciole 1.1.0 as the default native Wayland file manager and FileChooser portal: live-themed by the active palette, built-in media/PDF preview, and native KDE Connect SFTP phone browsing in the sidebar.
+- Capture and colour tools: screenshots pop a live bottom-left thumbnail toast with one-click Save or Satty annotation, optional palette-themed backdrops, and a fullscreen zoomable GPU ColorPicker loupe with 1 px / 10 px keyboard nudge.
 - Live wallpapers from Wallpaper Engine's Steam Workshop with the Gaming set: browse, customize and place them; they pause under your windows, step aside in Game mode and when another app needs the video memory.
-- Control Center keeps everyday toggles and sound one chord away. Tools puts capture, clipboard and workspace actions on the bar. Control Station is the searchable home for deeper settings, including agent accounts and notifications.
-- Square or Soft panel corners, separate app-window corners, and palette tint for Launchpad, Dock and pinned icons. The Dock can use generated monochrome app icons.
+- Control Center keeps everyday toggles and sound one chord away. Tools puts capture, clipboard and workspace actions on the bar. Control Station is the searchable home for deeper settings, including agent accounts, active idle/sleep inhibitor locks, saved Wi-Fi priority, manual Night Light warmth, and notifications.
+- Square or Soft panel corners, separate app-window corners, Retrosmart (Haiku-inspired 3D isometric), Papirus and Breeze icon themes, and palette tint for Launchpad, Dock and pinned icons. The Dock can use generated monochrome app icons.
 - A resizable Launchpad, a searchable launcher, clipboard history with previews, a file Shelf, and Alt+Tab across workspaces.
 - Movable desktop cards for today's agenda and an audio spectrum. The music visualizer also opens in its own window, and the lock screen can show audio levels.
 - Notebook: Markdown notes (point it at an Obsidian vault), calculator, timers, dictation and meeting transcripts.
@@ -75,26 +77,45 @@ For first-run troubleshooting, see the [dictation status on a VM without GPU acc
 - Calendars: Google, Microsoft 365, iCalendar feeds.
 - Palettes with day and night switching, wallpapers, lock screen, all in the same colors.
 - Game mode with the Gaming set: switches on by itself when a game starts, pauses selected apps and services and restores them when the game closes.
-- GRUB, boot splash, login screen and fastfetch in Mechanicus style. Of course.
+- GRUB, boot splash, login screen, Reboot to UEFI, and fastfetch in Mechanicus style. Of course.
+
+| BeOS / Haiku Deskbar and tabs | KDE Plasma 6 Breeze and Kickoff |
+|---|---|
+| ![BeOS / Haiku desktop style](docs/screenshots/beos-haiku.png) | ![KDE Plasma 6 Breeze desktop style](docs/screenshots/plasma-breeze.png) |
+
+| Luciole file manager | Floating titlebars with Pin button |
+|---|---|
+| ![Luciole themed in OniNix palette](docs/screenshots/luciole.png) | ![Floating workspace with titlebars and Pin](docs/screenshots/floating.png) |
+
+| Screenshot thumbnail toast | Satty annotation editor |
+|---|---|
+| ![Bottom-left screenshot thumbnail toast](docs/screenshots/screenshot-toast.png) | ![Satty screenshot annotation](docs/screenshots/satty-editor.png) |
+
+| GPU ColorPicker loupe | Icon themes (Papirus, Breeze, Retrosmart) |
+|---|---|
+| ![Zoomable GPU ColorPicker](docs/screenshots/color-picker.png) | ![Control Station icon themes](docs/screenshots/control-station-icons.png) |
 
 | Panels | Notebook |
 |---|---|
 | ![Panels](docs/screenshots/panels.png) | ![Notebook](docs/screenshots/notebook.png) |
 | ![Light palette](docs/screenshots/palette-light.png) | ![Music visualizer](docs/screenshots/music-visualizer.png) |
-| ![Floating workspace with titlebars](docs/screenshots/floating.png) | ![Today card](docs/screenshots/today-card.png) |
+| ![Today card](docs/screenshots/today-card.png) | ![Control Center](docs/screenshots/control-center.png) |
 
-| Omarchy Dock | Control Center |
+| Omarchy Dock | Notification centre |
 |---|---|
-| ![Omarchy top bar and Dock](docs/screenshots/omarchy-dock.png) | ![Control Center](docs/screenshots/control-center.png) |
-| ![Notification centre](docs/screenshots/notification-centre.png) | ![Installed agents, signed out, and a local Ollama model](docs/screenshots/agents.png) |
+| ![Omarchy top bar and Dock](docs/screenshots/omarchy-dock.png) | ![Notification centre](docs/screenshots/notification-centre.png) |
 
 | Launchpad in color | The same Launchpad grid in Monochrome |
 |---|---|
 | ![Top-level Launchpad with color icons](docs/screenshots/launchpad.png) | ![Top-level Launchpad with monochrome icons](docs/screenshots/mono-icons.png) |
 
-| Boot | Login |
+| Agents and local models | Login |
 |---|---|
-| ![GRUB](docs/screenshots/grub.png) | ![Login](docs/screenshots/greeter.png) |
+| ![Installed agents, signed out, and a local Ollama model](docs/screenshots/agents.png) | ![Login](docs/screenshots/greeter.png) |
+
+| Boot | |
+|---|---|
+| ![GRUB](docs/screenshots/grub.png) | |
 
 <details>
 <summary>Installer walkthrough</summary>
@@ -305,15 +326,17 @@ I can also set `oninix.hardware.autoMount = true;` to mount removable media auto
 | Super + / | Shortcuts you use every day |
 | Super + Shift + H | Every shortcut |
 | Alt + Tab | Switch windows |
+| Super + E | Luciole file manager |
 | Super + Return | Terminal |
 | Super + Shift + Space | Float or tile the current workspace |
+| Super + Alt + V | Pin or unpin the active floating window |
 | Super + L | Lock |
 
 ![Shortcuts](docs/screenshots/cheatsheet.png)
 
 ## Floating workspaces and titlebars
 
-Press **Super+Shift+Space** and the workspace floats: windows open at a comfortable size in the middle, step off each other, get shadows and titlebars with close, maximize and minimize. Minimized windows wait on the panel. Press it again and they tile. OniNix remembers the choice per workspace, and the window mode button on the panel floats every workspace at once.
+Press **Super+Shift+Space** and the workspace floats: windows open at a comfortable size in the middle, step off each other, get shadows and titlebars with an animated left-aligned Pin button, close, maximize and minimize. In the BeOS / Haiku compositor style, full-width titlebars turn into compact yellow Haiku window tabs. Minimized windows wait on the panel. Press **Super+Shift+Space** again and they tile. OniNix remembers the choice per workspace, and the window mode button on the panel floats every workspace at once.
 
 The titlebars come from Omarchy's titlebars plugin, and a Hyprland plugin runs inside the compositor. So OniNix keeps it on a short leash. The system only carries the recipe; after an update a background service builds the plugin against the Hyprland you have, and the session loads it only when it was built for exactly that Hyprland. If it doesn't build, you get floating windows without titlebars, never a broken login. If Hyprland ever crashes while the plugin is loaded, the next session leaves it off and tells you how to turn it back on. `oninix.titlebars.enable = false;` in `settings.nix` drops it.
 

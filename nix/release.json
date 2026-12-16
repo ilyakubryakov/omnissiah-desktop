@@ -1,6 +1,20 @@
 {
   "releases": [
     {
+      "version": "0.4.2",
+      "date": "2026-12-16",
+      "notes": [
+        "Two new live-switchable desktop styles in Control Station: BeOS / Haiku (vertical Deskbar with live replicants, window list and yellow Haiku window tabs) and KDE Plasma 6 Breeze (floating panel, Kickoff menu with XDG Places, and system tray drawer).",
+        "Animated left-aligned Pin button on floating window titlebars (Super+Alt+V) with Haiku tab mode and Breeze titlebar styling.",
+        "Luciole 1.1.0 replaces Dolphin as the default native Wayland file manager and FileChooser portal, with live palette theming across all 29 palettes, PDF/media preview, and native KDE Connect SFTP phone browsing in the sidebar.",
+        "Retrosmart Haiku-inspired 3D isometric icon theme (light and dark variants, with user hicolor lookup fix).",
+        "Bottom-left screenshot thumbnail toast with one-click Save and Satty annotation editor workflow, plus optional palette-themed screenshot backdrops.",
+        "Fullscreen zoomable GPU ColorPicker loupe overlay with 1 px / 10 px keyboard nudge and hyprpicker fallback.",
+        "Noctalia-inspired desktop improvements: active systemd-inhibit and Hyprland idle locks in Control Station Power, saved Wi-Fi autoconnect-priority stepper (-999..999), Reboot to UEFI in the power menu, manual Night Light warmth override with Game mode restore, and 250 ms hidden-dock edge reveal delay.",
+        "Updated nixpkgs base (NVIDIA 620.85.02), disko, and Claude Code 2.1.345."
+      ]
+    },
+    {
       "version": "0.4.1",
       "date": "2026-12-11",
       "notes": [
