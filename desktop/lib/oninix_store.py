@@ -388,11 +388,18 @@ class Store:
                     self._close_row(db, found[0], 'superseded' if note.get('transient') is True else 'expired', now)
                     db.execute('UPDATE notification SET hidden = 1, seen = 1 WHERE row_id = ?', (found[0],))
             return None
-        fields = {key: str(note.get(key) or '') for key in
-                  ('app_name', 'summary', 'body', 'category', 'desktop_entry', 'app_icon')}
+        limits = {'app_name': 256, 'summary': 512, 'body': 16384, 'category': 256, 'desktop_entry': 256, 'app_icon': 256}
+        fields = {key: str(note.get(key) or '')[:limit] for key, limit in limits.items()}
         urgency = note.get('urgency') if note.get('urgency') in ('low', 'normal', 'critical') else 'normal'
         actions = note.get('actions') if isinstance(note.get('actions'), dict) else {}
-        action_labels = {str(k): str(v) for k, v in actions.items()}
+        action_labels = {}
+        for k, v in actions.items():
+            sk = str(k)
+            if not sk or len(sk) > 64:
+                continue
+            action_labels[sk] = str(v)[:128]
+            if len(action_labels) >= 16:
+                break
         actions = json.dumps(action_labels, ensure_ascii=False)
         stamp = note.get('received_ms')
         known_stamp = type(stamp) is int and 0 < stamp <= 1 << 53
@@ -449,7 +456,9 @@ class Store:
             found = db.execute('SELECT row_id FROM notification WHERE server_epoch = ? AND wire_id = ?',
                                (epoch, int(wire))).fetchone()
             if found:
-                self._event(db, found[0], 'action', now, {'key': str(key)})
+                skey = str(key)
+                meta = {'key': '<oversized>', 'oversized': True} if len(skey) > 64 else {'key': skey}
+                self._event(db, found[0], 'action', now, meta)
         return bool(found)
 
     def get(self, row_id):

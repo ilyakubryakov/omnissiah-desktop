@@ -14,6 +14,7 @@ import shutil
 import time
 import subprocess
 import sys
+import oninix_hypr
 import oninix_shell as shell
 
 STATE_HOME = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state')))
@@ -254,8 +255,15 @@ def timezone_auto(enabled):
 def nightlight_settings():
     theme = STATE_HOME / 'theme'
     data = read_json(theme / 'nightlight.json', {})
+    if not isinstance(data, dict):
+        data = {}
+    try:
+        raw = (theme / 'nightlight-override').read_text().strip()
+    except (OSError, UnicodeError):
+        raw = ''
+    override = int(raw) if re.fullmatch(r'[0-9]{4}', raw) and 2500 <= int(raw) <= 6000 else None
     return {'on': (theme / 'nightlight').exists(), 'kelvin': data.get('kelvin', 4000),
-            'from': data.get('from', ''), 'to': data.get('to', '')}
+            'from': data.get('from', ''), 'to': data.get('to', ''), 'override': override}
 
 def system_info():
     profiles = Path('/nix/var/nix/profiles')
@@ -292,10 +300,10 @@ def workspace_rules():
         running = []
     return {'rules': rules, 'running': running, 'fixed': []}
 
-CAPTURE_DEFAULTS = {'mode': 'region', 'audio': 'yes', 'mic': 'no', 'pointer': 'no',
+CAPTURE_DEFAULTS = {'mode': 'region', 'audio': 'yes', 'mic': 'no', 'pointer': 'no', 'backdrop': 'no',
                     'key': 'SUPER+SHIFT+S', 'key_save': 'CTRL+SUPER+SHIFT+S'}
 KEY_COMBO = r'((SUPER|CTRL|ALT|SHIFT)\+){1,4}([A-Z0-9]|F([1-9]|1[0-2])|Print|space)'
-CAPTURE_VALUES = {'mode': 'region|screen|video', 'audio': 'yes|no', 'mic': 'yes|no', 'pointer': 'yes|no',
+CAPTURE_VALUES = {'mode': 'region|screen|video', 'audio': 'yes|no', 'mic': 'yes|no', 'pointer': 'yes|no', 'backdrop': 'yes|no',
                   'key': KEY_COMBO, 'key_save': KEY_COMBO}
 MOD_BITS = {'SHIFT': 1, 'CTRL': 4, 'ALT': 8, 'SUPER': 64}
 
@@ -323,6 +331,53 @@ def capture_set(key, value):
     write_conf('capture', {**current, key: value})
     if key in {'key', 'key_save'}:
         run(['hyprctl', 'reload'])
+
+def idle_inhibitors_status():
+    items, seen, failed = [], set(), []
+    try:
+        raw = json.loads(run(['systemd-inhibit', '--list', '--json=short'], timeout=4))
+        if not isinstance(raw, list):
+            raise ValueError('Invalid inhibitor list')
+        for row in raw:
+            if not isinstance(row, dict):
+                continue
+            what = str(row.get('what') or '')
+            parts = set(what.split(':'))
+            mode = str(row.get('mode') or '')
+            if not (('idle' in parts) or (mode.startswith('block') and 'sleep' in parts)):
+                continue
+            relevant = ':'.join(p for p in ('sleep', 'idle') if p in parts) or 'idle'
+            who = str(row.get('who') or row.get('comm') or 'Unknown')[:80]
+            why = str(row.get('why') or '')[:160]
+            key = ('systemd', who, why, relevant, mode)
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append({'who': who, 'why': why, 'what': relevant, 'mode': mode, 'source': 'systemd'})
+    except (subprocess.SubprocessError, ValueError, OSError):
+        failed.append('systemd-inhibit')
+    try:
+        clients = json.loads(run(oninix_hypr.argv('clients', '-j'), timeout=4))
+        if not isinstance(clients, list):
+            raise ValueError('Invalid client list')
+        for client in clients:
+            if not isinstance(client, dict) or client.get('inhibitingIdle') is not True:
+                continue
+            who = str(client.get('class') or client.get('title') or 'Window')[:80]
+            title = str(client.get('title') or '')[:120]
+            why = title if title and title != who else 'Window inhibits idle'
+            key = ('hyprland', who, why, 'idle', 'block')
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append({'who': who, 'why': why, 'what': 'idle', 'mode': 'block', 'source': 'hyprland'})
+    except (subprocess.SubprocessError, ValueError, OSError):
+        failed.append('Hyprland')
+    items.sort(key=lambda r: (0 if r['mode'] == 'block' else 1, r['who'].lower(), r['why'].lower()))
+    return items[:20], failed
+
+def idle_inhibitors():
+    return idle_inhibitors_status()[0]
 
 def settings():
     apps = applications()
@@ -352,6 +407,7 @@ def settings():
             result[key] = fn()
         except Exception:
             result[key] = None
+    result['inhibitors'], result['inhibitorsFailed'] = idle_inhibitors_status()
     return result
 
 def scanners():

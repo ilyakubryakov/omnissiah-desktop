@@ -515,13 +515,17 @@ def _desktop_blur_pref(paths=None):
     effects = values.get('effects')
     if effects == 'omarchy':
         return ['omarchy', values.get('effects_blur', 'glass') != 'off']
+    if effects == 'haiku':
+        return ['haiku', False]
+    if effects == 'breeze':
+        return ['breeze', True]
     return ['classic', True]
 
 def _wanted_ac_blur(saved_blur_ac, paths=None, before=None):
     current = _desktop_blur_pref(paths)
     if current is None:
         return bool(saved_blur_ac)
-    if current == ['omarchy', False]:
+    if not current[1]:
         return False
     baseline = before if before is not None else ['classic', True]
     if current != baseline:

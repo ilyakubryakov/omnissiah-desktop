@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 import oninix_hypr
+from oninix_files import atomic_write, file_lock, read_json
 
 HOME = Path.home()
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "theme-schedule.conf"
@@ -19,6 +20,7 @@ STATE_DIR = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "the
 CURRENT = STATE_DIR / "name"
 OVERRIDE = STATE_DIR / "override"
 NIGHTLIGHT = STATE_DIR / "nightlight"
+NIGHT_OVERRIDE = STATE_DIR / "nightlight-override"
 NIGHT_KELVIN = 4000
 NIGHT_SETTINGS = STATE_DIR / "nightlight.json"
 
@@ -32,8 +34,8 @@ DEFAULTS = {
     "dark_palette": DARK,
     "light_at": "07:30",
     "dark_at": "19:30",
-    "lat": "54.6876",
-    "lon": "25.2806",
+    "lat": "52.5200",
+    "lon": "13.4050",
     "offset_min": "0",
 }
 
@@ -162,18 +164,29 @@ def apply(variant):
                    stdout=subprocess.DEVNULL)
     return True
 
+def parse_night_override(text):
+    if re.fullmatch(r"[0-9]{4}", text) and 2500 <= int(text) <= 6000:
+        return int(text)
+    return None
+
+def read_night_override():
+    try:
+        return parse_night_override(NIGHT_OVERRIDE.read_text().strip())
+    except (OSError, UnicodeError):
+        return None
+
 def nightlight(cfg, now):
     if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
         return
-    try:
-        settings = json.loads(NIGHT_SETTINGS.read_text())
-    except (OSError, ValueError):
-        settings = {}
+    settings = read_json(NIGHT_SETTINGS, {}, value_type=dict)
     kelvin = settings.get("kelvin")
     kelvin = min(6000, max(2500, kelvin)) if isinstance(kelvin, int) else NIGHT_KELVIN
     start, end = parse_hm(settings.get("from"), None), parse_hm(settings.get("to"), None)
-    night = False
-    if NIGHTLIGHT.exists() and start and end:
+    override = read_night_override()
+    night = override is not None
+    if night:
+        kelvin = override
+    elif NIGHTLIGHT.exists() and start and end:
         t = now.time()
         night = start <= t < end if start < end else (t >= start or t < end)
     elif NIGHTLIGHT.exists():
@@ -199,6 +212,8 @@ def status(cfg, now):
     cur = current_variant()
     nxt = next_transition(cfg, now)
     override = read_override(cfg, now)
+    scheduled_nightlight = NIGHTLIGHT.exists()
+    night_override = read_night_override()
     return {
         "current": palette_mode(cur) or cur,
         "light_palette": cfg["light_palette"],
@@ -212,7 +227,9 @@ def status(cfg, now):
         "next": nxt.isoformat() if nxt else None,
         "next_human": nxt.strftime("%H:%M") if nxt else None,
         "override_until": override.isoformat() if override else None,
-        "nightlight": NIGHTLIGHT.exists(),
+        "nightlight": scheduled_nightlight or night_override is not None,
+        "nightlight_scheduled": scheduled_nightlight,
+        "nightlight_override": night_override,
     }
 
 def main():
@@ -226,11 +243,34 @@ def main():
 
     if args and args[0] == "--nightlight":
         arg = args[1] if len(args) > 1 else "toggle"
-        on = {"on": True, "off": False}.get(arg, not NIGHTLIGHT.exists())
-        STATE_DIR.mkdir(parents=True, exist_ok=True)
-        NIGHTLIGHT.touch() if on else NIGHTLIGHT.unlink(missing_ok=True)
-        nightlight(cfg, now)
+        if len(args) > 2 or arg not in {"on", "off", "toggle"}:
+            sys.exit("usage: oninix-theme-schedule --nightlight [on|off|toggle]")
+        with file_lock(STATE_DIR / "nightlight.lock"):
+            active = NIGHTLIGHT.exists() or read_night_override() is not None
+            on = {"on": True, "off": False}.get(arg, not active)
+            NIGHT_OVERRIDE.unlink(missing_ok=True)
+            NIGHTLIGHT.touch() if on else NIGHTLIGHT.unlink(missing_ok=True)
+            nightlight(cfg, now)
         print(f"nightlight {'on' if on else 'off'}")
+        return
+
+    if args and args[0] == "--nightlight-override":
+        kelvin = parse_night_override(args[1]) if len(args) == 2 else None
+        if kelvin is None:
+            sys.exit("usage: oninix-theme-schedule --nightlight-override 2500..6000")
+        with file_lock(STATE_DIR / "nightlight.lock"):
+            atomic_write(NIGHT_OVERRIDE, f"{kelvin}\n", mode=0o600)
+            nightlight(cfg, now)
+        print(f"nightlight override {kelvin} K")
+        return
+
+    if args and args[0] == "--nightlight-clear":
+        if len(args) != 1:
+            sys.exit("usage: oninix-theme-schedule --nightlight-clear")
+        with file_lock(STATE_DIR / "nightlight.lock"):
+            NIGHT_OVERRIDE.unlink(missing_ok=True)
+            nightlight(cfg, now)
+        print("nightlight override cleared")
         return
 
     if args and args[0] == "--set":
@@ -295,7 +335,9 @@ def main():
         print(palette_mode(want))
         return
 
-    nightlight(cfg, now)
+    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        with file_lock(STATE_DIR / "nightlight.lock"):
+            nightlight(cfg, now)
     if cfg["mode"] == "manual":
         return
     if read_override(cfg, now):

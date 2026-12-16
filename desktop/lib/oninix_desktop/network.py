@@ -247,11 +247,24 @@ def wifi():
     if not device:
         return {'device': None, 'enabled': False, 'networks': []}
     enabled = run(['nmcli', '-t', '-f', 'WIFI', 'radio']).decode().strip() == 'enabled'
+    active_uuids = set()
+    try:
+        for fields in map(split_nm, run(['nmcli', '-t', '-f', 'UUID,TYPE,DEVICE', 'connection', 'show', '--active']).decode().splitlines()):
+            if len(fields) >= 3 and fields[1] == '802-11-wireless' and fields[2] == device:
+                active_uuids.add(fields[0])
+    except subprocess.SubprocessError:
+        pass
     known = {}
-    for fields in map(split_nm, run(['nmcli', '-t', '-f', 'UUID,TYPE', 'connection', 'show']).decode().splitlines()):
+    for fields in map(split_nm, run(['nmcli', '-t', '-f', 'UUID,TYPE,AUTOCONNECT-PRIORITY', 'connection', 'show']).decode().splitlines()):
         if len(fields) >= 2 and fields[1] == '802-11-wireless':
-            ssid = run(['nmcli', '-g', '802-11-wireless.ssid', 'connection', 'show', 'uuid', fields[0]]).decode().strip()
-            known.setdefault(ssid.replace(chr(92) + ':', ':'), fields[0])
+            raw_ssid = run(['nmcli', '-g', '802-11-wireless.ssid', 'connection', 'show', 'uuid', fields[0]]).decode().rstrip('\r\n')
+            try:
+                prio = int(fields[2]) if len(fields) >= 3 and fields[2] else 0
+            except ValueError:
+                prio = 0
+            key = split_nm(raw_ssid)[0] if raw_ssid else ''
+            if key not in known or fields[0] in active_uuids:
+                known[key] = (fields[0], prio)
     networks = {}
     if enabled:
         listing = run(['nmcli', '-t', '-f', 'IN-USE,SSID,SIGNAL,SECURITY', 'device', 'wifi', 'list',
@@ -259,13 +272,24 @@ def wifi():
         for fields in map(split_nm, listing):
             if len(fields) < 4 or not fields[1]:
                 continue
+            saved = known.get(fields[1])
             row = {'ssid': fields[1], 'signal': int(fields[2] or 0), 'security': fields[3].strip(),
-                   'active': fields[0] == '*', 'known': known.get(fields[1])}
+                   'active': fields[0] == '*', 'known': saved[0] if saved else None,
+                   'priority': saved[1] if saved else None}
             best = networks.get(row['ssid'])
             if not best or row['active'] or (not best['active'] and row['signal'] > best['signal']):
                 networks[row['ssid']] = row
     rows = sorted(networks.values(), key=lambda r: (not r['active'], r['known'] is None, -r['signal']))
     return {'device': device, 'enabled': enabled, 'networks': rows[:30]}
+
+def wifi_priority(uuid, value):
+    if not isinstance(value, int) or isinstance(value, bool) or not (-999 <= value <= 999):
+        raise ValueError('Priority must be between -999 and 999')
+    saved = {fields[0] for fields in map(split_nm, run(['nmcli', '-t', '-f', 'UUID,TYPE', 'connection', 'show']).decode().splitlines())
+             if len(fields) >= 2 and fields[1] == '802-11-wireless'}
+    if uuid not in saved:
+        raise ValueError('Saved Wi-Fi network is unavailable')
+    run(['nmcli', 'connection', 'modify', 'uuid', uuid, 'connection.autoconnect-priority', str(value)])
 
 def wifi_connect(ssid, password):
     state = wifi()

@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HEX_RE = re.compile(r'^#[0-9A-Fa-f]{6}$')
+MON_RE = re.compile(r'^[A-Za-z0-9._-]+$')
+STALE_SECONDS = 3600
+
+def runtime_dir():
+    return Path(os.environ.get('XDG_RUNTIME_DIR') or tempfile.gettempdir())
+
+def is_valid_capture_dir(target):
+    try:
+        base = runtime_dir().resolve()
+        path = Path(target).resolve()
+        return path.parent == base and path.name.startswith('oninix-color-picker-') and path.is_dir()
+    except OSError:
+        return False
+
+def safe_cleanup_dir(target):
+    if is_valid_capture_dir(target):
+        shutil.rmtree(Path(target).resolve(), ignore_errors=True)
+        return True
+    return False
+
+def purge_stale_dirs():
+    base = runtime_dir()
+    now = time.time()
+    try:
+        for entry in base.glob('oninix-color-picker-*'):
+            try:
+                if entry.is_dir() and now - entry.stat().st_mtime > STALE_SECONDS:
+                    safe_cleanup_dir(entry)
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+def format_rgb(r, g, b):
+    r = max(0, min(255, int(r)))
+    g = max(0, min(255, int(g)))
+    b = max(0, min(255, int(b)))
+    return f'#{r:02X}{g:02X}{b:02X} {r} {g} {b}'
+
+def parse_sample_line(line):
+    parts = line.strip().split()
+    if len(parts) != 3:
+        return None
+    name, sx, sy = parts
+    if not MON_RE.fullmatch(name):
+        return None
+    try:
+        return name, int(sx), int(sy)
+    except ValueError:
+        return None
+
+def sample_pixel_file(workdir, mon_name, x, y):
+    from PIL import Image
+
+    if not is_valid_capture_dir(workdir) or not MON_RE.fullmatch(mon_name):
+        return ''
+    png = Path(workdir).resolve() / f'{mon_name}.png'
+    if not png.is_file():
+        return ''
+    with Image.open(png) as opened:
+        img = opened.convert('RGB')
+        w, h = img.size
+        cx = max(0, min(w - 1, int(x)))
+        cy = max(0, min(h - 1, int(y)))
+        r, g, b = img.getpixel((cx, cy))
+    return f'#{r:02X}{g:02X}{b:02X}'
+
+def capture():
+    from PIL import Image
+
+    purge_stale_dirs()
+    monitors = json.loads(subprocess.check_output(['hyprctl', 'monitors', '-j'], timeout=4))
+    active = [m for m in monitors if isinstance(m, dict) and not m.get('disabled') and MON_RE.fullmatch(str(m.get('name') or ''))]
+    if not active:
+        raise RuntimeError('No active monitors found')
+
+    base = runtime_dir()
+    base.mkdir(parents=True, exist_ok=True)
+    workdir = Path(tempfile.mkdtemp(prefix='oninix-color-picker-', dir=base))
+    os.chmod(workdir, 0o700)
+
+    def grab(mon):
+        name = mon['name']
+        out = workdir / f'{name}.png'
+        try:
+            subprocess.run(['grim', '-o', name, str(out)], check=True, timeout=6,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            with Image.open(out) as img:
+                w, h = img.size
+        except (subprocess.SubprocessError, OSError):
+            out.unlink(missing_ok=True)
+            return None
+        return {
+            'name': name,
+            'image': out.as_uri(),
+            'file': str(out),
+            'imgWidth': w,
+            'imgHeight': h,
+            'focused': bool(mon.get('focused')),
+        }
+
+    try:
+        with ThreadPoolExecutor(max_workers=min(len(active), 4)) as pool:
+            captured = [item for item in pool.map(grab, active) if item]
+        if not captured:
+            raise RuntimeError('No monitors could be captured')
+    except Exception:
+        safe_cleanup_dir(workdir)
+        raise
+
+    payload = {'dir': str(workdir), 'monitors': captured}
+    (workdir / 'meta.json').write_text(json.dumps(payload))
+    print(json.dumps(payload))
+
+def sampler(workdir):
+    from PIL import Image
+
+    if not is_valid_capture_dir(workdir):
+        raise SystemExit('Invalid capture directory')
+    path = Path(workdir).resolve()
+    images = {}
+    for png in path.glob('*.png'):
+        img = Image.open(png).convert('RGB')
+        images[png.stem] = (img, img.size[0], img.size[1])
+
+    for line in sys.stdin:
+        parsed = parse_sample_line(line)
+        if not parsed:
+            continue
+        name, x, y = parsed
+        entry = images.get(name)
+        if not entry:
+            continue
+        img, w, h = entry
+        cx = max(0, min(w - 1, x))
+        cy = max(0, min(h - 1, y))
+        r, g, b = img.getpixel((cx, cy))
+        print(format_rgb(r, g, b), flush=True)
+
+def finish(workdir, color_or_mon='', px=None, py=None):
+    try:
+        color = ''
+        if px is not None and py is not None and color_or_mon:
+            color = sample_pixel_file(workdir, color_or_mon, px, py)
+        elif color_or_mon and HEX_RE.fullmatch(color_or_mon):
+            color = color_or_mon.upper()
+        if color:
+            subprocess.run(['wl-copy'], input=color.encode(), check=True, timeout=5,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(['notify-send', '-a', 'Capture', '--', 'Color copied', color],
+                           check=False, timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    finally:
+        safe_cleanup_dir(workdir)
+
+def main():
+    if len(sys.argv) < 2:
+        raise SystemExit('Usage: oninix-color-picker capture | sampler DIR | finish DIR [HEX | MON X Y]')
+    cmd = sys.argv[1]
+    if cmd == 'capture' and len(sys.argv) == 2:
+        capture()
+    elif cmd == 'sampler' and len(sys.argv) == 3:
+        sampler(sys.argv[2])
+    elif cmd == 'finish' and len(sys.argv) == 3:
+        finish(sys.argv[2])
+    elif cmd == 'finish' and len(sys.argv) == 4:
+        finish(sys.argv[2], sys.argv[3])
+    elif cmd == 'finish' and len(sys.argv) == 6:
+        finish(sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]))
+    else:
+        raise SystemExit('Usage: oninix-color-picker capture | sampler DIR | finish DIR [HEX | MON X Y]')
+
+if __name__ == '__main__':
+    main()

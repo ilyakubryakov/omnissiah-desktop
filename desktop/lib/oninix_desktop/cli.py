@@ -55,6 +55,12 @@ def action(command, args):
         oninix_notify.set_mode('do-not-disturb', None)
     elif command == 'nightlight' and not args:
         run(['oninix-theme-schedule', '--nightlight', 'toggle'])
+    elif command == 'nightlight-override' and len(args) == 1:
+        if not re.fullmatch(r'[0-9]{4}', args[0]) or not 2500 <= int(args[0]) <= 6000:
+            raise ValueError('Warmth must be between 2500 and 6000 K')
+        run(['oninix-theme-schedule', '--nightlight-override', args[0]])
+    elif command == 'nightlight-clear' and not args:
+        run(['oninix-theme-schedule', '--nightlight-clear'])
     elif command == 'network-dns' and len(args) == 2:
         network.network_dns(args[0], args[1])
     elif command == 'network-portal' and not args:
@@ -69,6 +75,12 @@ def action(command, args):
         if args[0] not in {n['known'] for n in network.wifi()['networks'] if n['known']}:
             raise ValueError('Saved network is unavailable')
         run(['nmcli', 'connection', 'delete', 'uuid', args[0]])
+    elif command == 'wifi-priority' and len(args) == 2:
+        try:
+            priority = int(args[1])
+        except ValueError as exc:
+            raise ValueError('Priority must be an integer') from exc
+        network.wifi_priority(args[0], priority)
     elif command in {'copy', 'delete'} and len(args) == 1 and args[0].startswith('pin:'):
         if command == 'copy':
             subprocess.run(['wl-copy'], input=clipboard.clip_text(args[0]), stdout=subprocess.DEVNULL,
@@ -131,14 +143,8 @@ def main():
             return
         if command == 'shell':
             result = shell.dispatch(args)
-        elif command == 'appearance' and args and args[0] in {
-                'palette', 'launchers', 'desktop', 'panels', 'layout', 'panel-width', 'panel-height', 'panel-radius',
-                'panel-opacity', 'panel-background', 'adaptive-panels', 'group-tone', 'group-strength',
-                'button-mode', 'button-tone', 'button-strength', 'icons',
-                'dock-visibility', 'dock-position', 'dock-icon-size', 'dock-magnify', 'dock-icon-style',
-                'dock-running', 'dock-shelf', 'dock-opacity', 'dock-bar-style', 'dock-bar-height',
-                'dock-bar-opacity', 'dock-bar-background', 'dock-adaptive-bar', 'dock-telemetry',
-                'dock-glass-popups', 'wallpaper-dim', 'icon-tint', 'icon-tint-role', 'icon-tint-scope'}:
+        elif command == 'appearance' and args and args[0] in (
+                appearance.PANEL_ACTIONS | {'palette', 'launchers', 'desktop', 'panels', 'icons'}):
             with shell.change_lock():
                 before = shell.snapshot()
                 result = action(command, args)

@@ -52,7 +52,7 @@ def valid_preference(key, value):
         'panel_corners': {'flat', 'soft'}, 'window_corners': {'flat', 'soft'},
         'panel_backgrounds': {'follow', 'own'}, 'motion': {'off', 'subtle', 'smooth'},
         'density': {'compact', 'comfortable'}, 'agent': AGENTS,
-        'effects': {'classic', 'omarchy'},
+        'effects': {'classic', 'omarchy', 'haiku', 'breeze'},
         'effects_anim': {'spring', 'subtle', 'off'},
         'effects_border': {'gradient', 'accent', 'thin'},
         'effects_blur': {'glass', 'soft', 'off'},
@@ -201,6 +201,25 @@ ICON_TINT_ROLES = {'accent', 'foreground', 'bright', 'muted', 'dim', 'selection'
 ICON_TINT_SLOTS = {'mono': 'iconTintRole', 'shadow': 'iconTintShadow', 'highlight': 'iconTintHighlight'}
 ICON_TINT_SCOPES = {'launchpad': 'iconTintLaunchpad', 'dock': 'iconTintDock', 'panel': 'iconTintPanel'}
 
+VALID_LAYOUTS = {'classic', 'omarchy', 'beos', 'plasma'}
+BEOS_REPLICANTS = {'workspaces', 'pulse', 'ai', 'media', 'meeting', 'care', 'weather', 'shelf'}
+PLASMA_TRAY_ITEMS = {'notebook', 'shelf', 'tools', 'controls', 'network', 'volume', 'microphone',
+                     'notifications', 'doctor', 'updates', 'backups', 'resources', 'ai', 'media', 'weather', 'capture'}
+PANEL_ACTIONS = {
+    'layout', 'panel-width', 'panel-height', 'panel-radius', 'panel-opacity', 'panel-background',
+    'adaptive-panels', 'group-tone', 'group-strength', 'button-mode', 'button-tone', 'button-strength',
+    'dock-visibility', 'dock-position', 'dock-icon-size', 'dock-magnify', 'dock-icon-style', 'dock-running', 'dock-shelf',
+    'dock-opacity', 'dock-bar-style', 'dock-bar-height', 'dock-bar-opacity', 'dock-bar-background',
+    'dock-adaptive-bar', 'dock-telemetry', 'dock-glass-popups', 'wallpaper-dim',
+    'icon-tint', 'icon-tint-role', 'icon-tint-scope',
+    'beos-mode', 'beos-edge', 'beos-height', 'beos-width', 'beos-surface', 'beos-window-list',
+    'beos-expand-new', 'beos-sort', 'beos-visibility', 'beos-replicants',
+    'beos-tab-double-click', 'beos-tab-middle-click',
+    'plasma-edge', 'plasma-width', 'plasma-height', 'plasma-floating', 'plasma-defloat',
+    'plasma-visibility', 'plasma-opacity', 'plasma-launcher', 'plasma-tasks', 'plasma-group-tasks',
+    'plasma-click-active', 'plasma-middle-click', 'plasma-clock-lines', 'plasma-peek', 'plasma-tray-inline',
+}
+
 def appearance_action(args):
     if not args:
         raise ValueError('Choose an appearance action')
@@ -209,7 +228,7 @@ def appearance_action(args):
     valid_palettes = {p.parent.name for p in (repo / 'themes').glob('*/colors.toml')}
     if kind == 'desktop' and len(values) == 2:
         set_desktop_preference(*values)
-    elif kind == 'icons' and len(values) == 1 and values[0] in {'papirus', 'breeze', 'tela', 'colloid', 'fluent'}:
+    elif kind == 'icons' and len(values) == 1 and values[0] in {'papirus', 'breeze', 'tela', 'colloid', 'fluent', 'retrosmart'}:
         common.run(['oninix-theme', 'icons', values[0]], timeout=120)
     elif kind == 'launchers' and len(values) == 1:
         config = json.loads(values[0])
@@ -243,14 +262,7 @@ def appearance_action(args):
         state = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state'))) / 'theme'
         state.mkdir(parents=True, exist_ok=True)
         common.save(state / 'panels.json', {'style': values[0]})
-    elif kind in {
-        'layout', 'panel-width', 'panel-height', 'panel-radius', 'panel-opacity', 'panel-background',
-        'adaptive-panels', 'group-tone', 'group-strength', 'button-mode', 'button-tone', 'button-strength',
-        'dock-visibility', 'dock-position', 'dock-icon-size', 'dock-magnify', 'dock-icon-style', 'dock-running', 'dock-shelf',
-        'dock-opacity', 'dock-bar-style', 'dock-bar-height', 'dock-bar-opacity', 'dock-bar-background',
-        'dock-adaptive-bar', 'dock-telemetry', 'dock-glass-popups', 'wallpaper-dim',
-        'icon-tint', 'icon-tint-role', 'icon-tint-scope',
-    }:
+    elif kind in PANEL_ACTIONS:
         state = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state'))) / 'theme'
         state.mkdir(parents=True, exist_ok=True)
         with (state / 'shell.lock').open('a') as lock:
@@ -259,7 +271,7 @@ def appearance_action(args):
             config = common.read_json(target, {})
             if not isinstance(config, dict):
                 raise ValueError('Invalid shell settings file')
-            if kind == 'layout' and len(values) == 1 and values[0] in {'classic', 'omarchy'}:
+            if kind == 'layout' and len(values) == 1 and values[0] in VALID_LAYOUTS:
                 config['layout'] = values[0]
             elif kind == 'panel-width' and len(values) == 1 and values[0].isdigit() and 60 <= int(values[0]) <= 100:
                 config['panelWidth'] = int(values[0])
@@ -327,6 +339,66 @@ def appearance_action(args):
             elif (kind == 'icon-tint-scope' and len(values) == 2
                   and values[0] in ICON_TINT_SCOPES and values[1] in {'on', 'off'}):
                 config[ICON_TINT_SCOPES[values[0]]] = values[1] == 'on'
+            elif kind == 'beos-mode' and len(values) == 1 and values[0] in {'expanded', 'mini'}:
+                config['beosMode'] = values[0]
+            elif kind == 'beos-edge' and len(values) == 1 and values[0] in {'right', 'left', 'top', 'bottom'}:
+                config['beosEdge'] = values[0]
+            elif kind == 'beos-height' and len(values) == 1 and values[0] in {'auto', 'full'}:
+                config['beosHeight'] = values[0]
+            elif kind == 'beos-width' and len(values) == 1 and values[0].isdigit() and 168 <= int(values[0]) <= 280:
+                config['beosWidth'] = int(values[0])
+            elif kind == 'beos-surface' and len(values) == 1 and values[0] in {'bevel', 'flat'}:
+                config['beosSurface'] = values[0]
+            elif kind == 'beos-window-list' and len(values) == 1 and values[0] in {'expando', 'submenu'}:
+                config['beosWindowList'] = values[0]
+            elif kind == 'beos-expand-new' and len(values) == 1 and values[0] in {'on', 'off'}:
+                config['beosExpandNew'] = values[0] == 'on'
+            elif kind == 'beos-sort' and len(values) == 1 and values[0] in {'launch', 'alpha'}:
+                config['beosSort'] = values[0]
+            elif kind == 'beos-visibility' and len(values) == 1 and values[0] in {'always', 'autohide'}:
+                config['beosVisibility'] = values[0]
+            elif kind == 'beos-replicants' and len(values) == 1:
+                chosen = [item for item in values[0].split(',') if item]
+                if len(chosen) != len(set(chosen)) or any(item not in BEOS_REPLICANTS for item in chosen):
+                    raise ValueError('Invalid BeOS replicants list')
+                config['beosReplicants'] = chosen
+            elif kind == 'beos-tab-double-click' and len(values) == 1 and values[0] in {'minimize', 'maximize'}:
+                config['beosTabDoubleClick'] = values[0]
+            elif kind == 'beos-tab-middle-click' and len(values) == 1 and values[0] in {'lower', 'close', 'none'}:
+                config['beosTabMiddleClick'] = values[0]
+            elif kind == 'plasma-edge' and len(values) == 1 and values[0] in {'bottom', 'top', 'left'}:
+                config['plasmaEdge'] = values[0]
+            elif kind == 'plasma-width' and len(values) == 1 and values[0] in {'fill', 'fit'}:
+                config['plasmaWidth'] = values[0]
+            elif kind == 'plasma-height' and len(values) == 1 and values[0].isdigit() and 32 <= int(values[0]) <= 60:
+                config['plasmaHeight'] = int(values[0])
+            elif kind == 'plasma-floating' and len(values) == 1 and values[0] in {'on', 'off'}:
+                config['plasmaFloating'] = values[0] == 'on'
+            elif kind == 'plasma-defloat' and len(values) == 1 and values[0] in {'on', 'off'}:
+                config['plasmaDeFloat'] = values[0] == 'on'
+            elif kind == 'plasma-visibility' and len(values) == 1 and values[0] in {'always', 'dodge', 'autohide'}:
+                config['plasmaVisibility'] = values[0]
+            elif kind == 'plasma-opacity' and len(values) == 1 and values[0].isdigit() and 40 <= int(values[0]) <= 100:
+                config['plasmaOpacity'] = int(values[0])
+            elif kind == 'plasma-launcher' and len(values) == 1 and values[0] in {'kickoff', 'launchpad'}:
+                config['plasmaLauncher'] = values[0]
+            elif kind == 'plasma-tasks' and len(values) == 1 and values[0] in {'icons-text', 'icons-only'}:
+                config['plasmaTasks'] = values[0]
+            elif kind == 'plasma-group-tasks' and len(values) == 1 and values[0] in {'on', 'off'}:
+                config['plasmaGroupTasks'] = values[0] == 'on'
+            elif kind == 'plasma-click-active' and len(values) == 1 and values[0] in {'minimize', 'none'}:
+                config['plasmaClickActive'] = values[0]
+            elif kind == 'plasma-middle-click' and len(values) == 1 and values[0] in {'new', 'close'}:
+                config['plasmaMiddleClick'] = values[0]
+            elif kind == 'plasma-clock-lines' and len(values) == 1 and values[0] in {'two', 'one'}:
+                config['plasmaClockLines'] = values[0]
+            elif kind == 'plasma-peek' and len(values) == 1 and values[0] in {'on', 'off'}:
+                config['plasmaPeek'] = values[0] == 'on'
+            elif kind == 'plasma-tray-inline' and len(values) == 1:
+                chosen = [item for item in values[0].split(',') if item]
+                if len(chosen) != len(set(chosen)) or any(item not in PLASMA_TRAY_ITEMS for item in chosen):
+                    raise ValueError('Invalid Plasma inline tray items')
+                config['plasmaTrayInline'] = chosen
             else:
                 raise ValueError('Invalid layout setting')
             config = {key: value for key, value in config.items() if key in {
@@ -335,11 +407,17 @@ def appearance_action(args):
                 'dockVisibility', 'dockPosition', 'dockIconSize', 'dockMagnify', 'dockIconStyle', 'dockRunning', 'dockShelf',
                 'dockOpacity', 'dockBarStyle', 'dockBarHeight', 'dockBarOpacity', 'dockBarBackground',
                 'dockAdaptiveBar', 'dockTelemetry', 'dockGlassPopups', 'wallpaperDimOnWindows', 'iconTint',
+                'beosMode', 'beosEdge', 'beosHeight', 'beosWidth', 'beosSurface', 'beosWindowList',
+                'beosExpandNew', 'beosSort', 'beosVisibility', 'beosReplicants',
+                'beosTabDoubleClick', 'beosTabMiddleClick',
+                'plasmaEdge', 'plasmaWidth', 'plasmaHeight', 'plasmaFloating', 'plasmaDeFloat',
+                'plasmaVisibility', 'plasmaOpacity', 'plasmaLauncher', 'plasmaTasks', 'plasmaGroupTasks',
+                'plasmaClickActive', 'plasmaMiddleClick', 'plasmaClockLines', 'plasmaPeek', 'plasmaTrayInline',
                 *ICON_TINT_SLOTS.values(), *ICON_TINT_SCOPES.values()}}
-            if config.get('layout') not in {'classic', 'omarchy'}:
+            if config.get('layout') not in VALID_LAYOUTS:
                 config['layout'] = 'classic'
             common.save(target, config)
-            if kind in {'layout', 'dock-glass-popups'} and os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
+            if kind in {'layout', 'dock-glass-popups', 'beos-tab-double-click', 'beos-tab-middle-click'} and os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
                 try:
                     common.run(oninix_hypr.argv('reload'), timeout=10)
                 except Exception:

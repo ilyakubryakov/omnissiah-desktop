@@ -4,6 +4,7 @@ import ctypes.util
 import json
 import os
 from pathlib import Path
+import re
 import select
 import signal
 import struct
@@ -336,13 +337,16 @@ class Daemon:
             if battery and bool(battery.get('on_battery')) != bool((self.live or {}).get('on_battery')):
                 self.reconcile(battery, 'plug')
                 self.sample(battery, 'plug')
-        elif kind == 'login1' and 'PrepareForSleep' in line:
-            if '(true' in line:
+        elif kind == 'login1':
+            match = re.fullmatch(
+                r'/org/freedesktop/login1:\s+org\.freedesktop\.login1\.Manager\.PrepareForSleep'
+                r'\s*\(\s*(true|false)\s*,?\s*\)\s*', line)
+            if match and match[1] == 'true':
                 battery = self.sample(event='suspend', screen=False)
                 if battery:
                     sp.sleep_begin(self.paths, battery, time.time())
                 self.release_delay_lock()
-            elif '(false' in line:
+            elif match and match[1] == 'false':
                 battery = sp.read_battery(self.paths)
                 if battery:
                     record = sp.sleep_end(self.paths, battery, time.time())

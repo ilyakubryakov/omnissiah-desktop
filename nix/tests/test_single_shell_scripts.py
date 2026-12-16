@@ -20,6 +20,7 @@ import oninix_shell as shell
 import oninix_store as store_mod
 import oninix_wallpaper as wallpaper
 from oninix_livewall import frames as livewall_frames
+from oninix_desktop import appearance, cli
 
 def load_bin(name):
     loader = importlib.machinery.SourceFileLoader(name.replace('-', '_'), str(DESKTOP / 'bin' / name))
@@ -29,6 +30,49 @@ def load_bin(name):
     return module
 
 store_cli = load_bin('oninix-store')
+
+class AppearanceUndoTests(unittest.TestCase):
+    def test_new_layout_preferences_survive_switching_and_undo(self):
+        state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, XDG_STATE_HOME=str(state)))
+        self.enterContext(patch('os.umask'))
+        self.enterContext(patch.object(appearance.common, 'run', return_value=b'ok'))
+        self.enterContext(patch.object(shell.subprocess, 'run'))
+        target = state / 'theme/shell.json'
+
+        def change(*args):
+            with patch.object(sys, 'argv', ['oninix-desktop', 'appearance', *args]), patch('sys.stdout', io.StringIO()):
+                cli.main()
+
+        change('layout', 'beos')
+        change('beos-replicants', 'care,shelf')
+        change('beos-tab-middle-click', 'close')
+        change('layout', 'plasma')
+        change('plasma-tray-inline', 'network,volume')
+        before = target.read_bytes()
+        change('plasma-height', '52')
+        self.assertEqual(json.loads(target.read_text())['plasmaHeight'], 52)
+        shell.dispatch(['undo', 'null'])
+        self.assertEqual(target.read_bytes(), before)
+        self.assertEqual(json.loads(target.read_text()), {
+            'layout': 'plasma', 'beosReplicants': ['care', 'shelf'], 'beosTabMiddleClick': 'close',
+            'plasmaTrayInline': ['network', 'volume'],
+        })
+        with self.assertRaises(SystemExit):
+            change('plasma-tray-inline', 'network,network')
+        self.assertEqual(target.read_bytes(), before)
+
+    def test_effects_and_retrosmart_use_existing_appearance_entry_points(self):
+        state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with (patch.dict(os.environ, XDG_STATE_HOME=str(state)),
+              patch.object(appearance.common, 'run', return_value=b'ok') as run,
+              patch.object(appearance, 'default_agent', return_value='demo')):
+            for effect in ('haiku', 'breeze'):
+                appearance.appearance_action(['desktop', 'effects', effect])
+                self.assertEqual(appearance.desktop_preferences()['effects'], effect)
+                self.assertEqual(run.call_args.args[0][-1], 'reload')
+            appearance.appearance_action(['icons', 'retrosmart'])
+            self.assertEqual(run.call_args.args[0], ['oninix-theme', 'icons', 'retrosmart'])
 
 class StoreAndNotifyTests(unittest.TestCase):
     def setUp(self):

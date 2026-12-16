@@ -1,0 +1,199 @@
+#!/bin/sh
+set -eu
+
+shots="$HOME/Pictures/Screenshots"
+saved=""
+save_only=0
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --saved)
+            [ "$#" -ge 2 ] || { echo "oninix-shot-edit: --saved requires an argument" >&2; exit 2; }
+            saved="$2"
+            shift 2
+            ;;
+        --save-only)
+            save_only=1
+            shift
+            ;;
+        --)
+            shift
+            break
+            ;;
+        -*)
+            echo "oninix-shot-edit: unknown option: $1" >&2
+            exit 2
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+
+[ "$#" -eq 1 ] || { echo "Usage: oninix-shot-edit [--saved FILE | --save-only] INPUT_PNG" >&2; exit 2; }
+input="$1"
+[ -f "$input" ] && [ -s "$input" ] || { echo "oninix-shot-edit: missing or empty input: $input" >&2; exit 1; }
+
+save_shot() {
+    src="$1"
+    stamp=$(date '+%Y-%m-%d %H.%M.%S')
+    shot_name="Screenshot $stamp.png"
+    mkdir -p "$shots" || return 1
+    tmp_saved=$(mktemp "$shots/.shot.XXXXXX.png") || return 1
+    trap 'rm -f "${tmp_saved:-}"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if ! cp -- "$src" "$tmp_saved" || ! chmod 644 "$tmp_saved"; then
+        rm -f "$tmp_saved"
+        trap - EXIT INT TERM
+        return 1
+    fi
+    n=1
+    while :; do
+        if [ "$n" -eq 1 ]; then
+            dest="$shots/$shot_name"
+        else
+            dest="$shots/Screenshot $stamp ($n).png"
+        fi
+        if ln -T "$tmp_saved" "$dest" 2>/dev/null; then
+            rm -f "$tmp_saved"
+            tmp_saved=""
+            trap - EXIT INT TERM
+            printf '%s\n' "$dest"
+            return 0
+        fi
+        n=$((n + 1))
+        if [ "$n" -gt 99 ]; then
+            rm -f "$tmp_saved"
+            tmp_saved=""
+            trap - EXIT INT TERM
+            return 1
+        fi
+    done
+}
+
+update_saved_file() {
+    src="$1"
+    dest="$2"
+    dest_dir=$(dirname -- "$dest")
+    mkdir -p "$dest_dir" || return 1
+    tmp_saved=$(mktemp "$dest_dir/.shot.XXXXXX.png") || return 1
+    if cp -- "$src" "$tmp_saved" && chmod 644 "$tmp_saved" && mv -fT "$tmp_saved" "$dest"; then
+        return 0
+    fi
+    rm -f "$tmp_saved"
+    return 1
+}
+
+if [ "$save_only" -eq 1 ]; then
+    save_shot "$input"
+    exit $?
+fi
+
+runtime="${XDG_RUNTIME_DIR:-/tmp}"
+stage_dir=$(mktemp -d "$runtime/oninix-shot-edit.XXXXXX") || exit 1
+chmod 700 "$stage_dir"
+trap 'rm -rf "$stage_dir"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+cp -- "$input" "$stage_dir/input.png"
+chmod 600 "$stage_dir/input.png"
+
+preview_prefix="${runtime%/}/oninix-shot-preview/"
+case "$input" in
+    "${preview_prefix}"*.png)
+        rest="${input#"$preview_prefix"}"
+        case "$rest" in
+            */*|*..*|"") ;;
+            *) rm -f -- "$input" ;;
+        esac
+        ;;
+esac
+
+stage_cmd="$stage_dir/stage-copy.sh"
+cat > "$stage_cmd" <<'EOF'
+#!/bin/sh
+set -eu
+dir="${ONINIX_SHOT_STAGE_DIR:?}"
+lock="$dir/stage.lock"
+exec 9>"$lock"
+if command -v flock >/dev/null 2>&1; then
+    flock 9
+fi
+tmp=$(mktemp "$dir/staged.XXXXXX.png")
+trap 'rm -f "$tmp"' EXIT INT TERM
+cat > "$tmp"
+if [ -s "$tmp" ]; then
+    chmod 600 "$tmp"
+    mv -f "$tmp" "$dir/staged.png"
+    trap - EXIT INT TERM
+fi
+EOF
+chmod 700 "$stage_cmd"
+
+wait_staged() {
+    sleep 0.05
+    if command -v flock >/dev/null 2>&1; then
+        flock "$stage_dir/stage.lock" true 2>/dev/null || true
+    fi
+}
+
+run_swappy_fallback() {
+    if command -v swappy >/dev/null 2>&1; then
+        swappy -f "$stage_dir/input.png" -o "$stage_dir/staged.png" || true
+        return 0
+    fi
+    return 1
+}
+
+if command -v satty >/dev/null 2>&1; then
+    satty_rc=0
+    if [ -n "$saved" ]; then
+        mkdir -p "$(dirname -- "$saved")"
+        out_target="$saved"
+    else
+        mkdir -p "$shots"
+        out_target="$shots/Screenshot %Y-%m-%d %H.%M.%S.png"
+    fi
+    user_config="${XDG_CONFIG_HOME:-$HOME/.config}/satty/config.toml"
+    share_config="${ONINIX_SHARE:-/run/current-system/sw/share/oninix}/satty/config.toml"
+    set --
+    if [ -f "$user_config" ]; then
+        set -- --config "$user_config"
+    elif [ -f "$share_config" ]; then
+        set -- --config "$share_config"
+    fi
+    ONINIX_SHOT_STAGE_DIR="$stage_dir" satty "$@" \
+        --filename "$stage_dir/input.png" \
+        --output-filename "$out_target" \
+        --auto-copy \
+        --copy-command "$stage_cmd" \
+        --early-exit save \
+        --actions-on-enter save-to-clipboard,exit \
+        --actions-on-escape exit \
+        --disable-notifications \
+        --resize smart || satty_rc=$?
+    wait_staged
+    if [ "$satty_rc" -ne 0 ] && [ ! -s "$stage_dir/staged.png" ]; then
+        if ! run_swappy_fallback; then
+            if command -v notify-send >/dev/null 2>&1; then
+                notify-send -a Screenshot "Screenshot editor failed" "Satty exited with status $satty_rc." || true
+            fi
+            exit "$satty_rc"
+        fi
+    fi
+elif ! run_swappy_fallback; then
+    echo "oninix-shot-edit: neither satty nor swappy is available" >&2
+    exit 1
+fi
+
+if [ -s "$stage_dir/staged.png" ] && ! cmp -s "$stage_dir/input.png" "$stage_dir/staged.png"; then
+    wl-copy --type image/png < "$stage_dir/staged.png"
+    if [ -n "$saved" ]; then
+        update_saved_file "$stage_dir/staged.png" "$saved" || true
+    fi
+    if command -v oninix-desktop >/dev/null 2>&1; then
+        oninix-desktop shelf-add --copy "$stage_dir/staged.png" >/dev/null 2>&1 || true
+    fi
+fi

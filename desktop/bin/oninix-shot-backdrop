@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+def hex_to_rgb(value, fallback):
+    if isinstance(value, str) and len(value) == 7 and value.startswith('#'):
+        try:
+            return tuple(int(value[i:i + 2], 16) for i in (1, 3, 5))
+        except ValueError:
+            pass
+    return fallback
+
+def load_palette(path=None):
+    state = Path(os.environ.get('XDG_STATE_HOME') or (Path.home() / '.local/state'))
+    target = Path(path) if path else (state / 'theme/current/quickshell-colors.json')
+    try:
+        raw = '\n'.join(line for line in target.read_text(encoding='utf-8').splitlines()
+                        if not line.lstrip().startswith('//'))
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    bg = hex_to_rgb(data.get('background'), (36, 36, 36))
+    surface = hex_to_rgb(data.get('windowBackground') or data.get('window_background'), (41, 41, 41))
+    accent = hex_to_rgb(data.get('accent'), (188, 165, 138))
+    border = hex_to_rgb(data.get('lightBackground') or data.get('light_background'), (64, 64, 64))
+    return bg, surface, accent, border
+
+def mix(a, b, t):
+    return tuple(int(round(a[i] * (1.0 - t) + b[i] * t)) for i in range(3))
+
+def make_backdrop(width, height, start_rgb, end_rgb):
+    import numpy as np
+    from PIL import Image
+
+    xs = np.linspace(0.0, 1.0, width, dtype=np.float32)[None, :]
+    ys = np.linspace(0.0, 1.0, height, dtype=np.float32)[:, None]
+    t = np.clip(0.6 * xs + 0.4 * ys, 0.0, 1.0)[..., None]
+    c0 = np.array(start_rgb, dtype=np.float32)
+    c1 = np.array(end_rgb, dtype=np.float32)
+    arr = np.clip(np.rint(c0 * (1.0 - t) + c1 * t), 0, 255).astype(np.uint8)
+    return Image.fromarray(arr).convert('RGBA')
+
+def frame_screenshot(src_path, dst_path, palette_path=None):
+    from PIL import Image, ImageDraw, ImageFilter
+
+    src = Path(src_path)
+    dst = Path(dst_path)
+    with Image.open(src) as opened:
+        shot = opened.convert('RGBA')
+    w, h = shot.size
+    if w < 1 or h < 1 or w > 16384 or h > 16384:
+        raise ValueError('Unsupported screenshot dimensions')
+
+    bg, surface, accent, border = load_palette(palette_path)
+    pad = max(32, min(96, min(w, h) // 12))
+    radius = max(10, min(22, min(w, h) // 45))
+    blur = max(14, pad // 3)
+    shadow_offset_y = max(6, pad // 6)
+
+    start_rgb = mix(bg, accent, 0.24)
+    end_rgb = mix(surface, accent, 0.08)
+    canvas = make_backdrop(w + pad * 2, h + pad * 2, start_rgb, end_rgb)
+
+    mask = Image.new('L', (w, h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=radius, fill=255)
+    rounded = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+    rounded.paste(shot, (0, 0), mask)
+
+    shadow_layer = Image.new('RGBA', canvas.size, (0, 0, 0, 0))
+    ImageDraw.Draw(shadow_layer).rounded_rectangle(
+        (pad, pad + shadow_offset_y, pad + w - 1, pad + shadow_offset_y + h - 1),
+        radius=radius, fill=(0, 0, 0, 128),
+    )
+    shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(blur))
+    canvas.alpha_composite(shadow_layer)
+    canvas.alpha_composite(rounded, (pad, pad))
+
+    outline = Image.new('RGBA', canvas.size, (0, 0, 0, 0))
+    ImageDraw.Draw(outline).rounded_rectangle(
+        (pad, pad, pad + w - 1, pad + h - 1),
+        radius=radius, outline=border + (140,), width=1,
+    )
+    canvas.alpha_composite(outline)
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix='.backdrop-', suffix='.png', dir=dst.parent)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            canvas.save(stream, 'PNG')
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, dst)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+def main():
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit('Usage: oninix-shot-backdrop INPUT.png [OUTPUT.png]')
+    src = sys.argv[1]
+    dst = sys.argv[2] if len(sys.argv) == 3 else src
+    frame_screenshot(src, dst)
+
+if __name__ == '__main__':
+    main()

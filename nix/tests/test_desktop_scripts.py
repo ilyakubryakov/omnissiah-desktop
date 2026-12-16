@@ -28,9 +28,10 @@ def load(name):
     loader.exec_module(module)
     return module
 
-from oninix_desktop import modes as desktop, network
+from oninix_desktop import cli, modes as desktop, network, settings
 
 doctor, keywatch = map(load, ('doctor', 'keywatch'))
+battery = load('battery')
 
 class DictationLaunchTests(unittest.TestCase):
     def test_transient_service_has_the_same_memory_limits(self):
@@ -58,11 +59,12 @@ class GameModeTests(unittest.TestCase):
         temp = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, XDG_RUNTIME_DIR=temp))
         self.path = desktop.runtime() / 'mode.json'
+        self.light = {'nightlight': False, 'nightlight_scheduled': False, 'nightlight_override': None}
 
     def test_automatic_entry_and_manual_override(self):
         self.path.write_text('{"name":"work"}')
         with patch.multiple(desktop, audio_defaults=lambda: (dict(sink=None, source=None), {}),
-                            modes=lambda: [], nightlight=lambda: False, set_dnd=Mock(),
+                            modes=lambda: [], nightlight_state=lambda: self.light, set_dnd=Mock(),
                             run=Mock(), game_closed=Mock(), games_running=lambda: True), \
                 patch.object(desktop.gaming, 'enter', return_value={}):
             desktop.game_started()
@@ -78,7 +80,7 @@ class GameModeTests(unittest.TestCase):
             with self.subTest(running=running):
                 self.path.write_text(json.dumps(state))
                 with patch.multiple(desktop, audio_defaults=lambda: (dict(sink=None, source=None), {}),
-                                    modes=lambda: [], nightlight=lambda: False, set_dnd=Mock(),
+                                    modes=lambda: [], nightlight_state=lambda: self.light, set_dnd=Mock(),
                                     run=Mock(), game_closed=Mock()), \
                         patch.object(desktop, 'games_running', return_value=running), \
                         patch.object(desktop.gaming, 'enter', return_value={}) as enter:
@@ -86,7 +88,42 @@ class GameModeTests(unittest.TestCase):
                     enter.assert_not_called()
                     desktop.run.assert_not_called()
                     desktop.game_closed.assert_not_called()
-                self.assertEqual(desktop.read_json(self.path, {}), state)
+                    self.assertEqual(desktop.read_json(self.path, {}), state)
+
+    def test_game_mode_restores_manual_warmth_and_schedule(self):
+        for scheduled in (False, True):
+            with (
+                self.subTest(scheduled=scheduled),
+                patch.multiple(desktop, audio_defaults=lambda: (dict(sink=None, source=None), {}),
+                               modes=lambda: [], set_dnd=Mock(), run=Mock(),
+                               update_notification_modes=Mock()),
+                patch.object(desktop, 'nightlight_state', side_effect=[
+                    dict(self.light, nightlight=True, nightlight_override=3200, nightlight_scheduled=scheduled),
+                    self.light,
+                ]),
+                patch.object(desktop.gaming, 'enter', return_value={}),
+                patch.object(desktop.gaming, 'leave'),
+            ):
+                desktop.profile('game')
+                self.assertIsNone(desktop.read_json(self.path, {})['applied']['nightlight_override'])
+                desktop.profile('normal')
+                self.assertEqual(
+                    [call.args[0][1:] for call in desktop.run.call_args_list if call.args[0][0] == 'oninix-theme-schedule'],
+                    [['--nightlight', 'off'], ['--nightlight', 'on' if scheduled else 'off'],
+                     ['--nightlight-override', '3200']],
+                )
+
+    def test_game_exit_restores_legacy_nightlight_snapshot(self):
+        prior = dict(dnd=False, nightlight=True, audio_sink=None, audio_source=None)
+        self.path.write_text(json.dumps({'name': 'game', 'base': prior,
+                                         'applied': dict(prior, dnd=True, nightlight=False)}))
+        with (patch.multiple(desktop, audio_defaults=lambda: (dict(sink=None, source=None), {}),
+                             modes=lambda: ['do-not-disturb'], nightlight_state=lambda: self.light,
+                             set_dnd=Mock(), run=Mock(), update_notification_modes=Mock()),
+              patch.object(desktop.gaming, 'leave')):
+            desktop.profile('normal')
+            self.assertIn(['oninix-theme-schedule', '--nightlight', 'on'],
+                          [call.args[0] for call in desktop.run.call_args_list])
 
     def test_call_offer_rechecks_session_and_game(self):
         self.path.write_text('{"name":"call","since":10}')
@@ -129,6 +166,33 @@ class GameModeTests(unittest.TestCase):
         self.assertEqual(sleep.call_count, 7)
         self.assertEqual(profile.call_args.args, ('music',))
 
+class NoctaliaScriptTests(unittest.TestCase):
+    def test_capture_backdrop_preference_persists(self):
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.object(settings, 'ONINIX_STATE', Path(tmp) / 'oninix')):
+            self.assertEqual(settings.capture_settings()['backdrop'], 'no')
+            cli.action('capture-set', ['backdrop', 'yes'])
+            self.assertEqual(settings.capture_settings()['backdrop'], 'yes')
+            with self.assertRaises(ValueError):
+                cli.action('capture-set', ['backdrop', 'sometimes'])
+            self.assertEqual(settings.capture_settings()['backdrop'], 'yes')
+
+    def test_battery_ignores_invalid_login1_sleep_signals(self):
+        daemon = Mock(paths=None)
+        for line in (
+            '/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleepWithMetadata (true,)',
+            '/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep (true, {})',
+            '/other: org.freedesktop.login1.Manager.PrepareForSleep (true,)',
+        ):
+            battery.Daemon.on_signal(daemon, 'login1', line)
+        daemon.sample.assert_not_called()
+        daemon.release_delay_lock.assert_not_called()
+        daemon.sample.return_value = None
+        battery.Daemon.on_signal(daemon, 'login1',
+                                 '/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep (true,)')
+        daemon.sample.assert_called_once_with(event='suspend', screen=False)
+        daemon.release_delay_lock.assert_called_once_with()
+
 class DoctorTests(unittest.TestCase):
     def test_only_generic_tooling_crashes_are_filtered(self):
         def crash(exe, **fields):
@@ -137,7 +201,7 @@ class DoctorTests(unittest.TestCase):
         browser = crash('/nix/store/chromium/bin/.chromium-wrapped', COREDUMP_PID='7')
         headless = {**browser, 'COREDUMP_CMDLINE': '/chromium --headless=new'}
         interactive = {**browser, 'COREDUMP_CMDLINE': '/chromium "--profile-directory=work --headless"'}
-        project = crash(str(Path.home() / 'Projects/build/test'))
+        project = crash('/opt/demo/Projects/build/test')
         temporary = crash('/tmp/build/test')
         rows = [headless, interactive, project, temporary]
         self.assertEqual(health.tooling_crash(headless), 'headless browser')

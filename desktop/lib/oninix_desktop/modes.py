@@ -19,8 +19,21 @@ def update_notification_modes(changes):
         if enabled != (name in current):
             oninix_notify.set_mode(name, enabled)
 
+def nightlight_state():
+    status = json.loads(run(['oninix-theme-schedule', '--status']))
+    return {'nightlight': status['nightlight'],
+            'nightlight_override': status.get('nightlight_override'),
+            'nightlight_scheduled': status.get('nightlight_scheduled', status['nightlight'])}
+
 def nightlight():
-    return json.loads(run(['oninix-theme-schedule', '--status']))['nightlight']
+    return nightlight_state()['nightlight']
+
+def apply_nightlight(enabled, override, scheduled=None):
+    if scheduled is None:
+        scheduled = enabled and override is None
+    run(['oninix-theme-schedule', '--nightlight', 'on' if scheduled else 'off'])
+    if override is not None:
+        run(['oninix-theme-schedule', '--nightlight-override', str(override)])
 
 def set_dnd(value):
     update_notification_modes({'do-not-disturb': value})
@@ -66,18 +79,22 @@ def profile(name, expect=None, auto=None, *, game_prompt=False):
             if (old.get('name') == 'game') == entering or games_running() is not entering:
                 return False
         audio, available = audio_defaults()
-        current = {'dnd': 'do-not-disturb' in modes(), 'nightlight': nightlight(),
+        light = nightlight_state()
+        current = {'dnd': 'do-not-disturb' in modes(), **light,
                    **{'audio_' + k: v for k, v in audio.items()}}
         base = {**current, **old.get('base', {})}
+        applied = old.get('applied', {})
         for key, value in current.items():
-            if old and value != old.get('applied', {}).get(key):
+            if key in applied and value != applied[key]:
                 base[key] = value
+        if 'nightlight' in old.get('base', {}) and 'nightlight_scheduled' not in old['base']:
+            base['nightlight_scheduled'] = base['nightlight'] if base['nightlight_override'] is None else light['nightlight_scheduled']
         target = base.copy()
         game_state = old.get('gaming', {})
         if name != 'normal':
             target['dnd'] = name != 'work'
             if name == 'game':
-                target['nightlight'] = False
+                target.update(nightlight=False, nightlight_override=None, nightlight_scheduled=False)
             devices = read_json(shell.state() / 'oninix/work-mode-devices.json', {}).get(name, {})
             for kind in ('sink', 'source'):
                 device = devices.get(kind)
@@ -85,13 +102,15 @@ def profile(name, expect=None, auto=None, *, game_prompt=False):
                     if device not in available[kind]:
                         raise ValueError('The selected ' + kind + ' is disconnected. Choose an available device in Work modes.')
                     target['audio_' + kind] = device
+        light_applied = False
         try:
             for kind in ('sink', 'source'):
                 if target['audio_' + kind] != current['audio_' + kind]:
                     set_audio_default(kind, target['audio_' + kind])
             set_dnd(target['dnd'])
-            if target['nightlight'] != current['nightlight']:
-                run(['oninix-theme-schedule', '--nightlight', 'on' if target['nightlight'] else 'off'])
+            if any(target[key] != light[key] for key in light):
+                light_applied = True
+                apply_nightlight(target['nightlight'], target['nightlight_override'], target['nightlight_scheduled'])
             if name == 'music':
                 run(['oninix-audio', 'music', 'on'])
             elif old.get('name') == 'music':
@@ -105,8 +124,8 @@ def profile(name, expect=None, auto=None, *, game_prompt=False):
         except Exception:
             rollback = [lambda: set_dnd(current['dnd'])]
             rollback.extend(lambda k=k: set_audio_default(k, current['audio_' + k]) for k in ('sink', 'source'))
-            if target['nightlight'] != current['nightlight']:
-                rollback.append(lambda: run(['oninix-theme-schedule', '--nightlight', 'on' if current['nightlight'] else 'off']))
+            if light_applied:
+                rollback.append(lambda: apply_nightlight(light['nightlight'], light['nightlight_override'], light['nightlight_scheduled']))
             if name == 'music' and old.get('name') != 'music':
                 rollback.append(lambda: run(['oninix-audio', 'music', 'off']))
             elif old.get('name') == 'music' and name != 'music':

@@ -78,10 +78,24 @@ install_policy() (
     fi
 )
 
+install_luciole() (
+    local config temp
+    config="${XDG_CONFIG_HOME:-$HOME/.config}/luciole"
+    mkdir -p "$config" || return 1
+    temp=$(mktemp "$config/.colors.XXXXXX") || return 1
+    trap 'rm -f -- "$temp"' EXIT
+    cp -- "$CURRENT_LINK/luciole-colors.toml" "$temp" &&
+        chmod 644 "$temp" &&
+        mv -fT -- "$temp" "$config/colors.toml"
+)
+
 install_state() {
     name=$1
     mkdir -p "$STATE"
     ln -sfn "$(out_dir "$name")" "$CURRENT_LINK"
+    if [ -f "$CURRENT_LINK/luciole-colors.toml" ]; then
+        install_luciole || printf 'Could not apply Luciole colors\n' >&2
+    fi
     if [ "$LAYER" = 1 ]; then return 0; fi
 
     if [ -d "$HOME/.config/btop" ] || command -v btop >/dev/null 2>&1; then
