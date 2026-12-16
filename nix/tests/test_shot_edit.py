@@ -12,10 +12,8 @@ SHOT_SCRIPT = REPO / 'desktop/hypr/scripts/shot.sh'
 SATTY_CONF = REPO / 'desktop/satty/config.toml'
 PNG_MAGIC = b'\x89PNG\r\n\x1a\n'
 
-
 def png(payload: bytes) -> bytes:
     return PNG_MAGIC + payload
-
 
 def sh_png(payload: str) -> str:
     return "printf '\\211PNG\\r\\n\\032\\n" + payload + "'"
@@ -185,9 +183,7 @@ class ShotEditTest(unittest.TestCase):
 
             argv = argv_log.read_text().splitlines()
             output = argv[argv.index('--output-filename') + 1]
-            self.assertNotEqual(output, str(saved))
-            self.assertTrue(output.endswith('/saved.png'))
-            self.assertNotIn('%', output)
+            self.assertEqual(output, str(saved))
             self.assertEqual(argv[argv.index('--actions-on-enter') + 1], 'save-to-clipboard,exit')
             self.assertEqual(argv[argv.index('--actions-on-escape') + 1], 'exit')
             self.assertEqual(wl_data.read_bytes(), png(b'ANNOTATED'))
@@ -372,37 +368,113 @@ class ShotEditTest(unittest.TestCase):
             self.assertEqual(saved.read_bytes(), png(b'ORIG'))
             self.assertFalse(shelf_log.exists())
 
-    def test_two_saves_in_same_second_get_distinct_files(self):
+    def _edit_env(self, root: Path):
+        home = root / 'home'
+        runtime = root / 'run'
+        stubs = root / 'bin'
+        home.mkdir()
+        runtime.mkdir(mode=0o700)
+        stubs.mkdir()
+        src = runtime / 'input.png'
+        src.write_bytes(png(b'ORIG'))
+        env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(runtime),
+                   PATH=f"{stubs}:{os.environ['PATH']}")
+        return home, runtime, stubs, src, env
+
+    def test_unsaved_output_targets_screenshots_with_millisecond_pattern(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            home = root / 'home'
-            runtime = root / 'run'
-            stubs = root / 'bin'
-            home.mkdir()
-            runtime.mkdir(mode=0o700)
-            stubs.mkdir()
-            src = runtime / 'input.png'
-            src.write_bytes(png(b'ORIG'))
-            self._make_stub(stubs, 'date', 'printf "2026-01-02 03.04.05\\n"')
+            home, runtime, stubs, src, env = self._edit_env(root)
             self._make_stub(stubs, 'wl-copy', 'cat >/dev/null\n')
             counter = root / 'counter'
+            argv_log = root / 'out.log'
             self._satty_stub(stubs,
+                             f'printf "%s\\n" "$out" >> "{argv_log}"\n'
                              f'n=$(cat "{counter}" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "{counter}"\n'
-                             'case "$out" in *%*) exit 3 ;; esac\n'
-                             + sh_png('SAVED') + ' > "$out"\n'
-                             'printf "%s" "$n" >> "$out"\n')
-            env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(runtime),
-                       PATH=f"{stubs}:{os.environ['PATH']}")
+                             'dest=$(printf "%s" "$out" | sed "s/%Y-%m-%d %H.%M.%S.%3f/2026-01-02 03.04.05.00$n/")\n'
+                             + sh_png('SAVED') + ' > "$dest"\n')
             for _ in range(2):
                 subprocess.run([str(EDIT_SCRIPT), '--', str(src)], env=env, check=True)
 
             shots = home / 'Pictures/Screenshots'
-            first = shots / 'Screenshot 2026-01-02 03.04.05.png'
-            second = shots / 'Screenshot 2026-01-02 03.04.05 (2).png'
-            self.assertEqual(first.read_bytes(), png(b'SAVED1'))
-            self.assertEqual(second.read_bytes(), png(b'SAVED2'))
-            self.assertEqual(sorted(p.name for p in shots.iterdir()), sorted([first.name, second.name]))
+            outputs = argv_log.read_text().splitlines()
+            self.assertEqual(outputs, [f'{shots}/Screenshot %Y-%m-%d %H.%M.%S.%3f.png'] * 2)
+            self.assertEqual(sorted(p.name for p in shots.iterdir()),
+                             ['Screenshot 2026-01-02 03.04.05.001.png', 'Screenshot 2026-01-02 03.04.05.002.png'])
             self.assertEqual(list(runtime.glob('oninix-shot-edit.*')), [])
+
+    def test_percent_in_paths_is_escaped_for_chrono(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, runtime, stubs, src, env = self._edit_env(root)
+            saved = home / '100%/shot.png'
+            argv_log = root / 'out.log'
+            self._satty_stub(stubs, f'printf "%s\\n" "$out" > "{argv_log}"\n')
+            subprocess.run([str(EDIT_SCRIPT), '--saved', str(saved), '--', str(src)], env=env, check=True)
+            self.assertEqual(argv_log.read_text().splitlines(), [str(home / '100%%/shot.png')])
+            self.assertTrue(saved.parent.is_dir())
+
+    def test_saved_update_failure_exits_nonzero_and_keeps_recovery_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, runtime, stubs, src, env = self._edit_env(root)
+            locked = root / 'locked'
+            locked.mkdir()
+            saved = locked / 'shot.png'
+            saved.write_bytes(png(b'ORIG'))
+            wl_data = root / 'wl-copy.png'
+            self._make_stub(stubs, 'wl-copy', f'cat > "{wl_data}"\n')
+            self._satty_stub(stubs, sh_png('EDITED') + ' | sh -c "$copy_cmd"\n')
+            locked.chmod(0o500)
+            try:
+                proc = subprocess.run([str(EDIT_SCRIPT), '--saved', str(saved), '--', str(src)],
+                                      env=env, capture_output=True, text=True)
+            finally:
+                locked.chmod(0o700)
+
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn('could not update', proc.stderr)
+            self.assertEqual(saved.read_bytes(), png(b'ORIG'))
+            self.assertEqual(wl_data.read_bytes(), png(b'EDITED'))
+            recovered = list((home / 'Pictures/Screenshots').glob('Screenshot *.png'))
+            self.assertEqual(len(recovered), 1)
+            self.assertEqual(recovered[0].read_bytes(), png(b'EDITED'))
+            self.assertIn(str(recovered[0]), proc.stderr)
+
+    def test_saved_update_failure_falls_back_to_runtime_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, runtime, stubs, src, env = self._edit_env(root)
+            locked = root / 'locked'
+            locked.mkdir()
+            saved = locked / 'shot.png'
+            saved.write_bytes(png(b'ORIG'))
+            (home / 'Pictures').write_text('not a directory')
+            self._make_stub(stubs, 'wl-copy', 'cat >/dev/null\n')
+            self._satty_stub(stubs, sh_png('EDITED') + ' | sh -c "$copy_cmd"\n')
+            locked.chmod(0o500)
+            try:
+                proc = subprocess.run([str(EDIT_SCRIPT), '--saved', str(saved), '--', str(src)],
+                                      env=env, capture_output=True, text=True)
+            finally:
+                locked.chmod(0o700)
+
+            self.assertNotEqual(proc.returncode, 0)
+            recovered = list(runtime.glob('oninix-shot-recovery.*.png'))
+            self.assertEqual(len(recovered), 1)
+            self.assertEqual(recovered[0].read_bytes(), png(b'EDITED'))
+            self.assertIn(str(recovered[0]), proc.stderr)
+
+    def test_save_only_failure_reports_and_exits_nonzero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home, runtime, stubs, src, env = self._edit_env(root)
+            (home / 'Pictures').write_text('not a directory')
+            proc = subprocess.run([str(EDIT_SCRIPT), '--save-only', '--', str(src)],
+                                  env=env, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn('could not save screenshot', proc.stderr)
+            self.assertEqual(proc.stdout, '')
 
     def test_copy_command_works_with_spaces_in_runtime_dir(self):
         with tempfile.TemporaryDirectory() as tmp:

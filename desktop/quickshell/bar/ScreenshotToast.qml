@@ -176,10 +176,35 @@ PanelWindow {
                 saveProc.finish()
             }
         }
+        onRunningChanged: {
+            if (running) return
+            const token = saveProc.shotToken
+            Qt.callLater(() => {
+                if (token !== saveProc.shotToken || saveProc.running || !saveProc.pending || saveProc.exited) return
+                saveProc.abandon()
+            })
+        }
         onExited: (code) => {
             saveProc.exitCode = code
             saveProc.exited = true
             saveProc.finish()
+        }
+        function abandon() {
+            pending = false
+            streamDone = false
+            const failedPath = saveProc.sourcePath
+            const failedToken = saveProc.shotToken
+            saveProc.sourcePath = ""
+            saveProc.savedOutput = ""
+            if (failedToken === root.shotSerial && root.active) {
+                root.saveFailed = true
+                if (root.showing && !cardHover.hovered) {
+                    root.remainingMs = Logic.resumeDuration(root.remainingMs)
+                }
+            }
+            if (failedPath.length > 0 && failedPath !== root.shotPath) {
+                root.removePreview(failedPath)
+            }
         }
         function finish() {
             if (!exited || !streamDone) return
@@ -362,7 +387,7 @@ PanelWindow {
                         implicitHeight: Shared.DesktopStyle.px(24)
                         radius: Shared.DesktopStyle.radiusSmall
                         color: saveMouse.containsMouse ? Colors.controlHoverOnCard : Colors.controlFill
-                        opacity: saveProc.running ? Shared.DesktopStyle.disabledOpacity : 1
+                        opacity: root.saving ? Shared.DesktopStyle.disabledOpacity : 1
 
                         Text {
                             anchors.centerIn: parent
@@ -376,7 +401,7 @@ PanelWindow {
                             id: saveMouse
                             anchors.fill: parent
                             hoverEnabled: true
-                            enabled: !saveProc.running
+                            enabled: !root.saving
                             cursorShape: Qt.PointingHandCursor
                             onClicked: root.saveNow()
                         }

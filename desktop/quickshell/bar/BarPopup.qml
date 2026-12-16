@@ -67,9 +67,14 @@ PanelWindow {
     readonly property int barDistance: barClearance + Shared.DesktopStyle.px(6)
     readonly property int viewTop: sideEdge ? PanelStyle.topChromeHeight + cardGap : above ? cardGap : barDistance
     readonly property int viewBottom: screenHeight - (above && !sideEdge ? barDistance : cardGap)
+    readonly property real barLeftX: barWindow
+        ? (!barWindow.anchors.left && barWindow.anchors.right
+            ? screenWidth - barWindow.width - (barWindow.margins?.right ?? 0)
+            : (barWindow.margins?.left ?? 0))
+        : 0
     readonly property int targetLeft: sideEdge === "left" ? sideOffset
         : sideEdge === "right" ? screenWidth - sideOffset - fittedWidth
-        : Math.round(Dock.cardLeft((barWindow?.margins.left ?? 0) + anchorX, fittedWidth,
+        : Math.round(Dock.cardLeft(barLeftX + anchorX, fittedWidth,
             screenWidth, cardGap + leftInset, cardGap + rightInset))
     property var fromRect: null
     readonly property int viewLeft: Math.floor(fromRect ? Math.min(targetLeft, fromRect.x) : targetLeft)
@@ -110,7 +115,7 @@ PanelWindow {
     readonly property real targetTop: sideEdge ? Dock.sidePopupTop(anchorY, drawnHeight, screenHeight, viewTop, cardGap)
         : above ? viewBottom - drawnHeight : viewTop
     readonly property real growX: sideEdge ? (sideEdge === "left" ? 0 : body.width)
-        : Math.max(0, Math.min(body.width, (barWindow?.margins.left ?? 0) + anchorX - viewLeft - body.x))
+        : Math.max(0, Math.min(body.width, barLeftX + anchorX - viewLeft - body.x))
     readonly property real growY: sideEdge ? Math.max(0, Math.min(body.height, anchorY - viewTop - body.y))
         : above ? body.height : 0
     readonly property rect drawnRect: Qt.rect(viewLeft + body.x + growX * (1 - grow.xScale),

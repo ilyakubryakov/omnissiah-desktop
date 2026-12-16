@@ -64,11 +64,12 @@ PanelWindow {
     readonly property bool sideBar: edge === "left" || edge === "right"
     readonly property int clearance: barWindow ? barWindow.popupClearance : Shared.DesktopStyle.px(212)
     readonly property int screenWidth: screen ? screen.width : Shared.DesktopStyle.px(1920)
-    readonly property int availableWidth: Math.max(Shared.DesktopStyle.px(160),
+    readonly property int availableWidth: Math.max(1,
         screenWidth - (sideBar ? clearance : 0) - 2 * Shared.DesktopStyle.space1)
+    readonly property bool stackSubmenu: availableWidth < Shared.DesktopStyle.px(248) + Shared.DesktopStyle.px(120)
     readonly property int primaryWidth: Math.min(Shared.DesktopStyle.px(248), availableWidth)
-    readonly property int submenuWidth: Math.max(Shared.DesktopStyle.px(120),
-        Math.min(Shared.DesktopStyle.px(272), availableWidth - primaryWidth))
+    readonly property int submenuWidth: stackSubmenu ? primaryWidth
+        : Math.min(Shared.DesktopStyle.px(272), availableWidth - primaryWidth)
     readonly property bool isLight: Colors.luminance(Colors.background) > 0.5
     readonly property bool beveled: ShellLayout.beosSurface === "bevel"
     readonly property color bevelDark: isLight
@@ -206,9 +207,10 @@ PanelWindow {
     readonly property int maxMenuHeight: Math.max(Shared.DesktopStyle.px(320), (screen ? screen.height : 1080) - clearance - Shared.DesktopStyle.px(24))
     readonly property int searchContentHeight: Shared.DesktopStyle.px(44) + (searchResults.length > 0 ? searchResults.length * Shared.DesktopStyle.px(28) : Shared.DesktopStyle.px(32))
     readonly property int primaryHeight: Math.min(maxMenuHeight, query.trim() !== "" ? Math.max(Shared.DesktopStyle.px(120), Math.min(Shared.DesktopStyle.px(460), searchContentHeight)) : (primaryCol.implicitHeight + Shared.DesktopStyle.px(12)))
-    readonly property int submenuHeight: hasSubmenu ? Math.min(maxMenuHeight, Math.max(Shared.DesktopStyle.px(96), subCol.implicitHeight + Shared.DesktopStyle.px(12))) : 0
-    readonly property int submenuTopOffset: hasSubmenu ? Math.max(0, Math.min(Math.max(0, maxMenuHeight - submenuHeight), Math.round(submenuAnchorY))) : 0
-    readonly property int submenuBottomOffset: hasSubmenu ? Math.max(0, Math.min(Math.max(0, maxMenuHeight - submenuHeight), Math.round(primaryHeight - submenuAnchorY - submenuHeight))) : 0
+    readonly property int submenuHeight: hasSubmenu ? Math.min(stackSubmenu ? Math.max(Shared.DesktopStyle.px(96), maxMenuHeight - primaryHeight) : maxMenuHeight,
+        Math.max(Shared.DesktopStyle.px(96), subCol.implicitHeight + Shared.DesktopStyle.px(12))) : 0
+    readonly property int submenuTopOffset: hasSubmenu && !stackSubmenu ? Math.max(0, Math.min(Math.max(0, maxMenuHeight - submenuHeight), Math.round(submenuAnchorY))) : 0
+    readonly property int submenuBottomOffset: hasSubmenu && !stackSubmenu ? Math.max(0, Math.min(Math.max(0, maxMenuHeight - submenuHeight), Math.round(primaryHeight - submenuAnchorY - submenuHeight))) : 0
     anchors {
         top: edge !== "bottom"
         bottom: edge === "bottom"
@@ -221,8 +223,9 @@ PanelWindow {
         right: openLeftOfBar ? (sideBar ? clearance : 0) + Shared.DesktopStyle.space1 : 0
         left: edge === "left" ? clearance + Shared.DesktopStyle.space1 : (openLeftOfBar ? 0 : Shared.DesktopStyle.space1)
     }
-    implicitWidth: Math.min(availableWidth, primaryWidth + (hasSubmenu ? submenuWidth : 0))
-    implicitHeight: hasSubmenu ? Math.min(maxMenuHeight, Math.max(primaryHeight, edge === "bottom" ? (submenuHeight + submenuBottomOffset) : (submenuTopOffset + submenuHeight))) : primaryHeight
+    implicitWidth: Math.min(availableWidth, primaryWidth + (hasSubmenu && !stackSubmenu ? submenuWidth : 0))
+    implicitHeight: hasSubmenu && stackSubmenu ? Math.min(maxMenuHeight, primaryHeight + submenuHeight)
+        : hasSubmenu ? Math.min(maxMenuHeight, Math.max(primaryHeight, edge === "bottom" ? (submenuHeight + submenuBottomOffset) : (submenuTopOffset + submenuHeight))) : primaryHeight
 
     Variants {
         model: root.opened && !(root.barWindow && root.barWindow.fullscreen) && !Shared.StationMode.gaming
@@ -258,10 +261,12 @@ PanelWindow {
         onClicked: root.close()
     }
 
-    RowLayout {
+    GridLayout {
         id: menuRowWrap
         anchors.fill: parent
-        spacing: -1
+        columns: root.stackSubmenu ? 1 : 2
+        columnSpacing: -1
+        rowSpacing: -1
         layoutDirection: root.openLeftOfBar ? Qt.RightToLeft : Qt.LeftToRight
 
         Rectangle {

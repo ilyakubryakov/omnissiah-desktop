@@ -179,6 +179,36 @@ class NoctaliaAdditionsTest(unittest.TestCase):
                 picker.purge_stale_dirs()
                 self.assertFalse(own.exists())
 
+    def test_color_picker_symlink_before_dotdot_uses_one_validated_path(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as rt, tempfile.TemporaryDirectory() as outside:
+            with patch.dict(os.environ, {'XDG_RUNTIME_DIR': rt}):
+                (Path(outside) / 'sub').mkdir()
+                victim = Path(outside) / 'oninix-color-picker-x'
+                victim.mkdir()
+                (victim / 'file').write_text('keep')
+                decoy = Path(rt) / 'oninix-color-picker-x'
+                decoy.mkdir()
+                hop = Path(rt) / 'hop'
+                hop.symlink_to(Path(outside) / 'sub', target_is_directory=True)
+                target = f'{hop}/../oninix-color-picker-x'
+                self.assertFalse(picker.is_valid_capture_dir(target))
+                self.assertFalse(picker.safe_cleanup_dir(target))
+                self.assertTrue((victim / 'file').exists())
+                self.assertTrue(decoy.exists())
+
+                (Path(rt) / 'inner').mkdir()
+                inner_hop = Path(rt) / 'inner-hop'
+                inner_hop.symlink_to(Path(rt) / 'inner', target_is_directory=True)
+                inside = f'{inner_hop}/../oninix-color-picker-x'
+                self.assertEqual(picker.validated_capture_dir(inside), Path(os.path.realpath(rt)) / 'oninix-color-picker-x')
+                Image.new('RGB', (2, 2), (1, 2, 3)).save(decoy / 'DP-1.png')
+                self.assertEqual(picker.sample_pixel_file(inside, 'DP-1', 0, 0), '#010203')
+                self.assertTrue(picker.safe_cleanup_dir(inside))
+                self.assertFalse(decoy.exists())
+                self.assertTrue((victim / 'file').exists())
+                self.assertFalse(picker.is_valid_capture_dir(f'{rt}/oninix-color-picker-x/..'))
+
     def test_color_picker_runtime_dir_fallback(self):
         env = {k: v for k, v in os.environ.items() if k != 'XDG_RUNTIME_DIR'}
         with patch.dict(os.environ, env, clear=True):

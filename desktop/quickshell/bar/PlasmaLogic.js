@@ -310,3 +310,47 @@ function pagerWindows(clients, wsId, monX, monY, monW, monH, tileW, tileH) {
     }
     return out
 }
+
+var USER_DIR_PLACES = [
+    { key: "DOCUMENTS", title: "Documents", fallback: "Documents", glyph: "\u{F0219}" },
+    { key: "DOWNLOAD", title: "Downloads", fallback: "Downloads", glyph: "\u{F01DA}" },
+    { key: "PICTURES", title: "Pictures", fallback: "Pictures", glyph: "\u{F02E9}" },
+    { key: "MUSIC", title: "Music", fallback: "Music", glyph: "\u{F075A}" },
+    { key: "VIDEOS", title: "Videos", fallback: "Videos", glyph: "\u{F0567}" }
+];
+
+function expandUserDir(value, home) {
+    var raw = String(value || "").trim();
+    if (raw.length >= 2 && raw.charAt(0) === '"' && raw.charAt(raw.length - 1) === '"')
+        raw = raw.slice(1, -1).replace(/\\(["\\$`])/g, "$1");
+    if (raw === "$HOME") raw = home;
+    else if (raw.indexOf("$HOME/") === 0) raw = home + raw.slice(5);
+    else if (raw.charAt(0) !== "/") return "";
+    while (raw.length > 1 && raw.charAt(raw.length - 1) === "/") raw = raw.slice(0, -1);
+    return raw;
+}
+
+function parseUserDirs(text, home) {
+    var dirs = {};
+    var lines = String(text || "").split("\n");
+    for (var i = 0; i < lines.length; i++) {
+        var match = /^\s*XDG_([A-Z]+)_DIR\s*=\s*(.*)$/.exec(lines[i]);
+        if (!match) continue;
+        var path = expandUserDir(match[2], home);
+        if (path) dirs[match[1]] = path;
+    }
+    return dirs;
+}
+
+function userDirPlaces(home, fileText, env) {
+    var fromFile = parseUserDirs(fileText, home);
+    var result = [];
+    for (var i = 0; i < USER_DIR_PLACES.length; i++) {
+        var place = USER_DIR_PLACES[i];
+        var fromEnv = env ? expandUserDir(env["XDG_" + place.key + "_DIR"], home) : "";
+        var path = fromEnv || fromFile[place.key] || (home + "/" + place.fallback);
+        if (path === home) continue;
+        result.push({ title: place.title, subtitle: path, glyph: place.glyph, path: path });
+    }
+    return result;
+}

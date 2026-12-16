@@ -3,10 +3,12 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Hyprland
 import "../shared" as Shared
 import "DockLogic.js" as Dock
+import "PlasmaLogic.js" as Plasma
 
 PanelWindow {
     id: root
@@ -86,15 +88,28 @@ PanelWindow {
         { title: "Agents Settings", subtitle: "Budgets, defaults & local models", glyph: "\u{F0674}", action: () => root.openPanel("agents") }
     ]
 
+    readonly property string userDirsPath: (Quickshell.env("XDG_CONFIG_HOME") || homeDir + "/.config") + "/user-dirs.dirs"
+    property string userDirsText: ""
+    FileView {
+        path: root.userDirsPath
+        printErrors: false
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: root.userDirsText = text()
+        onLoadFailed: root.userDirsText = ""
+    }
+    readonly property var userDirEnv: ({
+        XDG_DOCUMENTS_DIR: Quickshell.env("XDG_DOCUMENTS_DIR") || "",
+        XDG_DOWNLOAD_DIR: Quickshell.env("XDG_DOWNLOAD_DIR") || "",
+        XDG_PICTURES_DIR: Quickshell.env("XDG_PICTURES_DIR") || "",
+        XDG_MUSIC_DIR: Quickshell.env("XDG_MUSIC_DIR") || "",
+        XDG_VIDEOS_DIR: Quickshell.env("XDG_VIDEOS_DIR") || ""
+    })
+
     readonly property var placeActions: [
         { title: "Files", glyph: "\u{F024B}", cmd: ["oninix-app", "luciole"] },
-        { title: "Home", subtitle: root.homeDir, glyph: "\u{F02DC}", path: root.homeDir },
-        { title: "Documents", subtitle: root.homeDir + "/Documents", glyph: "\u{F0219}", path: root.homeDir + "/Documents" },
-        { title: "Downloads", subtitle: root.homeDir + "/Downloads", glyph: "\u{F01DA}", path: root.homeDir + "/Downloads" },
-        { title: "Pictures", subtitle: root.homeDir + "/Pictures", glyph: "\u{F02E9}", path: root.homeDir + "/Pictures" },
-        { title: "Music", subtitle: root.homeDir + "/Music", glyph: "\u{F075A}", path: root.homeDir + "/Music" },
-        { title: "Videos", subtitle: root.homeDir + "/Videos", glyph: "\u{F0567}", path: root.homeDir + "/Videos" }
-    ]
+        { title: "Home", subtitle: root.homeDir, glyph: "\u{F02DC}", path: root.homeDir }
+    ].concat(Plasma.userDirPlaces(root.homeDir, root.userDirsText, root.userDirEnv))
 
     readonly property var allEntries: {
         const list = Object.values(AppIcons.apps || {})
@@ -180,7 +195,7 @@ PanelWindow {
     readonly property int screenWidth: screen ? screen.width : Shared.DesktopStyle.px(1920)
     readonly property int screenHeight: screen ? screen.height : Shared.DesktopStyle.px(1080)
     readonly property int sideReserve: edge === "left" ? clearance + Shared.DesktopStyle.space2 : Shared.DesktopStyle.space3
-    implicitWidth: Math.max(Shared.DesktopStyle.px(280), Math.min(Shared.DesktopStyle.px(640), screenWidth - sideReserve - Shared.DesktopStyle.space3))
+    implicitWidth: Math.min(Shared.DesktopStyle.px(640), Math.max(1, screenWidth - sideReserve - Shared.DesktopStyle.space3))
     implicitHeight: Math.max(Shared.DesktopStyle.px(280), Math.min(Shared.DesktopStyle.px(540),
         screenHeight - (edge === "top" || edge === "bottom" ? clearance + Shared.DesktopStyle.space2 : 0) - 2 * Shared.DesktopStyle.space3))
 
@@ -312,7 +327,7 @@ PanelWindow {
 
                 Rectangle {
                     visible: root.query.trim() === ""
-                    Layout.preferredWidth: Shared.DesktopStyle.px(176)
+                    Layout.preferredWidth: Math.min(Shared.DesktopStyle.px(176), Math.floor(root.implicitWidth / 2))
                     Layout.fillHeight: true
                     color: Qt.alpha(Colors.surfaceRaised, 0.55)
 

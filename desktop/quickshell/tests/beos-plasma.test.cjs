@@ -712,7 +712,6 @@ const dock = loadLib('DockLogic.js');
     assert.match(beosSrc, /id:\s*hLaunchpadBtn[\s\S]*?text:\s*"\\u\{F003B\}"[\s\S]*?deskbarWindow\.openPanel\("launchpad"\)/, 'BeosDeskbar horizontal/mini bar includes Launchpad grid button');
 }
 
-
 {
     const appearancePy = fs.readFileSync(path.join(repoRoot, 'lib/oninix_desktop/appearance.py'), 'utf8');
     const pyMatch = appearancePy.match(/PLASMA_TRAY_ITEMS\s*=\s*\{([^}]*)\}/);
@@ -724,11 +723,12 @@ const dock = loadLib('DockLogic.js');
     assert.deepEqual(pyItems, qmlItems, 'PLASMA_TRAY_ITEMS in appearance.py matches ShellLayout.qml');
     assert.ok(!pyItems.includes('backups'), 'Plasma tray has no backups item');
     assert.doesNotMatch(kickoffSrc, /\/Projects/, 'Kickoff places stay on standard XDG folders');
-    for (const place of ['Home', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos']) {
-        assert.match(kickoffSrc, new RegExp(`title: "${place}"`), `Kickoff places include ${place}`);
+    assert.match(kickoffSrc, /title: "Home"/, 'Kickoff places include Home');
+    const plasmaSrc = readBar('PlasmaLogic.js');
+    for (const place of ['Documents', 'Downloads', 'Pictures', 'Music', 'Videos']) {
+        assert.match(plasmaSrc, new RegExp(`title: "${place}"`), `Kickoff places include ${place}`);
     }
 }
-
 
 {
     const deskbar = readBar('BeosDeskbar.qml');
@@ -745,7 +745,71 @@ const dock = loadLib('DockLogic.js');
     assert.match(menu, /implicitWidth: Math\.min\(availableWidth,/);
     assert.match(menu, /id: primaryPane\s*Layout\.preferredWidth: root\.primaryWidth/);
     assert.match(menu, /Layout\.preferredWidth: root\.submenuWidth/);
-    assert.match(kickoffSrc, /implicitWidth: Math\.max\([^\n]*Math\.min\(Shared\.DesktopStyle\.px\(640\), screenWidth - sideReserve/);
+    assert.match(kickoffSrc, /implicitWidth: Math\.min\(Shared\.DesktopStyle\.px\(640\), Math\.max\(1, screenWidth - sideReserve - Shared\.DesktopStyle\.space3\)\)/);
+    assert.doesNotMatch(kickoffSrc, /implicitWidth: Math\.max\(Shared\.DesktopStyle\.px\(280\)/, 'Kickoff never forces a floor wider than the screen');
+    assert.match(kickoffSrc, /Layout\.preferredWidth: Math\.min\(Shared\.DesktopStyle\.px\(176\), Math\.floor\(root\.implicitWidth \/ 2\)\)/);
+    assert.match(menu, /readonly property int availableWidth: Math\.max\(1,/);
+    assert.doesNotMatch(menu, /availableWidth: Math\.max\(Shared\.DesktopStyle\.px\(160\)/);
+    assert.match(menu, /readonly property bool stackSubmenu: availableWidth < Shared\.DesktopStyle\.px\(248\) \+ Shared\.DesktopStyle\.px\(120\)/);
+    assert.match(menu, /submenuWidth: stackSubmenu \? primaryWidth/);
+    assert.match(menu, /GridLayout \{\s*id: menuRowWrap[\s\S]*?columns: root\.stackSubmenu \? 1 : 2/);
+    const menuWidths = (screenWidth, clearance) => {
+        const availableWidth = Math.max(1, screenWidth - clearance - 2 * 4);
+        const stack = availableWidth < 248 + 120;
+        const primaryWidth = Math.min(248, availableWidth);
+        const submenuWidth = stack ? primaryWidth : Math.min(272, availableWidth - primaryWidth);
+        return { availableWidth, stack, total: Math.min(availableWidth, primaryWidth + (stack ? 0 : submenuWidth)) };
+    };
+    for (const [w, c] of [[320, 212], [400, 212], [360, 0], [1920, 212]]) {
+        const m = menuWidths(w, c);
+        assert.ok(m.total <= m.availableWidth && m.total + c <= w, `BeosMenu fits ${w}px with ${c}px bar`);
+    }
+    assert.equal(menuWidths(400, 0).stack, false);
+    assert.equal(menuWidths(360, 0).stack, true);
+    assert.equal(menuWidths(1920, 212).stack, false);
+    assert.match(kickoffSrc, /Plasma\.userDirPlaces\(root\.homeDir, root\.userDirsText, root\.userDirEnv\)/);
+    assert.match(kickoffSrc, /FileView \{\s*path: root\.userDirsPath/);
+    const userDirs = [
+        'XDG_DESKTOP_DIR="$HOME/Desktop"',
+        '# comment',
+        'XDG_DOCUMENTS_DIR="$HOME/Dokumente"',
+        'XDG_DOWNLOAD_DIR="/data/dl/"',
+        'XDG_MUSIC_DIR="$HOME"',
+        'XDG_VIDEOS_DIR="relative/bad"',
+    ].join('\n');
+    const places = plain(plasma.userDirPlaces('/home/u', userDirs, { XDG_PICTURES_DIR: '$HOME/Bilder', XDG_DOCUMENTS_DIR: '' }));
+    assert.deepEqual(places.map(p => [p.title, p.path]), [
+        ['Documents', '/home/u/Dokumente'],
+        ['Downloads', '/data/dl'],
+        ['Pictures', '/home/u/Bilder'],
+        ['Videos', '/home/u/Videos'],
+    ], 'Kickoff places follow user-dirs.dirs and env, skip dirs disabled as $HOME, fall back to defaults');
+    assert.deepEqual(plain(plasma.userDirPlaces('/home/u', '', {})).map(p => p.path),
+        ['/home/u/Documents', '/home/u/Downloads', '/home/u/Pictures', '/home/u/Music', '/home/u/Videos']);
+    const barLeftMatch = barPopup.match(/readonly property real barLeftX: ([\s\S]*?)\n    readonly property/);
+    assert.ok(barLeftMatch, 'BarPopup defines barLeftX');
+    assert.match(barPopup, /Dock\.cardLeft\(barLeftX \+ anchorX,/);
+    assert.match(barPopup, /Math\.min\(body\.width, barLeftX \+ anchorX - viewLeft - body\.x\)/);
+    assert.doesNotMatch(barPopup, /barWindow\?\.margins\.left \?\? 0\) \+ anchorX/);
+    const dock = loadLib('DockLogic.js');
+    const barLeftX = new Function('barWindow', 'screenWidth', `return ${barLeftMatch[1]}`);
+    const screenWidth = 2560;
+    const miniGeom = beos.deskbarGeometry('mini', 'right', 212, 'auto', 1440, px2);
+    const anchorsFor = edge => ({ top: true, bottom: true, left: !beos.isVertical(edge) || edge === 'left', right: !beos.isVertical(edge) || edge === 'right' });
+    const popupLeft = (edge, anchorX) => {
+        const win = { anchors: anchorsFor(edge), width: miniGeom.width, margins: { left: 0, right: 0 } };
+        const center = barLeftX(win, screenWidth) + anchorX;
+        return Math.round(dock.cardLeft(center, 360, screenWidth, 8, 8));
+    };
+    assert.match(deskbar, /left: !vertical \|\| edge === "left"\n\s*right: !vertical \|\| edge === "right"/);
+    assert.equal(beos.popupEdge('mini', 'right'), 'top', 'mini on right uses a top popup edge, so BarPopup positions horizontally');
+    const rightX = popupLeft('right', 40);
+    assert.ok(rightX > screenWidth / 2, `mini on right opens BarPopup near the right edge (x=${rightX})`);
+    assert.equal(rightX, screenWidth - miniGeom.width + 40 - 180);
+    assert.equal(popupLeft('left', 40), 8, 'mini on left still opens near the left edge');
+    assert.equal(barLeftX({ anchors: { left: true, right: true }, width: screenWidth, margins: { left: 12, right: 12 } }, screenWidth), 12);
+    assert.equal(barLeftX({ anchors: { left: false, right: true }, width: 300, margins: { right: 10 } }, screenWidth), screenWidth - 310);
+    assert.equal(barLeftX(null, screenWidth), 0);
 }
 
 console.log('beos-plasma: all 9 sections passed');

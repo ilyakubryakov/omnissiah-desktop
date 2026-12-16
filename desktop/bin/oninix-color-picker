@@ -29,27 +29,35 @@ def runtime_dir():
         pass
     return Path(tempfile.gettempdir())
 
-def owned_real_dir(path):
+CAPTURE_PREFIX = 'oninix-color-picker-'
+
+def validated_capture_dir(target):
+    raw = os.fspath(target).rstrip('/')
+    parent, name = os.path.split(raw)
+    if not name.startswith(CAPTURE_PREFIX) or '/' in name:
+        return None
     try:
-        info = os.lstat(path)
+        base = os.path.realpath(runtime_dir())
+        real_parent = os.path.realpath(parent or '.')
+        if real_parent != base:
+            return None
+        final = Path(real_parent) / name
+        info = os.lstat(final)
     except OSError:
-        return False
-    return stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+        return None
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        return None
+    return final
 
 def is_valid_capture_dir(target):
-    try:
-        base = runtime_dir().resolve()
-        path = Path(os.path.abspath(target))
-        return (path.parent.resolve() == base and path.name.startswith('oninix-color-picker-')
-                and owned_real_dir(path))
-    except OSError:
-        return False
+    return validated_capture_dir(target) is not None
 
 def safe_cleanup_dir(target):
-    if is_valid_capture_dir(target):
-        shutil.rmtree(Path(target).resolve(), ignore_errors=True)
-        return True
-    return False
+    path = validated_capture_dir(target)
+    if path is None:
+        return False
+    shutil.rmtree(path, ignore_errors=True)
+    return True
 
 def purge_stale_dirs():
     base = runtime_dir()
@@ -87,9 +95,10 @@ def parse_sample_line(line):
 def sample_pixel_file(workdir, mon_name, x, y):
     from PIL import Image
 
-    if not is_valid_capture_dir(workdir) or not MON_RE.fullmatch(mon_name):
+    path = validated_capture_dir(workdir)
+    if path is None or not MON_RE.fullmatch(mon_name):
         return ''
-    png = Path(workdir).resolve() / f'{mon_name}.png'
+    png = path / f'{mon_name}.png'
     if not png.is_file():
         return ''
     with Image.open(png) as opened:
@@ -111,7 +120,7 @@ def capture():
 
     base = runtime_dir()
     base.mkdir(parents=True, exist_ok=True)
-    workdir = Path(tempfile.mkdtemp(prefix='oninix-color-picker-', dir=base))
+    workdir = Path(tempfile.mkdtemp(prefix=CAPTURE_PREFIX, dir=base))
     os.chmod(workdir, 0o700)
 
     def grab(mon):
@@ -150,9 +159,9 @@ def capture():
 def sampler(workdir):
     from PIL import Image
 
-    if not is_valid_capture_dir(workdir):
+    path = validated_capture_dir(workdir)
+    if path is None:
         raise SystemExit('Invalid capture directory')
-    path = Path(workdir).resolve()
     images = {}
     for png in path.glob('*.png'):
         img = Image.open(png).convert('RGB')

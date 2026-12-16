@@ -280,52 +280,106 @@ class PanelRestartAndAiChipTests(unittest.TestCase):
             self.assertEqual(shell.preferences()['aiChip'], {'pinned': ['claude'], 'window': 'long'})
 
 class LayerDbusLinkTest(unittest.TestCase):
-    def run_functions(self, home: Path, action: str):
-        script = (ROOT / 'oninix-install').read_text()
-        functions = ''.join(re.search(rf'^{name}\(\) {{.*?^}}$', script, re.M | re.S)[0] + '\n'
-                            for name in ('log', 'dbus_name', 'link_dbus_services', 'unlink_dbus_services'))
-        prelude = f'dbus_dir={str(home / "dbus")!r}\nsession_dbus={str(home / "profile/dbus")!r}\n'
-        return subprocess.run(['bash', '-c', prelude + functions + action], check=True, capture_output=True, text=True).stdout
+    SERVICES = {
+        'org.freedesktop.FileManager1.service': 'org.freedesktop.FileManager1',
+        'org.freedesktop.impl.portal.desktop.luciole.service': 'org.freedesktop.impl.portal.desktop.luciole',
+    }
 
-    def test_links_only_free_names_and_unlinks_only_own_links(self):
+    def setup_home(self, home: Path) -> Path:
+        session = home / 'state/oninix/layer/profile/share/oninix-layer/dbus-1/services'
+        session.mkdir(parents=True)
+        for file, name in self.SERVICES.items():
+            (session / file).write_text(f'[D-BUS Service]\nName={name}\nExec=/x/luciole\n')
+        stubs = home / 'bin'
+        stubs.mkdir()
+        busctl = stubs / 'busctl'
+        busctl.write_text(f'#!/bin/sh\necho "$*" >> "{home / "busctl.log"}"\n')
+        busctl.chmod(0o755)
+        return session
+
+    def layer_dbus(self, home: Path, action: str):
+        env = dict(os.environ, HOME=str(home), XDG_STATE_HOME=str(home / 'state'),
+                   XDG_DATA_HOME=str(home / 'data'), PATH=f"{home / 'bin'}:{os.environ['PATH']}")
+        env.pop('ONINIX_LAYER_PROFILE', None)
+        return subprocess.run(['sh', str(ROOT / 'nix/layer/oninix-layer-dbus'), action], env=env,
+                              check=True, capture_output=True, text=True)
+
+    def reloads(self, home: Path) -> int:
+        log = home / 'busctl.log'
+        return len(log.read_text().splitlines()) if log.exists() else 0
+
+    def test_session_registers_on_start_and_removes_only_own_links_on_exit(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
-            session = home / 'profile/dbus'
-            session.mkdir(parents=True)
-            (session / 'org.freedesktop.FileManager1.service').write_text('[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=/x/luciole\n')
-            (session / 'org.freedesktop.impl.portal.desktop.luciole.service').write_text('[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.luciole\nExec=/x/luciole\n')
-            self.run_functions(home, 'link_dbus_services')
-            dbus = home / 'dbus'
-            for name in ('org.freedesktop.FileManager1.service', 'org.freedesktop.impl.portal.desktop.luciole.service'):
+            session = self.setup_home(home)
+            dbus = home / 'data/dbus-1/services'
+            self.layer_dbus(home, 'register')
+            for name in self.SERVICES:
                 self.assertEqual(os.readlink(dbus / name), str(session / name))
-            self.run_functions(home, 'link_dbus_services')
+            self.assertEqual(self.reloads(home), 1)
+            self.assertIn('org.freedesktop.DBus ReloadConfig', (home / 'busctl.log').read_text())
+            self.layer_dbus(home, 'register')
+            self.assertEqual(self.reloads(home), 1)
             unrelated = dbus / 'org.example.Other.service'
             unrelated.write_text('[D-BUS Service]\nName=org.example.Other\n')
             foreign = dbus / 'foreign.service'
             foreign.symlink_to(home / 'elsewhere.service')
-            self.run_functions(home, 'unlink_dbus_services')
+            self.layer_dbus(home, 'unregister')
             self.assertEqual(sorted(p.name for p in dbus.iterdir()), ['foreign.service', 'org.example.Other.service'])
+            self.assertEqual(self.reloads(home), 2)
+            self.layer_dbus(home, 'unregister')
+            self.assertEqual(self.reloads(home), 2)
 
     def test_existing_user_services_are_never_clobbered(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
-            session = home / 'profile/dbus'
-            session.mkdir(parents=True)
-            (session / 'org.freedesktop.FileManager1.service').write_text('[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=/x/luciole\n')
-            (session / 'org.freedesktop.impl.portal.desktop.luciole.service').write_text('[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.luciole\nExec=/x/luciole\n')
-            dbus = home / 'dbus'
-            dbus.mkdir()
+            self.setup_home(home)
+            dbus = home / 'data/dbus-1/services'
+            dbus.mkdir(parents=True)
             own_same_file = dbus / 'org.freedesktop.impl.portal.desktop.luciole.service'
             own_same_file.write_text('user')
             own_same_name = dbus / 'org.kde.dolphin.FileManager1.service'
             own_same_name.write_text('[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=/usr/bin/dolphin\n')
-            out = self.run_functions(home, 'link_dbus_services')
-            self.assertIn('Keeping', out)
+            out = self.layer_dbus(home, 'register')
+            self.assertIn('keeping existing', out.stderr)
             self.assertEqual(own_same_file.read_text(), 'user')
             self.assertFalse((dbus / 'org.freedesktop.FileManager1.service').exists())
-            self.run_functions(home, 'unlink_dbus_services')
+            self.assertEqual(self.reloads(home), 0)
+            self.layer_dbus(home, 'unregister')
             self.assertEqual(own_same_file.read_text(), 'user')
             self.assertTrue(own_same_name.exists())
+
+    def test_stale_store_links_are_replaced_and_cleaned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            session = self.setup_home(home)
+            dbus = home / 'data/dbus-1/services'
+            dbus.mkdir(parents=True)
+            stale = dbus / 'org.freedesktop.FileManager1.service'
+            stale.symlink_to('/nix/store/aaaa-oninix-layer-integration/share/oninix-layer/dbus-1/services/org.freedesktop.FileManager1.service')
+            self.layer_dbus(home, 'register')
+            self.assertEqual(os.readlink(stale), str(session / stale.name))
+
+            script = (ROOT / 'oninix-install').read_text()
+            functions = ''.join(re.search(rf'^{name}\(\) {{.*?^}}$', script, re.M | re.S)[0] + '\n'
+                                for name in ('log', 'unlink_dbus_services'))
+            stale.unlink()
+            stale.symlink_to('/nix/store/bbbb-oninix-layer-integration/share/oninix-layer/dbus-1/services/org.freedesktop.FileManager1.service')
+            prelude = f'dbus_dir={str(dbus)!r}\nsession_dbus={str(session)!r}\n'
+            subprocess.run(['bash', '-c', prelude + functions + 'unlink_dbus_services'], check=True)
+            self.assertEqual(list(dbus.iterdir()), [])
+
+    def test_install_and_compositor_wire_session_scoped_registration(self):
+        install = (ROOT / 'oninix-install').read_text()
+        self.assertNotIn('link_dbus_services\n', install.replace('unlink_dbus_services\n', ''))
+        self.assertNotIn('ln -s -- "$file" "$link"', install)
+        self.assertRegex(install, r'if ! layer_session_active; then\n    unlink_dbus_services')
+        compositor = (ROOT / 'nix/layer/oninix-layer-compositor').read_text()
+        cleanup = re.search(r'^cleanup\(\) \{.*?^\}$', compositor, re.M | re.S)[0]
+        self.assertIn('"$layer_dbus" unregister', cleanup)
+        self.assertLess(compositor.index("HUP INT TERM"), compositor.index('"$layer_dbus" register'))
+        self.assertLess(compositor.index('"$layer_dbus" register'), compositor.index('--config "$config"'))
+        self.assertIn('oninix-layer-dbus', (ROOT / 'nix/layer/package.nix').read_text())
 
     def test_layer_ships_session_scoped_luciole_defaults(self):
         package = (ROOT / 'nix/layer/package.nix').read_text()

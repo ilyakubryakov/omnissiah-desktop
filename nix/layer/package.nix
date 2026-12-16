@@ -157,6 +157,7 @@ let
     cp ${./oninix-layer-compositor} "$out/bin/oninix-layer-compositor"
     cp ${./oninix-layer-ready} "$out/bin/oninix-layer-ready"
     cp ${./oninix-layer-run} "$out/bin/oninix-layer-run"
+    cp ${./oninix-layer-dbus} "$out/bin/oninix-layer-dbus"
     cp ${../../oninix-install} "$out/bin/oninix-install"
     cp ${./environment} "$out/share/oninix-layer/environment"
     ln -s ${idleOverride} "$out/share/oninix-layer/hypridle.conf"

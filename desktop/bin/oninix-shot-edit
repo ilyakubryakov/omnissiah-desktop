@@ -94,9 +94,38 @@ update_saved_file() {
     return 1
 }
 
+report_error() {
+    echo "oninix-shot-edit: $1" >&2
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send -a Screenshot "Screenshot not saved" "$1" >/dev/null 2>&1 || true
+    fi
+}
+
+chrono_escape() {
+    printf '%s' "$1" | sed 's/%/%%/g'
+}
+
+preserve_recovery() {
+    src="$1"
+    if recovered=$(save_shot "$src"); then
+        printf '%s\n' "$recovered"
+        return 0
+    fi
+    recovered=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/oninix-shot-recovery.XXXXXX.png") || return 1
+    if cp -- "$src" "$recovered" && chmod 600 "$recovered"; then
+        printf '%s\n' "$recovered"
+        return 0
+    fi
+    rm -f -- "$recovered"
+    return 1
+}
+
 if [ "$save_only" -eq 1 ]; then
-    save_shot "$input"
-    exit $?
+    if save_shot "$input"; then
+        exit 0
+    fi
+    report_error "could not save screenshot to $shots"
+    exit 1
 fi
 
 runtime="${XDG_RUNTIME_DIR:-/tmp}"
@@ -161,6 +190,18 @@ run_swappy_fallback() {
     return 1
 }
 
+output_dir="$shots"
+output_pattern="$(chrono_escape "$shots")/Screenshot %Y-%m-%d %H.%M.%S.%3f.png"
+case "$saved" in
+    *.png)
+        output_dir=$(dirname -- "$saved")
+        output_pattern=$(chrono_escape "$saved")
+        ;;
+esac
+if ! mkdir -p -- "$output_dir" 2>/dev/null; then
+    echo "oninix-shot-edit: cannot create $output_dir; saving from the editor will fail" >&2
+fi
+
 if command -v satty >/dev/null 2>&1; then
     satty_rc=0
     user_config="${XDG_CONFIG_HOME:-$HOME/.config}/satty/config.toml"
@@ -173,7 +214,7 @@ if command -v satty >/dev/null 2>&1; then
     fi
     ONINIX_SHOT_STAGE_DIR="$stage_dir" ONINIX_SHOT_STAGE_CMD="$stage_cmd" satty "$@" \
         --filename "$stage_dir/input.png" \
-        --output-filename "$stage_dir/saved.png" \
+        --output-filename "$output_pattern" \
         --auto-copy \
         --copy-command 'exec "$ONINIX_SHOT_STAGE_CMD"' \
         --early-exit save \
@@ -182,7 +223,7 @@ if command -v satty >/dev/null 2>&1; then
         --disable-notifications \
         --resize smart || satty_rc=$?
     wait_staged
-    if [ "$satty_rc" -ne 0 ] && [ ! -s "$stage_dir/staged.png" ] && [ ! -s "$stage_dir/saved.png" ]; then
+    if [ "$satty_rc" -ne 0 ] && [ ! -s "$stage_dir/staged.png" ]; then
         if ! run_swappy_fallback; then
             if command -v notify-send >/dev/null 2>&1; then
                 notify-send -a Screenshot "Screenshot editor failed" "Satty exited with status $satty_rc." || true
@@ -195,23 +236,24 @@ elif ! run_swappy_fallback; then
     exit 1
 fi
 
-published=""
-if is_png "$stage_dir/saved.png"; then
-    if [ -n "$saved" ]; then
-        update_saved_file "$stage_dir/saved.png" "$saved" && published="$stage_dir/saved.png"
-    else
-        save_shot "$stage_dir/saved.png" >/dev/null && published="$stage_dir/saved.png"
-    fi
-fi
-
+publish_failed=0
 if is_png "$stage_dir/staged.png" && ! cmp -s "$stage_dir/input.png" "$stage_dir/staged.png"; then
     if [ ! -e "$stage_dir/text-copied" ]; then
         wl-copy --type image/png < "$stage_dir/staged.png" || true
     fi
-    if [ -n "$saved" ] && { [ -z "$published" ] || ! cmp -s "$published" "$stage_dir/staged.png"; }; then
-        update_saved_file "$stage_dir/staged.png" "$saved" || true
+    if [ -n "$saved" ] && ! cmp -s "$saved" "$stage_dir/staged.png"; then
+        if ! update_saved_file "$stage_dir/staged.png" "$saved"; then
+            publish_failed=1
+            if recovered=$(preserve_recovery "$stage_dir/staged.png"); then
+                report_error "could not update $saved; edited copy kept at $recovered"
+            else
+                report_error "could not update $saved and no recovery copy could be written"
+            fi
+        fi
     fi
     if command -v oninix-desktop >/dev/null 2>&1; then
         oninix-desktop shelf-add --copy "$stage_dir/staged.png" >/dev/null 2>&1 || true
     fi
 fi
+
+exit "$publish_failed"

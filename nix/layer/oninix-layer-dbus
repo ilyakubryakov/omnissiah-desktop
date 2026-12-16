@@ -1,0 +1,89 @@
+#!/bin/sh
+set -eu
+profile="${ONINIX_LAYER_PROFILE:-${XDG_STATE_HOME:-$HOME/.local/state}/oninix/layer/profile}"
+session_dbus="$profile/share/oninix-layer/dbus-1/services"
+dbus_dir="${XDG_DATA_HOME:-$HOME/.local/share}/dbus-1/services"
+
+dbus_name() {
+    sed -n 's/^Name=//p' -- "$1" 2>/dev/null | head -n 1
+}
+
+owned_link() {
+    [ -L "$1" ] || return 1
+    case $(readlink -- "$1") in
+        "$session_dbus"/*.service) return 0 ;;
+        /nix/store/*-oninix-layer*/share/oninix-layer/dbus-1/services/*.service) return 0 ;;
+    esac
+    return 1
+}
+
+name_taken() {
+    for other in "$dbus_dir"/*.service; do
+        [ -e "$other" ] || continue
+        [ "$other" != "$2" ] || continue
+        owned_link "$other" && continue
+        if [ "$(dbus_name "$other")" = "$1" ]; then
+            printf '%s\n' "$other"
+            return 0
+        fi
+    done
+    return 1
+}
+
+reload_bus() {
+    if command -v busctl >/dev/null 2>&1 &&
+        busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null 2>&1; then
+        return 0
+    fi
+    if command -v dbus-send >/dev/null 2>&1; then
+        dbus-send --session --type=method_call --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.ReloadConfig >/dev/null 2>&1 || :
+    fi
+}
+
+register() {
+    [ -d "$session_dbus" ] || return 0
+    mkdir -p -- "$dbus_dir"
+    changed=0
+    for file in "$session_dbus"/*.service; do
+        [ -e "$file" ] || continue
+        link="$dbus_dir/${file##*/}"
+        if [ -L "$link" ] && [ "$(readlink -- "$link")" = "$file" ]; then
+            continue
+        fi
+        if owned_link "$link"; then
+            rm -f -- "$link"
+            changed=1
+        elif [ -e "$link" ] || [ -L "$link" ]; then
+            echo "oninix-layer-dbus: keeping existing $link" >&2
+            continue
+        fi
+        name=$(dbus_name "$file")
+        if [ -n "$name" ] && other=$(name_taken "$name" "$link"); then
+            echo "oninix-layer-dbus: keeping existing $other for $name" >&2
+            continue
+        fi
+        ln -s -- "$file" "$link"
+        changed=1
+    done
+    [ "$changed" -eq 0 ] || reload_bus
+}
+
+unregister() {
+    changed=0
+    for link in "$dbus_dir"/*.service; do
+        if owned_link "$link"; then
+            rm -f -- "$link"
+            changed=1
+        fi
+    done
+    [ "$changed" -eq 0 ] || reload_bus
+}
+
+case "${1:-}" in
+    register) register ;;
+    unregister) unregister ;;
+    *)
+        echo "Usage: oninix-layer-dbus register|unregister" >&2
+        exit 2
+        ;;
+esac

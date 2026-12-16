@@ -96,6 +96,17 @@ assert.match(qml, /focusable:\s*false/);
 assert.match(qml, /WlrLayershell\.namespace:\s*"oninix-screenshot-preview"/);
 assert.doesNotMatch(qml, /Behavior\s+on\s+margins\./);
 assert.doesNotMatch(qml, /saveProc\.running\s*=\s*false/);
+assert.match(saveProcBlock, /onRunningChanged:[\s\S]*?Qt\.callLater\([\s\S]*?token !== saveProc\.shotToken[\s\S]*?!saveProc\.pending[\s\S]*?saveProc\.exited[\s\S]*?saveProc\.abandon\(\)/);
+const abandonBlock = saveProcBlock.slice(saveProcBlock.indexOf('function abandon()'), saveProcBlock.indexOf('function finish()'));
+assert.match(abandonBlock, /pending = false/);
+assert.match(abandonBlock, /saveProc\.sourcePath = ""/);
+assert.match(abandonBlock, /saveProc\.savedOutput = ""/);
+assert.match(abandonBlock, /root\.saveFailed = true/);
+assert.match(abandonBlock, /root\.remainingMs = Logic\.resumeDuration\(root\.remainingMs\)/);
+const saveBtnBlock = qml.slice(qml.indexOf('id: saveBtn'), qml.indexOf('onClicked: root.saveNow()'));
+assert.match(saveBtnBlock, /opacity: root\.saving \?/);
+assert.match(saveBtnBlock, /enabled: !root\.saving/);
+assert.doesNotMatch(saveBtnBlock, /saveProc\.running/);
 assert.match(qml, /saveFailed/);
 assert.match(qml, /removePreview/);
 

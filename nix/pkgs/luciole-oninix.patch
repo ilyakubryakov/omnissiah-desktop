@@ -1,5 +1,5 @@
 diff --git a/src/fs/drive_monitor.cpp b/src/fs/drive_monitor.cpp
-index 41f3385..2fc6eb1 100644
+index 41f3385..c4841ba 100644
 --- a/src/fs/drive_monitor.cpp
 +++ b/src/fs/drive_monitor.cpp
 @@ -29,8 +29,29 @@ namespace {
@@ -479,7 +479,7 @@ index 41f3385..2fc6eb1 100644
    if (drive == nullptr || handle == m_state->handles.end() || (!handle->second.systemMount && !handle->second.volume)) {
      done(std::unexpected(FileError{FileErrorKind::Unavailable, i18n::tr("mounts.drive.unavailable")}));
      return;
-@@ -1012,6 +1408,149 @@ struct luciole::DriveMonitor::State::RemoveRequest {
+@@ -1012,6 +1408,145 @@ struct luciole::DriveMonitor::State::RemoveRequest {
  void luciole::DriveMonitor::remove(const std::string& key, std::function<void(DriveRemoveResult)> done) {
    const auto* drive = find(key);
    const auto handle = m_state->handles.find(key);
@@ -545,9 +545,6 @@ index 41f3385..2fc6eb1 100644
 +        const auto* entry = mountedFilesystemAt(input->mountPoint, mounted);
 +        return entry != nullptr && entry->type == "fuse.sshfs";
 +      };
-+      // First try a non-forcing fusermount3 -u BEFORE calling KDE Connect's sftp.unmount():
-+      // KDE Connect kills sshfs before unmounting, which would abort an active write in another process.
-+      // A plain fusermount3 -u fails with EBUSY without harming open files if anything still uses the mount.
 +      if (isSshfsStillMounted()) {
 +        const char* bin = ::access("/run/wrappers/bin/fusermount3", X_OK) == 0 ? "/run/wrappers/bin/fusermount3"
 +                                                                               : "fusermount3";
@@ -593,7 +590,6 @@ index 41f3385..2fc6eb1 100644
 +        }
 +      }
 +      if (isSshfsStillMounted()) {
-+        // Another client re-mounted the device while we were unmounting; do not abort its session.
 +        finish({});
 +        return;
 +      }
@@ -630,7 +626,7 @@ index 41f3385..2fc6eb1 100644
        || handle == m_state->handles.end()
        || !handle->second.mount
 diff --git a/src/fs/location_mount.cpp b/src/fs/location_mount.cpp
-index 5a655cf..5b9e00a 100644
+index 5a655cf..45df931 100644
 --- a/src/fs/location_mount.cpp
 +++ b/src/fs/location_mount.cpp
 @@ -1,10 +1,19 @@
@@ -653,7 +649,7 @@ index 5a655cf..5b9e00a 100644
  #include <utility>
  
  struct luciole::LocationMount::State : std::enable_shared_from_this<State> {
-@@ -254,3 +263,281 @@ void luciole::LocationMount::startFstabMount(
+@@ -254,3 +263,303 @@ void luciole::LocationMount::startFstabMount(
        request
    );
  }
@@ -690,7 +686,9 @@ index 5a655cf..5b9e00a 100644
 +    return g_subprocess_get_if_exited(proc.get()) != FALSE && g_subprocess_get_exit_status(proc.get()) == 0;
 +  }
 +
-+  bool isFuseMountUnresponsive(const std::string& mountPoint) {
++  enum class FuseProbe { Responsive, Dead, TimedOut };
++
++  FuseProbe probeFuseMount(const std::string& mountPoint) {
 +    auto result = std::make_shared<std::promise<int>>();
 +    auto future = result->get_future();
 +    std::thread([result, path = mountPoint] {
@@ -698,29 +696,46 @@ index 5a655cf..5b9e00a 100644
 +      result->set_value(::stat(path.c_str(), &st) == 0 ? 0 : errno);
 +    }).detach();
 +    if (future.wait_for(std::chrono::seconds(3)) != std::future_status::ready) {
-+      return true;
++      return FuseProbe::TimedOut;
 +    }
 +    const int err = future.get();
-+    return err == ENOTCONN || err == EIO || err == ESTALE;
++    return err == ENOTCONN || err == EIO || err == ESTALE ? FuseProbe::Dead : FuseProbe::Responsive;
 +  }
 +
-+  void clearStaleFuseMount(const std::string& mountPoint, bool forceLazy, GCancellable* cancellable) {
++  bool clearStaleFuseMount(const std::string& mountPoint, bool forceLazy, GCancellable* cancellable) {
 +    if (!isSshfsMountedAt(mountPoint)) {
-+      return;
++      return false;
 +    }
 +    const char* bin = ::access("/run/wrappers/bin/fusermount3", X_OK) == 0 ? "/run/wrappers/bin/fusermount3"
 +                                                                           : "fusermount3";
++    const char* const plainArgv[] = {bin, "-u", "--", mountPoint.c_str(), nullptr};
 +    const char* const lazyArgv[] = {bin, "-u", "-z", "--", mountPoint.c_str(), nullptr};
 +    if (forceLazy) {
 +      runSilentHelper(lazyArgv, cancellable);
-+      return;
++      return !isSshfsMountedAt(mountPoint);
 +    }
-+    if (!isFuseMountUnresponsive(mountPoint)) {
-+      return;
++    const auto probe = probeFuseMount(mountPoint);
++    if (probe == FuseProbe::Responsive) {
++      return false;
 +    }
-+    const char* const plainArgv[] = {bin, "-u", "--", mountPoint.c_str(), nullptr};
-+    if (!runSilentHelper(plainArgv, cancellable) && g_cancellable_is_cancelled(cancellable) == FALSE) {
++    if (runSilentHelper(plainArgv, cancellable)) {
++      return !isSshfsMountedAt(mountPoint);
++    }
++    if (probe == FuseProbe::Dead && g_cancellable_is_cancelled(cancellable) == FALSE) {
 +      runSilentHelper(lazyArgv, cancellable);
++    }
++    return !isSshfsMountedAt(mountPoint);
++  }
++
++  void resetKdeConnectMountState(GDBusConnection* bus, const std::string& objectPath, GCancellable* cancellable) {
++    GError* error = nullptr;
++    GVariant* reply = g_dbus_connection_call_sync(
++        bus, "org.kde.kdeconnect", objectPath.c_str(), "org.kde.kdeconnect.device.sftp", "unmount", nullptr, nullptr,
++        G_DBUS_CALL_FLAGS_NONE, 5000, cancellable, &error
++    );
++    const luciole::GErrorPtr held(error);
++    if (reply != nullptr) {
++      g_variant_unref(reply);
 +    }
 +  }
 +
@@ -773,7 +788,7 @@ index 5a655cf..5b9e00a 100644
 +    }
 +    return std::string(text);
 +  }
-+} // namespace
++}
 +
 +void luciole::LocationMount::startKdeConnectMount(
 +    const std::string& deviceId, const std::string& knownMountPoint,
@@ -848,7 +863,9 @@ index 5a655cf..5b9e00a 100644
 +    if (mp.empty()) {
 +      mp = readKdeConnectStringMethod(bus.get(), input->objectPath, "mountPoint", cancellable);
 +    }
-+    clearStaleFuseMount(mp, false, cancellable);
++    if (clearStaleFuseMount(mp, false, cancellable)) {
++      resetKdeConnectMountState(bus.get(), input->objectPath, cancellable);
++    }
 +    if (g_cancellable_is_cancelled(cancellable) != FALSE) {
 +      finishWith(std::unexpected(FileError{FileErrorKind::Cancelled, i18n::tr("location.mount.cancelled")}));
 +      return;
@@ -867,8 +884,9 @@ index 5a655cf..5b9e00a 100644
 +      return;
 +    }
 +    if (*mountedNow == false) {
-+      // mountedNow == false: any fuse.sshfs still at mp is a dead mount left behind by a crashed sshfs.
-+      clearStaleFuseMount(mp, true, cancellable);
++      if (clearStaleFuseMount(mp, true, cancellable)) {
++        resetKdeConnectMountState(bus.get(), input->objectPath, cancellable);
++      }
 +      if (isSshfsMountedAt(mp)) {
 +        finishWith(
 +            std::unexpected(FileError{FileErrorKind::Unavailable, "Could not clear stale phone mount at " + mp + "."})
@@ -936,14 +954,13 @@ index 5a655cf..5b9e00a 100644
 +  });
 +}
 diff --git a/src/fs/location_mount.h b/src/fs/location_mount.h
-index fef03ea..ba8616f 100644
+index fef03ea..48a5953 100644
 --- a/src/fs/location_mount.h
 +++ b/src/fs/location_mount.h
-@@ -21,6 +21,11 @@ namespace luciole {
+@@ -21,6 +21,10 @@ namespace luciole {
      void startVolume(GVolume* volume, std::function<void(std::expected<Location, FileError>)> done);
      // Mounts a user-mountable fstab entry at its configured local path.
      void startFstabMount(const Location& target, std::function<void(std::expected<Location, FileError>)> done);
-+    // Mounts a paired, reachable KDE Connect SFTP device over D-Bus and waits for fuse.sshfs.
 +    void startKdeConnectMount(
 +        const std::string& deviceId, const std::string& knownMountPoint,
 +        std::function<void(std::expected<Location, FileError>)> done
