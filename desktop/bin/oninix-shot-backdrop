@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import stat
 import sys
 import tempfile
 
@@ -45,11 +46,18 @@ def make_backdrop(width, height, start_rgb, end_rgb):
     arr = np.clip(np.rint(c0 * (1.0 - t) + c1 * t), 0, 255).astype(np.uint8)
     return Image.fromarray(arr).convert('RGBA')
 
+def output_mode(src_stat):
+    mode = stat.S_IMODE(src_stat.st_mode) & 0o666
+    if mode & 0o644 != 0o644:
+        return 0o600
+    return mode
+
 def frame_screenshot(src_path, dst_path, palette_path=None):
     from PIL import Image, ImageDraw, ImageFilter
 
     src = Path(src_path)
     dst = Path(dst_path)
+    mode = output_mode(src.stat())
     with Image.open(src) as opened:
         shot = opened.convert('RGBA')
     w, h = shot.size
@@ -92,7 +100,7 @@ def frame_screenshot(src_path, dst_path, palette_path=None):
     try:
         with os.fdopen(fd, 'wb') as stream:
             canvas.save(stream, 'PNG')
-        os.chmod(tmp, 0o644)
+        os.chmod(tmp, mode)
         os.replace(tmp, dst)
     except Exception:
         try:

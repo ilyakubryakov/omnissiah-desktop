@@ -1,3 +1,4 @@
+# theme: oninix
 # theme:out=luciole-colors.toml
 # theme:comment=#
 [colors]

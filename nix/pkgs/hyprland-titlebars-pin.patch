@@ -1,5 +1,5 @@
 diff --git a/barDeco.cpp b/barDeco.cpp
-index 8fcfd85..d2b720b 100644
+index 8fcfd85..267ec71 100644
 --- a/barDeco.cpp
 +++ b/barDeco.cpp
 @@ -34,6 +34,8 @@
@@ -73,7 +73,7 @@ index 8fcfd85..d2b720b 100644
  
      if (m_bDraggingThis) {
        if (m_bTouchEv)
-@@ -294,21 +334,23 @@ std::string COmarchyFloatingHyprBar::topEdgeShapeAt(PHLWINDOW window, const Vect
+@@ -294,7 +334,9 @@ std::string COmarchyFloatingHyprBar::topEdgeShapeAt(PHLWINDOW window, const Vect
      return {};
  
    const double GRAB = window->presentation().borderSize() + *EXTENDGRAB;
@@ -84,8 +84,7 @@ index 8fcfd85..d2b720b 100644
    // The band stops short of the buttons, which sit centered in the bar: a
    // press on the top of a tall one is still a press on the button.
    const double HEIGHT = g_pOmarchyFloatingGlobalState->config.barHeight->value();
-   if (HEIGHT < 1)
-     return {};
+@@ -303,12 +345,12 @@ std::string COmarchyFloatingHyprBar::topEdgeShapeAt(PHLWINDOW window, const Vect
    double       DEPTH  = std::min(INSET, HEIGHT / 4.0);
    for (const auto &button : g_pOmarchyFloatingGlobalState->buttons)
      DEPTH = std::clamp((HEIGHT - button.size) / 2.0, 0.0, DEPTH);
@@ -100,7 +99,7 @@ index 8fcfd85..d2b720b 100644
      return "top_right_corner";
    return "top_side";
  }
-@@ -455,46 +495,83 @@ void COmarchyFloatingHyprBar::keepTitlebarReachable() {
+@@ -455,46 +497,83 @@ void COmarchyFloatingHyprBar::keepTitlebarReachable() {
    LOG(Log::DEBUG, "[hyprbars] Moved {:x} to keep its titlebar reachable", (uintptr_t)window.get());
  }
  
@@ -202,7 +201,7 @@ index 8fcfd85..d2b720b 100644
    const int maxWidth = std::clamp(static_cast<int>(bufferSize.x - paddingTotal), 0, INT_MAX);
  
    if (m_szLastTitle.empty() || maxWidth < 1 || scaledSize < 1) {
-@@ -573,8 +649,9 @@ SP<Render::ITexture> COmarchyFloatingHyprBar::iconTexture(const float scale) {
+@@ -573,8 +652,9 @@ SP<Render::ITexture> COmarchyFloatingHyprBar::iconTexture(const float scale) {
  // out in whole physical pixels: a tenth of the button for the stroke, half of
  // it for the frame.
  static SP<Render::ITexture> drawButtonShape(const std::string &shape, const CHyprColor &color, const float buttonSize, const float scale) {
@@ -214,7 +213,7 @@ index 8fcfd85..d2b720b 100644
      return nullptr;
  
    const int SIZE   = std::max(1, static_cast<int>(std::round(buttonSize * scale)));
-@@ -605,6 +682,35 @@ static SP<Render::ITexture> drawButtonShape(const std::string &shape, const CHyp
+@@ -605,6 +685,35 @@ static SP<Render::ITexture> drawButtonShape(const std::string &shape, const CHyp
      cairo_move_to(CAIRO, TO, FROM);
      cairo_line_to(CAIRO, FROM, TO);
      cairo_stroke(CAIRO);
@@ -250,7 +249,7 @@ index 8fcfd85..d2b720b 100644
    } else {
      cairo_rectangle(CAIRO, ORIGIN + STROKE / 2.0, ORIGIN + STROKE / 2.0, frame - STROKE, frame - STROKE);
      cairo_stroke(CAIRO);
-@@ -623,6 +729,88 @@ static SP<Render::ITexture> drawButtonShape(const std::string &shape, const CHyp
+@@ -623,6 +732,88 @@ static SP<Render::ITexture> drawButtonShape(const std::string &shape, const CHyp
    return TEXTURE;
  }
  
@@ -492,7 +491,7 @@ index 8fcfd85..d2b720b 100644
  
      if (i < 32) {
        bool currentBit = (m_iButtonHoverState & (1u << i)) != 0;
-@@ -803,10 +1001,8 @@ void COmarchyFloatingHyprBar::renderPass(Render::CRenderContext &ctx, PHLMONITOR
+@@ -803,10 +1007,8 @@ void COmarchyFloatingHyprBar::renderPass(Render::CRenderContext &ctx, PHLMONITOR
    const auto ENABLEBLUR = g_pOmarchyFloatingGlobalState->config.barBlur->value();
    const auto INACTIVECOLOR = g_pOmarchyFloatingGlobalState->config.inactiveButtonColor->value();
  
@@ -505,7 +504,7 @@ index 8fcfd85..d2b720b 100644
  
    const auto INACTIVEBAR = g_pOmarchyFloatingGlobalState->config.inactiveBarColor->value();
    const auto baseColor = PWINDOW != Desktop::focusState()->window() && INACTIVEBAR != 0 ? INACTIVEBAR : BARCOLOR;
-@@ -814,6 +1010,10 @@ void COmarchyFloatingHyprBar::renderPass(Render::CRenderContext &ctx, PHLMONITOR
+@@ -814,6 +1016,10 @@ void COmarchyFloatingHyprBar::renderPass(Render::CRenderContext &ctx, PHLMONITOR
    if (DEST_COLOR != m_cRealBarColor->goal())
      *m_cRealBarColor = DEST_COLOR;
  
@@ -516,7 +515,7 @@ index 8fcfd85..d2b720b 100644
    CHyprColor color = m_cRealBarColor->value();
  
    color.a *= a;
-@@ -839,10 +1039,67 @@ void COmarchyFloatingHyprBar::renderPass(Render::CRenderContext &ctx, PHLMONITOR
+@@ -839,10 +1045,68 @@ void COmarchyFloatingHyprBar::renderPass(Render::CRenderContext &ctx, PHLMONITOR
    m_seExtents = {{0, HEIGHT}, {}};
  
    const auto DECOBOX = assignedBoxGlobal();
@@ -527,8 +526,7 @@ index 8fcfd85..d2b720b 100644
 +  const auto BARPADDING = g_pOmarchyFloatingGlobalState->config.barPadding->value();
 +  const auto BARBUTTONPADDING = g_pOmarchyFloatingGlobalState->config.barButtonPadding->value();
 +  const auto FULLBUF = DECOBOX.size() * pMonitor->m_scale;
- 
--  const auto BARBUF = DECOBOX.size() * pMonitor->m_scale;
++
 +  // Resolve icon and title textures before computing Haiku tab width so the tab
 +  // wraps the real rendered title length plus button reserves.
 +  const std::string icon = g_pOmarchyFloatingGlobalState->config.barAppIcon->value() ? omarchyAppIcon(PWINDOW->metadata().appID()) : "";
@@ -541,8 +539,7 @@ index 8fcfd85..d2b720b 100644
 +
 +  const auto INACTIVETEXT = g_pOmarchyFloatingGlobalState->config.inactiveTextColor->value();
 +  const bool titleFocusChanged = INACTIVETEXT != 0 && m_bLastTitleFocus != m_bWindowHasFocus;
- 
--  CBox titleBarBox = {DECOBOX.x - pMonitor->m_position.x, DECOBOX.y - pMonitor->m_position.y, DECOBOX.w,
++
 +  if (ENABLETITLE) {
 +    // The app's name is steadier than a window title, which for a web app is often
 +    // just its domain or the page it is on. Windows no launcher claims keep theirs.
@@ -572,21 +569,24 @@ index 8fcfd85..d2b720b 100644
 +    (void)layoutButtons(BARPADDING, BARBUTTONPADDING, HEIGHT, DECOBOX.w, BUTTONSRIGHT, &leftReserve, &rightReserve);
 +    const double textW = (ENABLETITLE && m_pTextTex && pMonitor->m_scale > 0.0f) ? (m_pTextTex->m_size.x / pMonitor->m_scale) : 0.0;
 +    const double iconW = ICONTEX ? iconSpace() : 0.0;
-+    const double wanted = BARPADDING * 2.0 + leftReserve + rightReserve + textW + iconW + 14.0;
++    const double buttonReserve = g_pOmarchyFloatingGlobalState->config.barTextAlign->value() == "left" ? (leftReserve + rightReserve) : (2.0 * std::max(leftReserve, rightReserve));
++    const double wanted = BARPADDING * 2.0 + buttonReserve + textW + iconW + 14.0;
 +    const double minW = std::min(DECOBOX.w, static_cast<double>(std::max<int>(40, TABMINW)));
 +    tabW = std::clamp(wanted, minW, DECOBOX.w);
 +    m_fCachedTabWidth = tabW;
 +  } else {
 +    m_fCachedTabWidth = 0.0;
 +  }
-+
+ 
+-  const auto BARBUF = DECOBOX.size() * pMonitor->m_scale;
 +  const auto BARBUF = Vector2D{tabW, DECOBOX.h} * pMonitor->m_scale;
-+
+ 
+-  CBox titleBarBox = {DECOBOX.x - pMonitor->m_position.x, DECOBOX.y - pMonitor->m_position.y, DECOBOX.w,
 +  CBox titleBarBox = {DECOBOX.x - pMonitor->m_position.x, DECOBOX.y - pMonitor->m_position.y, tabW,
                        DECOBOX.h + ROUNDING * 3 /* to fill the bottom cuz we can't disable rounding there */};
  
    titleBarBox.translate(PWINDOW->presentation().floatingOffset()).scale(pMonitor->m_scale).round();
-@@ -931,36 +1188,17 @@ void COmarchyFloatingHyprBar::renderPass(Render::CRenderContext &ctx, PHLMONITOR
+@@ -931,36 +1195,17 @@ void COmarchyFloatingHyprBar::renderPass(Render::CRenderContext &ctx, PHLMONITOR
    g_pHyprOpenGL->renderRect(ctx, titleBarBox, color,
                              {.round = static_cast<int>(scaledRounding), .roundingPower = PWINDOW->presentation().roundingPower(), .blur = SHOULDBLUR && !ROUNDING, .blurA = a});
  
@@ -615,11 +615,6 @@ index 8fcfd85..d2b720b 100644
 -    if (!tex || tex->m_texID == 0) {
 -      renderBarTitle(BARBUF, pMonitor->m_scale);
 -      tex = m_pTextTex;
--    }
--    m_pTextTex = tex;
--  } else {
--    m_pTextTex = nullptr;
--    m_titleTexByScale.clear();
 +  if (BARBORDERSIZE > 0 && BARBORDERCOLOR != 0) {
 +    auto bcol = configColor(BARBORDERCOLOR);
 +    bcol.a *= a;
@@ -630,11 +625,15 @@ index 8fcfd85..d2b720b 100644
 +      g_pHyprOpenGL->renderRect(ctx, CBox{titleBarBox.x, titleBarBox.y, titleBarBox.w, bw}, bcol, {});
 +      g_pHyprOpenGL->renderRect(ctx, CBox{titleBarBox.x, titleBarBox.y, bw, bh}, bcol, {});
 +      g_pHyprOpenGL->renderRect(ctx, CBox{titleBarBox.x + titleBarBox.w - bw, titleBarBox.y, bw, bh}, bcol, {});
-+    }
+     }
+-    m_pTextTex = tex;
+-  } else {
+-    m_pTextTex = nullptr;
+-    m_titleTexByScale.clear();
    }
  
    if (ROUNDING) {
-@@ -975,28 +1203,27 @@ void COmarchyFloatingHyprBar::renderPass(Render::CRenderContext &ctx, PHLMONITOR
+@@ -975,28 +1220,27 @@ void COmarchyFloatingHyprBar::renderPass(Render::CRenderContext &ctx, PHLMONITOR
    CBox textBox = {titleBarBox.x, titleBarBox.y, BARBUF.x, BARBUF.y};
    const bool SHOWTITLE = ENABLETITLE && m_pTextTex;
    if (SHOWTITLE || ICONTEX) {
@@ -673,7 +672,7 @@ index 8fcfd85..d2b720b 100644
        if (availableWidth >= scaledIconSize) {
          CBox iconBox = {textBox.x + groupOffset, textBox.y + std::round((BARBUF.y - scaledIconSize) / 2.0), scaledIconSize, scaledIconSize};
          g_pHyprOpenGL->renderTexture(ctx, ICONTEX, iconBox, {.a = a});
-@@ -1044,6 +1268,9 @@ void COmarchyFloatingHyprBar::onConfigReloaded() {
+@@ -1044,6 +1288,9 @@ void COmarchyFloatingHyprBar::onConfigReloaded() {
    m_pTextTex = nullptr;
    m_titleTexByScale.clear();
    m_iconTexByScale.clear();
@@ -683,7 +682,7 @@ index 8fcfd85..d2b720b 100644
  
    g_pDecorationPositioner->repositionDeco(this);
  
-@@ -1127,6 +1354,12 @@ void COmarchyFloatingHyprBar::updateRules() {
+@@ -1127,6 +1374,12 @@ void COmarchyFloatingHyprBar::updateRules() {
    }
    if (prevForcedTitleColor != m_bForcedTitleColor)
      m_bTitleColorChanged = true;
@@ -696,7 +695,7 @@ index 8fcfd85..d2b720b 100644
  }
  
  void COmarchyFloatingHyprBar::damageOnButtonHover() {
-@@ -1144,21 +1377,13 @@ void COmarchyFloatingHyprBar::damageOnButtonHover() {
+@@ -1144,21 +1397,13 @@ void COmarchyFloatingHyprBar::damageOnButtonHover() {
    const auto ALIGNBUTTONS = g_pOmarchyFloatingGlobalState->config.barButtonsAlignment->value();
    const bool BUTTONSRIGHT = ALIGNBUTTONS != "left";
  
@@ -723,7 +722,7 @@ index 8fcfd85..d2b720b 100644
  
    if (hoverState != m_iButtonHoverState) {
 diff --git a/barDeco.hpp b/barDeco.hpp
-index 78d52a1..0d15307 100644
+index 78d52a1..b9fdf85 100644
 --- a/barDeco.hpp
 +++ b/barDeco.hpp
 @@ -77,12 +77,36 @@ private:

@@ -11,7 +11,8 @@ PanelWindow {
     required property Item anchorItem
     required property var barWindow
     property bool triggerHovered: false
-    property bool above: barWindow && barWindow.edge === "bottom"
+    readonly property string barEdge: barWindow ? (barWindow.popupEdge || barWindow.edge || "") : ""
+    property bool above: barEdge === "bottom"
     property int cardWidth: Shared.DesktopStyle.cardDefault
     property bool opened: false
     property bool pinned: false
@@ -49,7 +50,7 @@ PanelWindow {
         anchorY = point.y
         return true
     }
-    readonly property string sideEdge: barWindow && Dock.isVertical(barWindow.edge) ? barWindow.edge : ""
+    readonly property string sideEdge: Dock.isVertical(barEdge) ? barEdge : ""
     readonly property int screenWidth: screen ? screen.width : Shared.DesktopStyle.px(1920)
     readonly property int screenHeight: screen ? screen.height : Shared.DesktopStyle.px(1080)
     readonly property int cardGap: Shared.DesktopStyle.px(8)

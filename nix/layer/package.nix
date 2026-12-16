@@ -142,6 +142,15 @@ let
     [Service]
     ExecCondition=/usr/bin/flock -n %t/oninix-layer-session.lock /usr/bin/true
   '';
+  portalsConf = writeText "hyprland-portals.conf" ''
+    [preferred]
+    default=hyprland;gtk
+    org.freedesktop.impl.portal.FileChooser=luciole;gtk
+  '';
+  mimeDefaults = writeText "hyprland-mimeapps.list" ''
+    [Default Applications]
+    inode/directory=dev.noctalia.luciole.desktop
+  '';
   integration = runCommand "oninix-layer-integration" { } ''
     mkdir -p "$out/bin" "$out/share/oninix-layer/systemd/user"
     cp ${./oninix-layer-session} "$out/bin/oninix-layer-session"
@@ -153,6 +162,13 @@ let
     ln -s ${idleOverride} "$out/share/oninix-layer/hypridle.conf"
     ln -s ${fontConfig} "$out/share/oninix-layer/fonts.conf"
     chmod +x "$out/bin/"*
+    mkdir -p "$out/share/oninix-layer/dbus-1/services" "$out/share/xdg-desktop-portal" "$out/share/applications"
+    cp ${luciole}/share/dbus-1/services/dev.noctalia.luciole.FileManager1.service \
+      "$out/share/oninix-layer/dbus-1/services/org.freedesktop.FileManager1.service"
+    cp ${luciole}/share/dbus-1/services/org.freedesktop.impl.portal.desktop.luciole.service \
+      "$out/share/oninix-layer/dbus-1/services/org.freedesktop.impl.portal.desktop.luciole.service"
+    cp ${portalsConf} "$out/share/xdg-desktop-portal/hyprland-portals.conf"
+    cp ${mimeDefaults} "$out/share/applications/hyprland-mimeapps.list"
     ${lib.concatStringsSep "\n" (lib.mapAttrsToList (file: content:
       "cp ${writeText file content} \"$out/share/oninix-layer/systemd/user/${file}\""
     ) units)}
@@ -163,7 +179,7 @@ buildEnv {
   paths = [ share terminal integration ] ++ (with pkgs; [
     quickshell fuzzel rofi imagemagick wl-clipboard cliphist grim slurp swappy wf-recorder
     hyprpicker (tesseract.override { enableLanguages = [ "eng" "rus" ]; }) zbar
-    brightnessctl playerctl pavucontrol luciole satty papirus-icon-theme cava libcanberra sound-theme-freedesktop
+    brightnessctl playerctl pavucontrol hyprsunset luciole satty papirus-icon-theme cava libcanberra sound-theme-freedesktop
     libnotify glib jq bubblewrap gum nvd pciutils whisper-cpp ffmpeg-headless btop
   ]) ++ lib.optional (pkgs.config.allowUnfree or false) retrosmartIcons ++ extraPackages;
   pathsToLink = [ "/bin" "/share" ];

@@ -177,7 +177,8 @@ function M.setup()
 
     local state_dir = os.getenv("XDG_STATE_HOME") or (os.getenv("HOME") .. "/.local/state")
     if state_dir == "" then state_dir = os.getenv("HOME") .. "/.local/state" end
-    local effects = "classic"
+    local env_effects = os.getenv("ONINIX_HYPR_EFFECTS")
+    local effects = (env_effects == "omarchy" or env_effects == "haiku" or env_effects == "breeze") and env_effects or "classic"
     local desktop_conf = slurp(state_dir .. "/theme/desktop.conf") or ""
     for line in desktop_conf:gmatch("[^\r\n]+") do
         local eff = line:match("^effects=([%w_]+)%s*$")

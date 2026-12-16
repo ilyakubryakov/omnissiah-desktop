@@ -1,7 +1,7 @@
 .pragma library
 
 var REPLICANT_CATALOG = [
-    { id: "workspaces", title: "Workspaces mini-grid", subtitle: "Interactive 4-column miniature desktop grid with live windows and CTX badge" },
+    { id: "workspaces", title: "Workspaces mini-grid", subtitle: "Interactive 4-column miniature desktop grid with live windows" },
     { id: "pulse", title: "Pulse (CPU / RAM / GPU)", subtitle: "Classic BeOS segmented load meters and temperatures" },
     { id: "ai", title: "AI Quotas", subtitle: "Live Antigravity, Claude and Codex subscription bars" },
     { id: "media", title: "Media & Spectrum", subtitle: "Now playing controls and live audio spectrum" },
@@ -17,6 +17,30 @@ function isVertical(edge) {
 
 function clamp(v, lo, hi) {
     return Math.max(lo, Math.min(hi, v))
+}
+
+function popupEdge(mode, edge) {
+    return mode === "mini" && isVertical(edge) ? "top" : edge
+}
+
+function popupClearance(mode, geom) {
+    if (!geom) return 0
+    return mode === "mini" ? geom.height : geom.clearance
+}
+
+function revealRect(mode, edge, geom, winW, winH, depth) {
+    var side = popupEdge(mode, edge)
+    var mini = mode === "mini"
+    var stripW = mini ? Math.min(winW, geom.width) : winW
+    if (isVertical(side)) {
+        return { x: side === "right" ? winW - depth : 0, y: 0, width: depth, height: winH }
+    }
+    return {
+        x: mini && edge === "right" ? Math.max(0, winW - stripW) : 0,
+        y: side === "bottom" ? winH - depth : 0,
+        width: stripW,
+        height: depth
+    }
 }
 
 function deskbarGeometry(mode, edge, widthPx, heightMode, screenH, pxFn) {

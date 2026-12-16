@@ -68,6 +68,46 @@ session_units="$profile/share/oninix-layer/systemd/user"
 dbus_dir="$data_home/dbus-1/services"
 session_dbus="$profile/share/oninix-layer/dbus-1/services"
 (umask 077; mkdir -p -- "$layer")
+
+dbus_name() {
+    sed -n 's/^Name=//p' -- "$1" 2>/dev/null | head -n 1
+}
+
+link_dbus_services() {
+    local file name link other
+    [[ -d $session_dbus ]] || return 0
+    mkdir -p -- "$dbus_dir"
+    for file in "$session_dbus"/*.service; do
+        [[ -e $file ]] || continue
+        link="$dbus_dir/${file##*/}"
+        if [[ -L $link && $(readlink -- "$link") == "$file" ]]; then
+            continue
+        fi
+        if [[ -e $link || -L $link ]]; then
+            log "Keeping the existing D-Bus service $link"
+            continue
+        fi
+        name=$(dbus_name "$file")
+        for other in "$dbus_dir"/*.service; do
+            [[ -e $other && $other != "$link" ]] || continue
+            if [[ -n $name && $(dbus_name "$other") == "$name" ]]; then
+                log "Keeping the existing D-Bus service $other for $name"
+                continue 2
+            fi
+        done
+        ln -s -- "$file" "$link"
+    done
+}
+
+unlink_dbus_services() {
+    local link
+    for link in "$dbus_dir"/*.service; do
+        [[ -L $link ]] || continue
+        case $(readlink -- "$link") in
+            "$session_dbus"/*) rm -- "$link" ;;
+        esac
+    done
+}
 exec 9>"$layer/lock"
 flock 9
 
@@ -160,8 +200,7 @@ if [[ $action == uninstall ]]; then
     for unit in "$unit_dir"/oninix-*; do
         [[ -L $unit && $(readlink -- "$unit") == "$session_units/${unit##*/}" ]] && rm -- "$unit"
     done
-    dbus_link="$dbus_dir/org.freedesktop.Notifications.service"
-    [[ -L $dbus_link && $(readlink -- "$dbus_link") == "$session_dbus/org.freedesktop.Notifications.service" ]] && rm -- "$dbus_link"
+    unlink_dbus_services
     systemctl --user daemon-reload 2>/dev/null || true
     rm -f -- "$profile" "$profile"-[0-9]*-link "$state_home/oninix/spirit/layer-undo.json"
     log 'Removed. Your OniNix settings, Nix installation and system packages are still available.'
@@ -282,6 +321,7 @@ done
 for file in "$session_units"/*; do
     ln -sfn -- "$file" "$unit_dir/${file##*/}"
 done
+link_dbus_services
 systemctl --user daemon-reload 2>/dev/null || true
 log 'Registering OniNix with the display manager'
 register_session "$manage_sddm"

@@ -38,7 +38,11 @@ function validSavedPath(path, homeDir) {
     if (hasUnsafePathChars(path)) return false
     var base = normalizeDir(homeDir)
     if (base.length === 0 || base.charAt(0) !== "/") return false
-    return path.indexOf(base + "/") === 0
+    var prefix = base + "/Pictures/Screenshots/"
+    if (path.indexOf(prefix) !== 0) return false
+    var name = path.slice(prefix.length)
+    if (name.length <= 4 || name.indexOf("/") !== -1 || name.charAt(0) === ".") return false
+    return name.slice(-4).toLowerCase() === ".png"
 }
 
 function pickOutput(requested, focused, main, screenNames) {

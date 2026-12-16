@@ -122,6 +122,7 @@ pkgs.stdenv.mkDerivation {
           bubblewrap
           poppler-utils
           _7zz
+          fuse3
         ])
       }" \
       --suffix GIO_EXTRA_MODULES : "${

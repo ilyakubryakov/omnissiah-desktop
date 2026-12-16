@@ -89,9 +89,11 @@ PanelWindow {
     readonly property var placeActions: [
         { title: "Files", glyph: "\u{F024B}", cmd: ["oninix-app", "luciole"] },
         { title: "Home", subtitle: root.homeDir, glyph: "\u{F02DC}", path: root.homeDir },
-        { title: "Projects", subtitle: root.homeDir + "/Projects", glyph: "\u{F024B}", path: root.homeDir + "/Projects" },
+        { title: "Documents", subtitle: root.homeDir + "/Documents", glyph: "\u{F0219}", path: root.homeDir + "/Documents" },
         { title: "Downloads", subtitle: root.homeDir + "/Downloads", glyph: "\u{F01DA}", path: root.homeDir + "/Downloads" },
-        { title: "Pictures", subtitle: root.homeDir + "/Pictures", glyph: "\u{F02E9}", path: root.homeDir + "/Pictures" }
+        { title: "Pictures", subtitle: root.homeDir + "/Pictures", glyph: "\u{F02E9}", path: root.homeDir + "/Pictures" },
+        { title: "Music", subtitle: root.homeDir + "/Music", glyph: "\u{F075A}", path: root.homeDir + "/Music" },
+        { title: "Videos", subtitle: root.homeDir + "/Videos", glyph: "\u{F0567}", path: root.homeDir + "/Videos" }
     ]
 
     readonly property var allEntries: {
@@ -172,11 +174,15 @@ PanelWindow {
         top: edge === "top" ? clearance + Shared.DesktopStyle.space2 : (edge === "left" ? Shared.DesktopStyle.space3 : 0)
         left: edge === "left" ? clearance + Shared.DesktopStyle.space2
             : (ShellLayout.plasmaWidth === "fit" && barWindow
-                ? Math.max(Shared.DesktopStyle.space3, Math.min(Math.max(Shared.DesktopStyle.space3, (screen ? screen.width : 1920) - implicitWidth - Shared.DesktopStyle.space3), barWindow.kickoffAnchorX))
+                ? Math.max(Shared.DesktopStyle.space3, Math.min(Math.max(Shared.DesktopStyle.space3, root.screenWidth - implicitWidth - Shared.DesktopStyle.space3), barWindow.kickoffAnchorX))
                 : Shared.DesktopStyle.space3)
     }
-    implicitWidth: Shared.DesktopStyle.px(640)
-    implicitHeight: Shared.DesktopStyle.px(540)
+    readonly property int screenWidth: screen ? screen.width : Shared.DesktopStyle.px(1920)
+    readonly property int screenHeight: screen ? screen.height : Shared.DesktopStyle.px(1080)
+    readonly property int sideReserve: edge === "left" ? clearance + Shared.DesktopStyle.space2 : Shared.DesktopStyle.space3
+    implicitWidth: Math.max(Shared.DesktopStyle.px(280), Math.min(Shared.DesktopStyle.px(640), screenWidth - sideReserve - Shared.DesktopStyle.space3))
+    implicitHeight: Math.max(Shared.DesktopStyle.px(280), Math.min(Shared.DesktopStyle.px(540),
+        screenHeight - (edge === "top" || edge === "bottom" ? clearance + Shared.DesktopStyle.space2 : 0) - 2 * Shared.DesktopStyle.space3))
 
     Variants {
         model: root.opened && !(root.barWindow && root.barWindow.fullscreen) && !Shared.StationMode.gaming

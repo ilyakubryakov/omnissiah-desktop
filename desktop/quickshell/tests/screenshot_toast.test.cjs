@@ -42,6 +42,12 @@ assert.equal(validSavedPath('/home/demo/Pictures/Screenshots/Screenshot 2026-12-
 assert.equal(validSavedPath('/home/demo/../etc/passwd', '/home/demo'), false);
 assert.equal(validSavedPath('/tmp/outside.png', '/home/demo'), false);
 assert.equal(validSavedPath('/home/demo2/evil.png', '/home/demo'), false);
+assert.equal(validSavedPath('/home/demo/notes.png', '/home/demo'), false);
+assert.equal(validSavedPath('/home/demo/Pictures/Screenshots/sub/shot.png', '/home/demo'), false);
+assert.equal(validSavedPath('/home/demo/Pictures/Screenshots/../x.png', '/home/demo'), false);
+assert.equal(validSavedPath('/home/demo/Pictures/Screenshots/shot.txt', '/home/demo'), false);
+assert.equal(validSavedPath('/home/demo/Pictures/Screenshots/.png', '/home/demo'), false);
+assert.equal(validSavedPath('/home/demo/Pictures/Screenshots/shot.png', '/home/demo/'), true);
 
 assert.equal(pickOutput('DP-1', 'DP-3', 'DP-3', ['DP-1', 'DP-3']), 'DP-1');
 assert.equal(pickOutput('missing', 'DP-3', 'DP-1', ['DP-1', 'DP-3']), 'DP-3');
@@ -77,7 +83,13 @@ assert.equal(resumeDuration(99999), DEFAULT_DURATION_MS);
 
 const qml = fs.readFileSync(qmlPath, 'utf8');
 const shell = fs.readFileSync(path.join(repo, 'quickshell/shell.qml'), 'utf8');
-assert.match(shell, /target: "screenshotPreview"[\s\S]*?screenshotToast\.showShot\(path, savedPath, output\)/);
+assert.match(shell, /target: "screenshotPreview"[\s\S]*?function show\(path: string, savedPath: string, output: string\): string[\s\S]*?screenshotToast\.showShot\(path, savedPath, output\) \? "ok" : "err"/);
+assert.match(qml, /if \(!Logic\.validPreviewPath\(path, runtimeDir\)\) return false/);
+const saveProcBlock = qml.slice(qml.indexOf('id: saveProc'));
+assert.match(saveProcBlock, /onStreamFinished:[\s\S]*?saveProc\.streamDone = true[\s\S]*?saveProc\.finish\(\)/);
+assert.match(saveProcBlock, /onExited:[\s\S]*?saveProc\.exited = true[\s\S]*?saveProc\.finish\(\)/);
+assert.match(saveProcBlock, /function finish\(\) \{\s*if \(!exited \|\| !streamDone\) return/);
+assert.match(qml, /saveProc\.streamDone = false[\s\S]*?saveProc\.running = true/);
 assert.match(qml, /anchors\s*\{\s*left:\s*true;\s*bottom:\s*true\s*\}/);
 assert.match(qml, /WlrLayershell\.keyboardFocus:\s*WlrKeyboardFocus\.None/);
 assert.match(qml, /focusable:\s*false/);

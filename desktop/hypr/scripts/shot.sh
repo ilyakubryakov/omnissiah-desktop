@@ -48,7 +48,8 @@ else
         ($g | capture("^(?<x>-?[0-9]+),(?<y>-?[0-9]+) (?<w>[0-9]+)x(?<h>[0-9]+)$")) as $r |
         (($r.x | tonumber) + (($r.w | tonumber) / 2)) as $cx |
         (($r.y | tonumber) + (($r.h | tonumber) / 2)) as $cy |
-        .[] | select($cx >= .x and $cx < (.x + .width / .scale) and $cy >= .y and $cy < (.y + .height / .scale)) | .name
+        .[] | (if ((.transform // 0) % 2) == 1 then [.height, .width] else [.width, .height] end) as [$mw, $mh] |
+        select($cx >= .x and $cx < (.x + $mw / .scale) and $cy >= .y and $cy < (.y + $mh / .scale)) | .name
     ' 2>/dev/null | head -n 1 || true)
     [ -n "$reg_out" ] && output="$reg_out"
 fi
@@ -93,10 +94,13 @@ saved=
 if [ "$save" = save ]; then
     saved=$(save_shot "$file") || saved=
 fi
-if oninix-shell ipc call screenshotPreview show "$file" "${saved:-}" "${output:-}" >/dev/null 2>&1; then
-    trap - EXIT INT TERM
-    exit 0
-fi
+reply=$(oninix-shell ipc call screenshotPreview show "$file" "${saved:-}" "${output:-}" 2>/dev/null) || reply=
+case "$reply" in
+    ok|'"ok"')
+        trap - EXIT INT TERM
+        exit 0
+        ;;
+esac
 
 trap - EXIT INT TERM
 (

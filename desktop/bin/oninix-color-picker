@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -15,13 +16,32 @@ MON_RE = re.compile(r'^[A-Za-z0-9._-]+$')
 STALE_SECONDS = 3600
 
 def runtime_dir():
-    return Path(os.environ.get('XDG_RUNTIME_DIR') or tempfile.gettempdir())
+    configured = os.environ.get('XDG_RUNTIME_DIR')
+    if configured:
+        return Path(configured)
+    uid = os.getuid()
+    user_run = Path(f'/run/user/{uid}')
+    try:
+        info = user_run.lstat()
+        if stat.S_ISDIR(info.st_mode) and info.st_uid == uid:
+            return user_run
+    except OSError:
+        pass
+    return Path(tempfile.gettempdir())
+
+def owned_real_dir(path):
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
 
 def is_valid_capture_dir(target):
     try:
         base = runtime_dir().resolve()
-        path = Path(target).resolve()
-        return path.parent == base and path.name.startswith('oninix-color-picker-') and path.is_dir()
+        path = Path(os.path.abspath(target))
+        return (path.parent.resolve() == base and path.name.startswith('oninix-color-picker-')
+                and owned_real_dir(path))
     except OSError:
         return False
 
@@ -37,7 +57,9 @@ def purge_stale_dirs():
     try:
         for entry in base.glob('oninix-color-picker-*'):
             try:
-                if entry.is_dir() and now - entry.stat().st_mtime > STALE_SECONDS:
+                info = entry.lstat()
+                if (stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+                        and now - info.st_mtime > STALE_SECONDS):
                     safe_cleanup_dir(entry)
             except OSError:
                 pass

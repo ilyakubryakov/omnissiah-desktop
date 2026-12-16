@@ -373,6 +373,10 @@ local function run_titlebars(opts)
         end},
         os = setmetatable({ execute = function() end,
             rename = function(from, to) files[to], files[from] = files[from], nil end,
+            getenv = function(key)
+                if opts.env and opts.env[key] ~= nil then return opts.env[key] end
+                return fake_os.getenv(key)
+            end,
         }, { __index = fake_os }),
     }, { __index = _G })
     rules = assert(loadfile(dir .. "rules.lua", "t", test_env))()
@@ -525,6 +529,15 @@ do
         desktop_conf = "other_effects=haiku\n",
     })
     assert(non_eff.bars.BAR_HEIGHT == 30, "anchored effects= ignores substring matches like other_effects=")
+
+    local env_haiku = run_titlebars({ enabled = true, env = { ONINIX_HYPR_EFFECTS = "haiku" } })
+    assert(env_haiku.bars.BAR_HEIGHT == 26, "ONINIX_HYPR_EFFECTS=haiku is the titlebar default without desktop.conf")
+    local env_other_key = run_titlebars({ enabled = true, env = { ONINIX_HYPR_EFFECTS = "haiku" }, desktop_conf = "gap=4\n" })
+    assert(env_other_key.bars.BAR_HEIGHT == 26, "ONINIX_HYPR_EFFECTS=haiku applies when desktop.conf has no effects key")
+    local env_overridden = run_titlebars({ enabled = true, env = { ONINIX_HYPR_EFFECTS = "haiku" }, effects = "classic" })
+    assert(env_overridden.bars.BAR_HEIGHT == 30, "explicit effects= in desktop.conf wins over ONINIX_HYPR_EFFECTS")
+    local env_bogus = run_titlebars({ enabled = true, env = { ONINIX_HYPR_EFFECTS = "bogus" } })
+    assert(env_bogus.bars.BAR_HEIGHT == 30, "unknown ONINIX_HYPR_EFFECTS falls back to classic")
 end
 
 do
@@ -631,4 +644,40 @@ do
     assert(#shadow_configs == 0, "haiku effects keep shadows disabled in set_up_floating()")
     os.execute("rm -rf '" .. hstate .. "'")
 end
+local function floating_shadow_configs(effects_env, conf)
+    local shadow_configs = {}
+    local hstate = os.tmpname()
+    os.remove(hstate)
+    assert(os.execute("mkdir -p '" .. hstate .. "/theme'"))
+    if conf then
+        local df = assert(io.open(hstate .. "/theme/desktop.conf", "w"))
+        df:write(conf)
+        df:close()
+    end
+    local fake_shadow = setmetatable({
+        config = function(cfg)
+            if cfg and cfg.decoration and cfg.decoration.shadow then
+                shadow_configs[#shadow_configs + 1] = cfg.decoration.shadow
+            end
+        end,
+        get_config = function(key)
+            if key == "decoration.shadow.enabled" then return false end
+            return fake.get_config(key)
+        end,
+    }, { __index = fake })
+    local e_os = setmetatable({ getenv = function(k)
+        if k == "XDG_STATE_HOME" then return hstate end
+        if k == "ONINIX_HYPR_EFFECTS" then return effects_env end
+        return os.getenv(k)
+    end }, { __index = os })
+    package.preload["prefs"] = function() return { lines = function() return { { "mode", "floating" } } end } end
+    local e_env = setmetatable({ hl = fake_shadow, os = e_os }, { __index = _G })
+    assert(loadfile(here .. "/../../desktop/hypr/windowmode.lua", "t", e_env))()
+    os.execute("rm -rf '" .. hstate .. "'")
+    return #shadow_configs
+end
+assert(floating_shadow_configs("haiku", nil) == 0, "ONINIX_HYPR_EFFECTS=haiku keeps shadows off without desktop.conf")
+assert(floating_shadow_configs("haiku", "gap=4\n") == 0, "ONINIX_HYPR_EFFECTS=haiku applies when desktop.conf lacks effects=")
+assert(floating_shadow_configs("haiku", "effects=classic\n") > 0, "explicit effects=classic overrides ONINIX_HYPR_EFFECTS")
+assert(floating_shadow_configs(nil, nil) > 0, "classic default enables floating shadows")
 print("windowmode: ok")

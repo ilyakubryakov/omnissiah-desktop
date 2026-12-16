@@ -22,11 +22,23 @@ DESKTOP_DEFAULTS = {'panel_corners': 'flat', 'panel_backgrounds': 'follow', 'win
                     'effects_blur': 'glass', 'effects_dim': 'subtle', 'effects_squircle': 'on',
                     **ui_metrics.preference_defaults()}
 
+EFFECT_PRESETS = {'classic', 'omarchy', 'haiku', 'breeze'}
+
+def default_effects():
+    value = os.environ.get('ONINIX_HYPR_EFFECTS', '')
+    return value if value in EFFECT_PRESETS else 'classic'
+
 def desktop_path():
     return Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state'))) / 'theme/desktop.conf'
 
+def stored_desktop_keys():
+    try:
+        return {line.split('=', 1)[0] for line in desktop_path().read_text().splitlines() if '=' in line}
+    except (OSError, ValueError):
+        return set()
+
 def desktop_preferences():
-    values = DESKTOP_DEFAULTS.copy()
+    values = {**DESKTOP_DEFAULTS, 'effects': default_effects()}
     stored = {}
     try:
         for line in desktop_path().read_text().splitlines():
@@ -52,7 +64,7 @@ def valid_preference(key, value):
         'panel_corners': {'flat', 'soft'}, 'window_corners': {'flat', 'soft'},
         'panel_backgrounds': {'follow', 'own'}, 'motion': {'off', 'subtle', 'smooth'},
         'density': {'compact', 'comfortable'}, 'agent': AGENTS,
-        'effects': {'classic', 'omarchy', 'haiku', 'breeze'},
+        'effects': EFFECT_PRESETS,
         'effects_anim': {'spring', 'subtle', 'off'},
         'effects_border': {'gradient', 'accent', 'thin'},
         'effects_blur': {'glass', 'soft', 'off'},
@@ -73,6 +85,8 @@ def set_desktop_preference(key, value):
         old = path.read_bytes() if path.exists() else None
         prefs = desktop_preferences()
         prefs.pop('agent')
+        if key != 'effects' and 'effects' not in stored_desktop_keys():
+            prefs.pop('effects')
         prefs[key] = value
         if key == 'panel_corners':
             prefs['panel_backgrounds'] = 'follow'
@@ -202,9 +216,13 @@ ICON_TINT_SLOTS = {'mono': 'iconTintRole', 'shadow': 'iconTintShadow', 'highligh
 ICON_TINT_SCOPES = {'launchpad': 'iconTintLaunchpad', 'dock': 'iconTintDock', 'panel': 'iconTintPanel'}
 
 VALID_LAYOUTS = {'classic', 'omarchy', 'beos', 'plasma'}
+
+def default_layout():
+    value = os.environ.get('ONINIX_DESKTOP_STYLE', '')
+    return value if value in VALID_LAYOUTS else 'classic'
 BEOS_REPLICANTS = {'workspaces', 'pulse', 'ai', 'media', 'meeting', 'care', 'weather', 'shelf'}
 PLASMA_TRAY_ITEMS = {'notebook', 'shelf', 'tools', 'controls', 'network', 'volume', 'microphone',
-                     'notifications', 'doctor', 'updates', 'backups', 'resources', 'ai', 'media', 'weather', 'capture'}
+                     'notifications', 'doctor', 'updates', 'resources', 'ai', 'media', 'weather', 'capture'}
 PANEL_ACTIONS = {
     'layout', 'panel-width', 'panel-height', 'panel-radius', 'panel-opacity', 'panel-background',
     'adaptive-panels', 'group-tone', 'group-strength', 'button-mode', 'button-tone', 'button-strength',
@@ -414,8 +432,8 @@ def appearance_action(args):
                 'plasmaVisibility', 'plasmaOpacity', 'plasmaLauncher', 'plasmaTasks', 'plasmaGroupTasks',
                 'plasmaClickActive', 'plasmaMiddleClick', 'plasmaClockLines', 'plasmaPeek', 'plasmaTrayInline',
                 *ICON_TINT_SLOTS.values(), *ICON_TINT_SCOPES.values()}}
-            if config.get('layout') not in VALID_LAYOUTS:
-                config['layout'] = 'classic'
+            if 'layout' in config and config['layout'] not in VALID_LAYOUTS:
+                config['layout'] = default_layout()
             common.save(target, config)
             if kind in {'layout', 'dock-glass-popups', 'beos-tab-double-click', 'beos-tab-middle-click'} and os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
                 try:

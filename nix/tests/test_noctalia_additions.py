@@ -3,6 +3,8 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -148,6 +150,66 @@ class NoctaliaAdditionsTest(unittest.TestCase):
                 self.assertFalse(picker.safe_cleanup_dir(other))
                 self.assertTrue(other.exists())
 
+    def test_color_picker_rejects_symlinked_and_foreign_capture_dirs(self):
+        import time
+        with tempfile.TemporaryDirectory() as rt, tempfile.TemporaryDirectory() as outside:
+            with patch.dict(os.environ, {'XDG_RUNTIME_DIR': rt}):
+                victim = Path(outside) / 'keep'
+                victim.mkdir()
+                (victim / 'file').write_text('x')
+                link = Path(rt) / 'oninix-color-picker-link'
+                link.symlink_to(victim, target_is_directory=True)
+                self.assertFalse(picker.is_valid_capture_dir(link))
+                self.assertFalse(picker.safe_cleanup_dir(link))
+                old = time.time() - picker.STALE_SECONDS - 60
+                os.utime(link, (old, old), follow_symlinks=False)
+                os.utime(victim, (old, old))
+                picker.purge_stale_dirs()
+                self.assertTrue((victim / 'file').exists())
+
+                own = Path(rt) / 'oninix-color-picker-own'
+                own.mkdir()
+                self.assertTrue(picker.is_valid_capture_dir(own))
+                with patch.object(picker.os, 'getuid', return_value=os.getuid() + 1):
+                    self.assertFalse(picker.is_valid_capture_dir(own))
+                    self.assertFalse(picker.safe_cleanup_dir(own))
+                    os.utime(own, (old, old))
+                    picker.purge_stale_dirs()
+                self.assertTrue(own.exists())
+                picker.purge_stale_dirs()
+                self.assertFalse(own.exists())
+
+    def test_color_picker_runtime_dir_fallback(self):
+        env = {k: v for k, v in os.environ.items() if k != 'XDG_RUNTIME_DIR'}
+        with patch.dict(os.environ, env, clear=True):
+            user_run = Path(f'/run/user/{os.getuid()}')
+            try:
+                info = user_run.lstat()
+                usable = info.st_uid == os.getuid() and user_run.is_dir() and not user_run.is_symlink()
+            except OSError:
+                usable = False
+            self.assertEqual(picker.runtime_dir(), user_run if usable else Path(tempfile.gettempdir()))
+            with patch.object(picker.os, 'getuid', return_value=987654):
+                self.assertEqual(picker.runtime_dir(), Path(tempfile.gettempdir()))
+        with patch.dict(os.environ, {'XDG_RUNTIME_DIR': '/custom/run'}):
+            self.assertEqual(picker.runtime_dir(), Path('/custom/run'))
+
+    def test_screenshot_backdrop_preserves_private_permissions(self):
+        from PIL import Image
+        lotus = ROOT / 'desktop/themes/kanagawa-lotus/out/quickshell-colors.json'
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / 'shot.png'
+            Image.new('RGB', (40, 30), (30, 80, 140)).save(src)
+            for mode, expected in ((0o600, 0o600), (0o640, 0o600), (0o644, 0o644), (0o664, 0o664), (0o755, 0o644)):
+                with self.subTest(mode=oct(mode)):
+                    src.chmod(mode)
+                    dst = Path(d) / f'framed-{mode:o}.png'
+                    backdrop.frame_screenshot(src, dst, palette_path=lotus)
+                    self.assertEqual(dst.stat().st_mode & 0o777, expected)
+            src.chmod(0o600)
+            backdrop.frame_screenshot(src, src, palette_path=lotus)
+            self.assertEqual(src.stat().st_mode & 0o777, 0o600)
+
     def test_screenshot_backdrop_parses_generated_palette_and_creates_framed_png(self):
         from PIL import Image
         lotus = ROOT / 'desktop/themes/kanagawa-lotus/out/quickshell-colors.json'
@@ -183,6 +245,52 @@ class NoctaliaAdditionsTest(unittest.TestCase):
             self.assertEqual(calls[2][-2:], ['--nightlight-override', '3200'])
             self.assertEqual(calls[3][-2:], ['--nightlight', 'on'])
             self.assertEqual(calls[4][-2:], ['--nightlight-override', '3200'])
+
+    def _install_luciole(self, config_home: Path, current: Path):
+        script = (ROOT / 'desktop/bin/oninix-theme').read_text()
+        functions = ''.join(re.search(rf'^{name}\(\) [({{].*?^[)}}]$', script, re.M | re.S)[0] + '\n'
+                            for name in ('luciole_user_owned', 'install_luciole'))
+        subprocess.run(['bash', '-c', functions + 'install_luciole'], check=True,
+                       env=dict(os.environ, XDG_CONFIG_HOME=str(config_home), CURRENT_LINK=str(current)))
+
+    def test_luciole_install_preserves_user_palette_and_updates_managed_one(self):
+        self.assertEqual((ROOT / 'desktop/themes/templates/luciole.tpl').read_text().splitlines()[0], '# theme: oninix')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            current = root / 'current'
+            current.mkdir()
+            rendered = '# GENERATED by `theme` from themes/x/colors.toml - do not edit.\n# theme: oninix\n[colors]\nprimary = "#112233"\n'
+            (current / 'luciole-colors.toml').write_text(rendered)
+            target = root / 'config/luciole/colors.toml'
+
+            self._install_luciole(root / 'config', current)
+            self.assertEqual(target.read_text(), rendered)
+
+            target.write_text('# theme: oninix\n[colors]\nprimary = "#000000"\n')
+            self._install_luciole(root / 'config', current)
+            self.assertEqual(target.read_text(), rendered)
+
+            target.write_text('# GENERATED by `theme` from themes/old/colors.toml - do not edit.\n[colors]\n')
+            self._install_luciole(root / 'config', current)
+            self.assertEqual(target.read_text(), rendered)
+
+            target.write_text('')
+            self._install_luciole(root / 'config', current)
+            self.assertEqual(target.read_text(), rendered)
+
+            own = '[colors]\nprimary = "#abcdef"\n'
+            target.write_text(own)
+            self._install_luciole(root / 'config', current)
+            self.assertEqual(target.read_text(), own)
+
+            target.unlink()
+            elsewhere = root / 'elsewhere.toml'
+            elsewhere.write_text(own)
+            target.symlink_to(elsewhere)
+            self._install_luciole(root / 'config', current)
+            self.assertFalse(target.is_symlink())
+            self.assertEqual(target.read_text(), rendered)
+            self.assertEqual(elsewhere.read_text(), own)
 
     def test_luciole_rendered_palettes_are_valid_toml_and_meet_wcag_contrast(self):
         files = sorted((ROOT / 'desktop/themes').glob('*/out/luciole-colors.toml'))

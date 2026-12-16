@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -277,6 +278,66 @@ class PanelRestartAndAiChipTests(unittest.TestCase):
             data['aiChip'] = {'pinned': 'claude', 'window': 'long'}
             config_file.write_text(json.dumps(data))
             self.assertEqual(shell.preferences()['aiChip'], {'pinned': ['claude'], 'window': 'long'})
+
+class LayerDbusLinkTest(unittest.TestCase):
+    def run_functions(self, home: Path, action: str):
+        script = (ROOT / 'oninix-install').read_text()
+        functions = ''.join(re.search(rf'^{name}\(\) {{.*?^}}$', script, re.M | re.S)[0] + '\n'
+                            for name in ('log', 'dbus_name', 'link_dbus_services', 'unlink_dbus_services'))
+        prelude = f'dbus_dir={str(home / "dbus")!r}\nsession_dbus={str(home / "profile/dbus")!r}\n'
+        return subprocess.run(['bash', '-c', prelude + functions + action], check=True, capture_output=True, text=True).stdout
+
+    def test_links_only_free_names_and_unlinks_only_own_links(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            session = home / 'profile/dbus'
+            session.mkdir(parents=True)
+            (session / 'org.freedesktop.FileManager1.service').write_text('[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=/x/luciole\n')
+            (session / 'org.freedesktop.impl.portal.desktop.luciole.service').write_text('[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.luciole\nExec=/x/luciole\n')
+            self.run_functions(home, 'link_dbus_services')
+            dbus = home / 'dbus'
+            for name in ('org.freedesktop.FileManager1.service', 'org.freedesktop.impl.portal.desktop.luciole.service'):
+                self.assertEqual(os.readlink(dbus / name), str(session / name))
+            self.run_functions(home, 'link_dbus_services')
+            unrelated = dbus / 'org.example.Other.service'
+            unrelated.write_text('[D-BUS Service]\nName=org.example.Other\n')
+            foreign = dbus / 'foreign.service'
+            foreign.symlink_to(home / 'elsewhere.service')
+            self.run_functions(home, 'unlink_dbus_services')
+            self.assertEqual(sorted(p.name for p in dbus.iterdir()), ['foreign.service', 'org.example.Other.service'])
+
+    def test_existing_user_services_are_never_clobbered(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            session = home / 'profile/dbus'
+            session.mkdir(parents=True)
+            (session / 'org.freedesktop.FileManager1.service').write_text('[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=/x/luciole\n')
+            (session / 'org.freedesktop.impl.portal.desktop.luciole.service').write_text('[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.luciole\nExec=/x/luciole\n')
+            dbus = home / 'dbus'
+            dbus.mkdir()
+            own_same_file = dbus / 'org.freedesktop.impl.portal.desktop.luciole.service'
+            own_same_file.write_text('user')
+            own_same_name = dbus / 'org.kde.dolphin.FileManager1.service'
+            own_same_name.write_text('[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=/usr/bin/dolphin\n')
+            out = self.run_functions(home, 'link_dbus_services')
+            self.assertIn('Keeping', out)
+            self.assertEqual(own_same_file.read_text(), 'user')
+            self.assertFalse((dbus / 'org.freedesktop.FileManager1.service').exists())
+            self.run_functions(home, 'unlink_dbus_services')
+            self.assertEqual(own_same_file.read_text(), 'user')
+            self.assertTrue(own_same_name.exists())
+
+    def test_layer_ships_session_scoped_luciole_defaults(self):
+        package = (ROOT / 'nix/layer/package.nix').read_text()
+        self.assertIn(' hyprsunset ', package)
+        self.assertIn('org.freedesktop.impl.portal.FileChooser=luciole;gtk', package)
+        self.assertIn('inode/directory=dev.noctalia.luciole.desktop', package)
+        self.assertIn('share/xdg-desktop-portal/hyprland-portals.conf', package)
+        self.assertIn('share/applications/hyprland-mimeapps.list', package)
+        self.assertIn('XDG_DATA_DIRS', (ROOT / 'nix/layer/oninix-layer-ready').read_text())
+        install = (ROOT / 'oninix-install').read_text()
+        self.assertNotIn('mimeapps.list', install)
+        self.assertNotIn('portals.conf', install)
 
 if __name__ == '__main__':
     unittest.main()

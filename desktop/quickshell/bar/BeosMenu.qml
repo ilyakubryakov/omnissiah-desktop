@@ -59,8 +59,16 @@ PanelWindow {
         else open()
     }
 
-    readonly property string edge: barWindow ? barWindow.edge : "right"
+    readonly property string barEdge: barWindow ? barWindow.edge : "right"
+    readonly property string edge: barWindow ? (barWindow.popupEdge || barWindow.edge) : "right"
+    readonly property bool sideBar: edge === "left" || edge === "right"
     readonly property int clearance: barWindow ? barWindow.popupClearance : Shared.DesktopStyle.px(212)
+    readonly property int screenWidth: screen ? screen.width : Shared.DesktopStyle.px(1920)
+    readonly property int availableWidth: Math.max(Shared.DesktopStyle.px(160),
+        screenWidth - (sideBar ? clearance : 0) - 2 * Shared.DesktopStyle.space1)
+    readonly property int primaryWidth: Math.min(Shared.DesktopStyle.px(248), availableWidth)
+    readonly property int submenuWidth: Math.max(Shared.DesktopStyle.px(120),
+        Math.min(Shared.DesktopStyle.px(272), availableWidth - primaryWidth))
     readonly property bool isLight: Colors.luminance(Colors.background) > 0.5
     readonly property bool beveled: ShellLayout.beosSurface === "bevel"
     readonly property color bevelDark: isLight
@@ -193,7 +201,7 @@ PanelWindow {
     WlrLayershell.keyboardFocus: opened ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
     color: "transparent"
 
-    readonly property bool openLeftOfBar: edge === "right"
+    readonly property bool openLeftOfBar: barEdge === "right"
     readonly property bool hasSubmenu: query.trim() === "" && activeSubmenu !== ""
     readonly property int maxMenuHeight: Math.max(Shared.DesktopStyle.px(320), (screen ? screen.height : 1080) - clearance - Shared.DesktopStyle.px(24))
     readonly property int searchContentHeight: Shared.DesktopStyle.px(44) + (searchResults.length > 0 ? searchResults.length * Shared.DesktopStyle.px(28) : Shared.DesktopStyle.px(32))
@@ -210,10 +218,10 @@ PanelWindow {
     margins {
         top: edge === "top" ? clearance + Shared.DesktopStyle.space1 : (edge === "bottom" ? 0 : Shared.DesktopStyle.space1)
         bottom: edge === "bottom" ? clearance + Shared.DesktopStyle.space1 : 0
-        right: openLeftOfBar ? clearance + Shared.DesktopStyle.space1 : 0
+        right: openLeftOfBar ? (sideBar ? clearance : 0) + Shared.DesktopStyle.space1 : 0
         left: edge === "left" ? clearance + Shared.DesktopStyle.space1 : (openLeftOfBar ? 0 : Shared.DesktopStyle.space1)
     }
-    implicitWidth: Shared.DesktopStyle.px(248) + (hasSubmenu ? Shared.DesktopStyle.px(272) : 0)
+    implicitWidth: Math.min(availableWidth, primaryWidth + (hasSubmenu ? submenuWidth : 0))
     implicitHeight: hasSubmenu ? Math.min(maxMenuHeight, Math.max(primaryHeight, edge === "bottom" ? (submenuHeight + submenuBottomOffset) : (submenuTopOffset + submenuHeight))) : primaryHeight
 
     Variants {
@@ -258,7 +266,7 @@ PanelWindow {
 
         Rectangle {
             id: primaryPane
-            Layout.preferredWidth: Shared.DesktopStyle.px(248)
+            Layout.preferredWidth: root.primaryWidth
             Layout.preferredHeight: root.primaryHeight
             Layout.alignment: root.edge === "bottom" ? Qt.AlignBottom : Qt.AlignTop
             radius: 0
@@ -487,7 +495,7 @@ PanelWindow {
         Rectangle {
             id: submenuPane
             visible: root.hasSubmenu
-            Layout.preferredWidth: Shared.DesktopStyle.px(272)
+            Layout.preferredWidth: root.submenuWidth
             Layout.preferredHeight: root.submenuHeight
             Layout.alignment: root.edge === "bottom" ? Qt.AlignBottom : Qt.AlignTop
             Layout.topMargin: root.edge === "bottom" ? 0 : root.submenuTopOffset

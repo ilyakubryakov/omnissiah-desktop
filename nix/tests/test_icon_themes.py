@@ -74,4 +74,14 @@ class IconTest(unittest.TestCase):
         with self.assertRaises(ValueError): icons.select('../bad')
         self.assertEqual(icons.family(), 'retrosmart')
 
+    def test_retrosmart_strips_non_redistributable_icons_before_dark_variant(self):
+        recipe = (ROOT / 'nix/pkgs/retrosmart-icon-theme.nix').read_text()
+        strip = recipe.index("yellowtab|prohibited to redistribute|all rights reserved")
+        dangling = recipe.index('find "$out" -xtype l -delete')
+        dark = recipe.index('retrosmart-icon-theme-dark"')
+        self.assertLess(strip, dangling)
+        self.assertLess(dangling, dark)
+        self.assertIn('grep -qiE', recipe)
+        self.assertIn('yellowTAB', (ROOT / 'NOTICE').read_text())
+
 if __name__ == '__main__': unittest.main()

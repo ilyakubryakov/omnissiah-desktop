@@ -30,7 +30,9 @@ PanelWindow {
         screen ? screen.height : Shared.DesktopStyle.px(1080), n => Shared.DesktopStyle.px(n))
     readonly property int barHeight: vertical ? Shared.DesktopStyle.px(32) : geom.height
     readonly property int wellChipSize: Shared.DesktopStyle.px(24)
-    readonly property int popupClearance: geom.clearance
+    readonly property string popupEdge: Beos.popupEdge(ShellLayout.beosMode, edge)
+    readonly property int popupClearance: Beos.popupClearance(ShellLayout.beosMode, geom)
+    readonly property var revealGeometry: Beos.revealRect(ShellLayout.beosMode, edge, geom, width, height, revealDepth)
     readonly property int revealDepth: Shared.DesktopStyle.px(4)
     readonly property bool fullscreen: Dock.isMonitorFullscreen(Hypr.clients, Hypr.monitors, modelData ? modelData.name : "")
     readonly property bool reservesSpace: !fullscreen && !mini && ShellLayout.beosVisibility === "always"
@@ -107,9 +109,7 @@ PanelWindow {
             ShellLayout.setDockClearance(clearanceScreen, deskbarWindow, 0)
         clearanceScreen = name
         if (name) {
-            const clearanceEdge = (deskbarWindow.mini && deskbarWindow.vertical) ? "top" : edge
-            const clearanceDepth = (deskbarWindow.mini && deskbarWindow.vertical) ? geom.height : popupClearance
-            ShellLayout.setDockClearance(name, deskbarWindow, barShown ? clearanceDepth : 0, clearanceEdge)
+            ShellLayout.setDockClearance(name, deskbarWindow, barShown ? popupClearance : 0, popupEdge)
         }
     }
     onBarShownChanged: syncClearance()
@@ -249,10 +249,10 @@ PanelWindow {
 
     Item {
         id: revealStrip
-        x: deskbarWindow.edge === "right" ? parent.width - deskbarWindow.revealDepth : 0
-        y: deskbarWindow.edge === "bottom" ? parent.height - deskbarWindow.revealDepth : 0
-        width: deskbarWindow.vertical ? deskbarWindow.revealDepth : parent.width
-        height: deskbarWindow.vertical ? parent.height : deskbarWindow.revealDepth
+        x: deskbarWindow.revealGeometry.x
+        y: deskbarWindow.revealGeometry.y
+        width: deskbarWindow.revealGeometry.width
+        height: deskbarWindow.revealGeometry.height
         HoverHandler { id: revealHover }
     }
 
@@ -572,8 +572,9 @@ PanelWindow {
 
         transform: Translate {
             readonly property int shift: deskbarWindow.barShown ? 0 : deskbarWindow.popupClearance + Shared.DesktopStyle.px(8)
-            x: deskbarWindow.vertical ? (deskbarWindow.edge === "left" ? -shift : shift) : 0
-            y: deskbarWindow.vertical ? 0 : (deskbarWindow.edge === "top" ? -shift : shift)
+            readonly property bool sideways: Beos.isVertical(deskbarWindow.popupEdge)
+            x: sideways ? (deskbarWindow.popupEdge === "left" ? -shift : shift) : 0
+            y: sideways ? 0 : (deskbarWindow.popupEdge === "top" ? -shift : shift)
             Behavior on x { NumberAnimation { duration: Shared.DesktopStyle.normal; easing.type: Easing.OutCubic } }
             Behavior on y { NumberAnimation { duration: Shared.DesktopStyle.normal; easing.type: Easing.OutCubic } }
         }

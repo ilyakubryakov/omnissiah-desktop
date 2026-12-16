@@ -3,6 +3,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Hyprland
+import "PinnedLogic.js" as Pinned
 
 Singleton {
     id: root
@@ -24,6 +25,12 @@ Singleton {
         next.splice(next.indexOf(target) + (after ? 1 : 0), 0, id)
         ids = next; save()
     }
+    function migrate() {
+        if (!loaded) return
+        const next = Pinned.migrateFileManager(ids, AppIcons.apps)
+        if (JSON.stringify(next) !== JSON.stringify(ids)) { ids = next; save() }
+    }
+    Connections { target: AppIcons; function onAppsChanged() { root.migrate() } }
     function launch(id) {
         if (!Minimized.activate(id)) start(id)
     }
@@ -58,6 +65,7 @@ Singleton {
                 const ids = [...new Set(d.ids.filter(i => typeof i === "string"))]
                 if (JSON.stringify(ids) !== JSON.stringify(root.ids)) root.ids = ids
                 root.loaded = true
+                root.migrate()
             } catch (_) { DesktopData.error = "Could not read pinned apps. Existing preferences were kept." }
         }
         onLoadFailed: error => {

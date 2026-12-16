@@ -512,7 +512,7 @@ def _desktop_blur_pref(paths=None):
         values = {}
     except (OSError, UnicodeError):
         return None
-    effects = values.get('effects')
+    effects = values.get('effects') or os.environ.get('ONINIX_HYPR_EFFECTS', '')
     if effects == 'omarchy':
         return ['omarchy', values.get('effects_blur', 'glass') != 'off']
     if effects == 'haiku':

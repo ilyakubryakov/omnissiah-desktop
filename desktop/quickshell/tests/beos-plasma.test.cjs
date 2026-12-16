@@ -45,6 +45,26 @@ assert.deepEqual(plain(beos.deskbarGeometry('mini', 'right', 212, 'auto', 1440, 
 assert.deepEqual(plain(beos.deskbarGeometry('mini', 'top', 212, 'auto', 1440, px2)), {
     vertical: false, mini: true, width: 524, height: 72, clearance: 72,
 });
+for (const edge of ['left', 'right']) {
+    const geom = beos.deskbarGeometry('mini', edge, 212, 'auto', 1440, px2);
+    assert.equal(beos.popupEdge('mini', edge), 'top', `mini on ${edge} opens popups below the corner bar`);
+    assert.equal(beos.popupClearance('mini', geom), 72, `mini on ${edge} clears only the 36px bar`);
+    assert.deepEqual(plain(beos.revealRect('mini', edge, geom, 524, 1440, 8)), { x: 0, y: 0, width: 524, height: 8 },
+        `mini on ${edge} reveals from the top corner strip, not the full side`);
+    const expanded = beos.deskbarGeometry('expanded', edge, 212, 'full', 1440);
+    assert.equal(beos.popupEdge('expanded', edge), edge);
+    assert.equal(beos.popupClearance('expanded', expanded), 212);
+    assert.deepEqual(plain(beos.revealRect('expanded', edge, expanded, 212, 1440, 4)),
+        { x: edge === 'right' ? 208 : 0, y: 0, width: 4, height: 1440 });
+}
+{
+    const geom = beos.deskbarGeometry('mini', 'bottom', 212, 'auto', 1440, px2);
+    assert.equal(beos.popupEdge('mini', 'bottom'), 'bottom');
+    assert.equal(beos.popupClearance('mini', geom), 72);
+    assert.deepEqual(plain(beos.revealRect('mini', 'bottom', geom, 2560, 72, 8)), { x: 0, y: 64, width: 524, height: 8 });
+    const top = beos.deskbarGeometry('expanded', 'top', 212, 'auto', 1440);
+    assert.deepEqual(plain(beos.revealRect('expanded', 'top', top, 2560, 38, 4)), { x: 0, y: 0, width: 2560, height: 4 });
+}
 for (const edge of ['top', 'bottom']) {
     assert.deepEqual(plain(beos.deskbarGeometry('expanded', edge, 240, 'full', 1440)), {
         vertical: false, mini: false, width: 0, height: 38, clearance: 38,
@@ -676,8 +696,9 @@ const dock = loadLib('DockLogic.js');
     assert.match(beosSrc, /readonly property string doctorGlyph:\s*\(\{[\s\S]*?ok:\s*"\\u\{F1663\}"[\s\S]*?warn:\s*"\\u\{F04D9\}"[\s\S]*?fail:\s*"\\u\{F0BC6\}"[\s\S]*?stale:\s*"\\u\{F14C7\}"[\s\S]*?\}\)\[DoctorData\.level\]/, 'BeosDeskbar defines dynamic doctorGlyph map');
     assert.match(beosSrc, /id:\s*careRep[\s\S]*?text:\s*deskbarWindow\.doctorGlyph[\s\S]*?text:\s*"\\u\{F06B0\}"/, 'BeosDeskbar careRep shows dynamic doctorGlyph and updates glyph');
     assert.match(beosSrc, /id:\s*hCareBtn[\s\S]*?deskbarWindow\.doctorGlyph/, 'BeosDeskbar hCareBtn uses dynamic doctorGlyph');
-    for (const pillId of ['wsCell', 'pulseRep', 'quotaRep', 'mediaRep', 'meetRep', 'careRep', 'fleetRep', 'weatherRep']) {
+    for (const pillId of ['wsCell', 'pulseRep', 'quotaRep', 'mediaRep', 'meetRep', 'careRep', 'weatherRep']) {
         const start = beosSrc.indexOf(`id: ${pillId}`);
+        assert.notEqual(start, -1, `BeosDeskbar defines ${pillId}`);
         const header = beosSrc.slice(start, beosSrc.indexOf('Item {', start));
         assert.doesNotMatch(header, /clip:\s*true/, `Bordered Rectangle ${pillId} does not set clip: true directly on outer border`);
     }
@@ -689,6 +710,42 @@ const dock = loadLib('DockLogic.js');
     assert.match(plasmaSrc, /id:\s*windowModeBtn[\s\S]*?WindowMode\.floating \? "\\u\{F0137\}" : "\\u\{F0574\}"[\s\S]*?DesktopData\.act\("window-mode",\s*\["toggle"\]\)/, 'PlasmaPanel includes Tiling/Floating WindowMode switcher button');
     assert.match(beosSrc, /id:\s*launchpadBtn[\s\S]*?text:\s*"\\u\{F003B\}"[\s\S]*?deskbarWindow\.openPanel\("launchpad"\)/, 'BeosDeskbar vertical header includes Launchpad grid button');
     assert.match(beosSrc, /id:\s*hLaunchpadBtn[\s\S]*?text:\s*"\\u\{F003B\}"[\s\S]*?deskbarWindow\.openPanel\("launchpad"\)/, 'BeosDeskbar horizontal/mini bar includes Launchpad grid button');
+}
+
+
+{
+    const appearancePy = fs.readFileSync(path.join(repoRoot, 'lib/oninix_desktop/appearance.py'), 'utf8');
+    const pyMatch = appearancePy.match(/PLASMA_TRAY_ITEMS\s*=\s*\{([^}]*)\}/);
+    assert.ok(pyMatch, 'appearance.py defines PLASMA_TRAY_ITEMS');
+    const pyItems = [...pyMatch[1].matchAll(/'([\w-]+)'/g)].map(m => m[1]).sort();
+    const qmlMatch = shellSrc.match(/plasmaAllTrayItems:\s*\[([^\]]*)\]/);
+    assert.ok(qmlMatch, 'ShellLayout defines plasmaAllTrayItems');
+    const qmlItems = [...qmlMatch[1].matchAll(/"([\w-]+)"/g)].map(m => m[1]).sort();
+    assert.deepEqual(pyItems, qmlItems, 'PLASMA_TRAY_ITEMS in appearance.py matches ShellLayout.qml');
+    assert.ok(!pyItems.includes('backups'), 'Plasma tray has no backups item');
+    assert.doesNotMatch(kickoffSrc, /\/Projects/, 'Kickoff places stay on standard XDG folders');
+    for (const place of ['Home', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos']) {
+        assert.match(kickoffSrc, new RegExp(`title: "${place}"`), `Kickoff places include ${place}`);
+    }
+}
+
+
+{
+    const deskbar = readBar('BeosDeskbar.qml');
+    const barPopup = readBar('BarPopup.qml');
+    const menu = readBar('BeosMenu.qml');
+    assert.match(deskbar, /readonly property string popupEdge: Beos\.popupEdge\(ShellLayout\.beosMode, edge\)/);
+    assert.match(deskbar, /readonly property int popupClearance: Beos\.popupClearance\(ShellLayout\.beosMode, geom\)/);
+    assert.match(deskbar, /id: revealStrip[\s\S]*?width: deskbarWindow\.revealGeometry\.width/);
+    assert.match(barPopup, /readonly property string barEdge: barWindow \? \(barWindow\.popupEdge \|\| barWindow\.edge/);
+    assert.match(barPopup, /readonly property string sideEdge: Dock\.isVertical\(barEdge\)/);
+    assert.match(menu, /readonly property string edge: barWindow \? \(barWindow\.popupEdge \|\| barWindow\.edge\)/);
+    assert.match(menu, /readonly property bool openLeftOfBar: barEdge === "right"/);
+    assert.match(menu, /right: openLeftOfBar \? \(sideBar \? clearance : 0\)/);
+    assert.match(menu, /implicitWidth: Math\.min\(availableWidth,/);
+    assert.match(menu, /id: primaryPane\s*Layout\.preferredWidth: root\.primaryWidth/);
+    assert.match(menu, /Layout\.preferredWidth: root\.submenuWidth/);
+    assert.match(kickoffSrc, /implicitWidth: Math\.max\([^\n]*Math\.min\(Shared\.DesktopStyle\.px\(640\), screenWidth - sideReserve/);
 }
 
 console.log('beos-plasma: all 9 sections passed');

@@ -39,7 +39,9 @@ Scope {
         fallbackLaunched = false
         captureSeq += 1
         captureProc.lastOut = ""
-        captureProc.exitedHandled = false
+        captureProc.exited = false
+        captureProc.exitCode = -1
+        captureProc.streamDone = false
         captureProc.running = true
     }
 
@@ -98,22 +100,36 @@ Scope {
     Process {
         id: captureProc
         property string lastOut: ""
-        property bool exitedHandled: false
+        property bool exited: false
+        property int exitCode: -1
+        property bool streamDone: false
         command: [root.helper, "capture"]
-        stdout: StdioCollector { onStreamFinished: captureProc.lastOut = text }
+        stdout: StdioCollector {
+            onStreamFinished: {
+                captureProc.lastOut = text
+                captureProc.streamDone = true
+                captureProc.finish()
+            }
+        }
         onRunningChanged: {
             if (!running) {
                 const seq = root.captureSeq
                 Qt.callLater(() => {
-                    if (seq === root.captureSeq && !captureProc.running && !captureProc.exitedHandled && !root.active && !root.captureCanceled) {
+                    if (seq === root.captureSeq && !captureProc.running && !captureProc.exited && !root.active && !root.captureCanceled) {
                         root.launchFallback()
                     }
                 })
             }
         }
         onExited: code => {
-            exitedHandled = true
-            const parsed = code === 0 ? DesktopData.parse(captureProc.lastOut) : null
+            captureProc.exitCode = code
+            captureProc.exited = true
+            captureProc.finish()
+        }
+        function finish() {
+            if (!exited || !streamDone) return
+            streamDone = false
+            const parsed = exitCode === 0 ? DesktopData.parse(captureProc.lastOut) : null
             if (root.captureCanceled) {
                 if (parsed && parsed.dir) Quickshell.execDetached([root.helper, "finish", parsed.dir])
                 root.captureCanceled = false

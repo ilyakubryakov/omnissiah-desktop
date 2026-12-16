@@ -104,7 +104,7 @@ BarPopup {
         root.dismiss()
         if (tile.id === "shelf") DesktopData.shelfToggleRequested()
         else if (tile.id === "notebook") root.openPanel("notebook")
-        else if (tile.id === "capture") Quickshell.execDetached(["sh", "-c", "sleep 0.3; exec " + StatusState.scripts + "shot.sh region"])
+        else if (tile.id === "capture") Quickshell.execDetached(["sh", "-c", "sleep 0.3; exec \"$1\" region", "sh", StatusState.scripts + "shot.sh"])
         else if (tile.id === "notifications") DesktopData.notificationsToggleRequested()
     }
 

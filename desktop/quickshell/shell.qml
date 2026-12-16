@@ -87,8 +87,8 @@ ShellRoot {
     ScreenshotToast { id: screenshotToast }
     IpcHandler {
         target: "screenshotPreview"
-        function show(path: string, savedPath: string, output: string): void {
-            screenshotToast.showShot(path, savedPath, output)
+        function show(path: string, savedPath: string, output: string): string {
+            return screenshotToast.showShot(path, savedPath, output) ? "ok" : "err"
         }
         function hide(): void { screenshotToast.dismiss() }
     }

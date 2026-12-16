@@ -630,10 +630,10 @@ index 41f3385..2fc6eb1 100644
        || handle == m_state->handles.end()
        || !handle->second.mount
 diff --git a/src/fs/location_mount.cpp b/src/fs/location_mount.cpp
-index 5a655cf..ae5037d 100644
+index 5a655cf..5b9e00a 100644
 --- a/src/fs/location_mount.cpp
 +++ b/src/fs/location_mount.cpp
-@@ -1,10 +1,15 @@
+@@ -1,10 +1,19 @@
  #include "fs/location_mount.h"
  
  #include "fs/gio_interop.h"
@@ -641,15 +641,19 @@ index 5a655cf..ae5037d 100644
  #include "i18n/i18n.h"
  
 +#include <algorithm>
++#include <cerrno>
 +#include <chrono>
++#include <future>
++#include <memory>
  #include <string>
  #include <string_view>
++#include <sys/stat.h>
 +#include <thread>
 +#include <unistd.h>
  #include <utility>
  
  struct luciole::LocationMount::State : std::enable_shared_from_this<State> {
-@@ -254,3 +259,264 @@ void luciole::LocationMount::startFstabMount(
+@@ -254,3 +263,281 @@ void luciole::LocationMount::startFstabMount(
        request
    );
  }
@@ -670,37 +674,54 @@ index 5a655cf..ae5037d 100644
 +    return entry != nullptr && entry->type == "fuse.sshfs";
 +  }
 +
-+  void runSilentHelper(const char* const* argv, GCancellable* cancellable) {
++  bool runSilentHelper(const char* const* argv, GCancellable* cancellable) {
 +    const luciole::GioPtr<GSubprocessLauncher> launcher(g_subprocess_launcher_new(
 +        static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE)
 +    ));
 +    GError* error = nullptr;
 +    const luciole::GioPtr<GSubprocess> proc(g_subprocess_launcher_spawnv(launcher.get(), argv, &error));
 +    const luciole::GErrorPtr held(error);
-+    if (proc) {
-+      (void)g_subprocess_wait(proc.get(), cancellable, nullptr);
++    if (!proc) {
++      return false;
 +    }
++    if (g_subprocess_wait(proc.get(), cancellable, nullptr) == FALSE) {
++      return false;
++    }
++    return g_subprocess_get_if_exited(proc.get()) != FALSE && g_subprocess_get_exit_status(proc.get()) == 0;
++  }
++
++  bool isFuseMountUnresponsive(const std::string& mountPoint) {
++    auto result = std::make_shared<std::promise<int>>();
++    auto future = result->get_future();
++    std::thread([result, path = mountPoint] {
++      struct stat st{};
++      result->set_value(::stat(path.c_str(), &st) == 0 ? 0 : errno);
++    }).detach();
++    if (future.wait_for(std::chrono::seconds(3)) != std::future_status::ready) {
++      return true;
++    }
++    const int err = future.get();
++    return err == ENOTCONN || err == EIO || err == ESTALE;
 +  }
 +
 +  void clearStaleFuseMount(const std::string& mountPoint, bool forceLazy, GCancellable* cancellable) {
 +    if (!isSshfsMountedAt(mountPoint)) {
 +      return;
 +    }
-+    if (!forceLazy) {
-+      const char* homeDir = g_get_home_dir();
-+      if (homeDir != nullptr && *homeDir != '\0') {
-+        const std::string unstale = std::string(homeDir) + "/.local/bin/kdeconnect-unstale";
-+        if (::access(unstale.c_str(), X_OK) == 0) {
-+          const char* const argv[] = {unstale.c_str(), nullptr};
-+          runSilentHelper(argv, cancellable);
-+        }
-+      }
-+      return;
-+    }
 +    const char* bin = ::access("/run/wrappers/bin/fusermount3", X_OK) == 0 ? "/run/wrappers/bin/fusermount3"
 +                                                                           : "fusermount3";
-+    const char* const argv[] = {bin, "-u", "-z", "--", mountPoint.c_str(), nullptr};
-+    runSilentHelper(argv, cancellable);
++    const char* const lazyArgv[] = {bin, "-u", "-z", "--", mountPoint.c_str(), nullptr};
++    if (forceLazy) {
++      runSilentHelper(lazyArgv, cancellable);
++      return;
++    }
++    if (!isFuseMountUnresponsive(mountPoint)) {
++      return;
++    }
++    const char* const plainArgv[] = {bin, "-u", "--", mountPoint.c_str(), nullptr};
++    if (!runSilentHelper(plainArgv, cancellable) && g_cancellable_is_cancelled(cancellable) == FALSE) {
++      runSilentHelper(lazyArgv, cancellable);
++    }
 +  }
 +
 +  std::optional<bool> readKdeConnectBoolMethod(

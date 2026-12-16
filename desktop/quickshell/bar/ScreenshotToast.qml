@@ -21,7 +21,7 @@ PanelWindow {
     property int shotSerial: 0
     property bool showing: false
     property bool active: false
-    readonly property bool saving: saveProc.running && saveProc.shotToken === shotSerial
+    readonly property bool saving: (saveProc.running || saveProc.pending) && saveProc.shotToken === shotSerial
     property bool saveFailed: false
     property int durationMs: Logic.DEFAULT_DURATION_MS
     property int remainingMs: Logic.DEFAULT_DURATION_MS
@@ -69,12 +69,12 @@ PanelWindow {
 
     function removePreview(path) {
         if (!Logic.validPreviewPath(path, runtimeDir)) return
-        if (saveProc.running && saveProc.sourcePath === path) return
+        if ((saveProc.running || saveProc.pending) && saveProc.sourcePath === path) return
         Quickshell.execDetached(["rm", "-f", "--", path])
     }
 
     function showShot(path, saved, output) {
-        if (!Logic.validPreviewPath(path, runtimeDir)) return
+        if (!Logic.validPreviewPath(path, runtimeDir)) return false
         if (!Logic.validSavedPath(saved, homeDir)) saved = ""
         const previous = shotPath
         hideCommit.stop()
@@ -88,6 +88,7 @@ PanelWindow {
         active = true
         showing = true
         if (previous.length > 0 && previous !== path) removePreview(previous)
+        return true
     }
 
     function dismiss() {
@@ -129,11 +130,15 @@ PanelWindow {
     }
 
     function saveNow() {
-        if (saveProc.running || savedPath.length > 0 || !Logic.validPreviewPath(shotPath, runtimeDir)) return
+        if (saveProc.running || saveProc.pending || savedPath.length > 0 || !Logic.validPreviewPath(shotPath, runtimeDir)) return
         saveFailed = false
         saveProc.shotToken = shotSerial
         saveProc.sourcePath = shotPath
         saveProc.savedOutput = ""
+        saveProc.exited = false
+        saveProc.exitCode = -1
+        saveProc.streamDone = false
+        saveProc.pending = true
         saveProc.command = Logic.saveCommand(shotPath)
         saveProc.running = true
     }
@@ -160,12 +165,28 @@ PanelWindow {
         property int shotToken: 0
         property string sourcePath: ""
         property string savedOutput: ""
+        property bool pending: false
+        property bool exited: false
+        property int exitCode: -1
+        property bool streamDone: false
         stdout: StdioCollector {
             onStreamFinished: {
                 saveProc.savedOutput = text.trim()
+                saveProc.streamDone = true
+                saveProc.finish()
             }
         }
         onExited: (code) => {
+            saveProc.exitCode = code
+            saveProc.exited = true
+            saveProc.finish()
+        }
+        function finish() {
+            if (!exited || !streamDone) return
+            exited = false
+            streamDone = false
+            pending = false
+            const code = exitCode
             const finishedPath = saveProc.sourcePath
             const finishedToken = saveProc.shotToken
             const dest = saveProc.savedOutput

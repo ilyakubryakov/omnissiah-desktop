@@ -52,6 +52,37 @@ class DockStyleTest(unittest.TestCase):
         self.assertEqual(config["plasmaHeight"], 52)
         self.assertEqual(config["plasmaTrayInline"], ["network", "shelf"])
 
+    def test_env_effects_default_survives_unrelated_desktop_changes(self):
+        with patch.dict(os.environ, {"ONINIX_HYPR_EFFECTS": "haiku"}):
+            self.assertEqual(appearance.desktop_preferences()["effects"], "haiku")
+            self.assertEqual(oninix_power._desktop_blur_pref(), ["haiku", False])
+            appearance.appearance_action(["desktop", "gap", "4"])
+            stored = (self.state / "theme/desktop.conf").read_text().splitlines()
+            self.assertIn("gap=4", stored)
+            self.assertFalse(any(line.startswith("effects=") for line in stored))
+            self.assertEqual(appearance.desktop_preferences()["effects"], "haiku")
+            appearance.appearance_action(["desktop", "effects", "classic"])
+            appearance.appearance_action(["desktop", "gap", "6"])
+            self.assertIn("effects=classic", (self.state / "theme/desktop.conf").read_text().splitlines())
+            self.assertEqual(appearance.desktop_preferences()["effects"], "classic")
+        with patch.dict(os.environ, {"ONINIX_HYPR_EFFECTS": "bogus"}):
+            (self.state / "theme/desktop.conf").unlink()
+            self.assertEqual(appearance.desktop_preferences()["effects"], "classic")
+
+    def test_env_style_default_is_not_overwritten_by_unrelated_settings(self):
+        for style in ("beos", "plasma"):
+            with self.subTest(style=style), patch.dict(os.environ, {"ONINIX_DESKTOP_STYLE": style}):
+                target = self.state / "theme/shell.json"
+                target.unlink(missing_ok=True)
+                appearance.appearance_action(["panel-height", "40"])
+                self.assertNotIn("layout", self.shell_config())
+                target.write_text(json.dumps({"layout": "bogus", "panelHeight": 40}))
+                appearance.appearance_action(["panel-width", "90"])
+                self.assertEqual(self.shell_config()["layout"], style)
+                appearance.appearance_action(["layout", "classic"])
+                appearance.appearance_action(["panel-height", "44"])
+                self.assertEqual(self.shell_config()["layout"], "classic")
+
     def test_haiku_and_breeze_effects_control_ac_blur(self):
         if not {"beos", "plasma"}.issubset(getattr(appearance, "VALID_LAYOUTS", ())):
             self.skipTest("Requires the v0.4.2 effects helpers from p042-scripts")

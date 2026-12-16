@@ -23,6 +23,9 @@ stdenvNoCC.mkDerivation {
     make install DESTDIR="$out" PREFIX=""
     sed -i 's/^Inherits=.*/Inherits=Papirus-Light,breeze,hicolor/' \
       "$out/share/icons/retrosmart-icon-theme/index.theme"
+    find "$out" -type f -iname '*.svg' \
+      -exec grep -qiE 'yellowtab|prohibited to redistribute|all rights reserved' {} \; -delete
+    find "$out" -xtype l -delete
     mkdir -p "$out/share/icons/retrosmart-icon-theme-dark"
     ln -s ../retrosmart-icon-theme/scalable "$out/share/icons/retrosmart-icon-theme-dark/scalable"
     sed -e 's/^Name=.*/Name=Retrosmart Dark/' \

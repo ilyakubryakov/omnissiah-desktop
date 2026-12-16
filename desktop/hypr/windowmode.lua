@@ -324,9 +324,10 @@ end
 local function desktop_effects()
     local dir = os.getenv("XDG_STATE_HOME") or (os.getenv("HOME") .. "/.local/state")
     if dir == "" then dir = os.getenv("HOME") .. "/.local/state" end
+    local env_effects = os.getenv("ONINIX_HYPR_EFFECTS")
+    local effects = (env_effects == "omarchy" or env_effects == "haiku" or env_effects == "breeze") and env_effects or "classic"
     local f = io.open(dir .. "/theme/desktop.conf", "r")
-    if not f then return "classic" end
-    local effects = "classic"
+    if not f then return effects end
     for line in f:lines() do
         local eff = line:match("^effects=([%w_]+)%s*$")
         if eff then effects = eff end

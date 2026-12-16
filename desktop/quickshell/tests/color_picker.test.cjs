@@ -32,4 +32,11 @@ assert.ok(nearRight.x < 1900 && nearRight.y < 1060, 'Loupe flips left/up near bo
 assert.equal(ctx.isDarkRgb(10, 10, 10), true);
 assert.equal(ctx.isDarkRgb(240, 240, 240), false);
 
+const pickerQml = fs.readFileSync(__dirname + '/../bar/ColorPicker.qml', 'utf8');
+const captureBlock = pickerQml.slice(pickerQml.indexOf('id: captureProc'), pickerQml.indexOf('id: samplerProc'));
+if (!/onStreamFinished:[\s\S]*?captureProc\.streamDone = true[\s\S]*?captureProc\.finish\(\)/.test(captureBlock)) throw new Error('capture stream must call finish');
+if (!/onExited:[\s\S]*?captureProc\.exited = true[\s\S]*?captureProc\.finish\(\)/.test(captureBlock)) throw new Error('capture exit must call finish');
+if (!/function finish\(\) \{\s*if \(!exited \|\| !streamDone\) return/.test(captureBlock)) throw new Error('finish must wait for both exit and stream');
+if (!/captureProc\.streamDone = false[\s\S]*?captureProc\.running = true/.test(pickerQml)) throw new Error('capture state must reset before start');
+
 console.log('ColorPickerLogic: clamp, 1px/10px nudge, zoom bounds, clipRect, loupe placement and luminance passed');
