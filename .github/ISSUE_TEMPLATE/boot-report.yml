@@ -1,0 +1,63 @@
+name: Boot / VM test report
+description: Share whether OniNix booted on your VM or hardware and where you got stuck
+title: "[Test report] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying OniNix. Short reports (even "booted fine in virt-manager, stopped at X") help prioritize real-world fixes.
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Environment
+      options:
+        - VM (virt-manager / QEMU / KVM)
+        - VM (GNOME Boxes)
+        - VM (VirtualBox / VMware / Parallels / other)
+        - Bare metal (desktop)
+        - Bare metal (laptop)
+        - Nix layer on existing distro (Ubuntu / Fedora / Arch)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: OniNix release or ISO
+      placeholder: "e.g. 0.4.2, or oninix-latest-x86_64.iso (download date)"
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware or VM specs
+      description: GPU (or virtual GPU), CPU, RAM, and firmware mode (UEFI / Secure Boot status)
+      placeholder: "e.g. virtio-gpu 3D, 4 vCPU, 4 GiB RAM, OVMF UEFI (Secure Boot off)"
+    validations:
+      required: true
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: What did you try?
+      options:
+        - label: Booted the live ISO desktop
+        - label: Switched desktop styles (BeOS / Haiku, Plasma Breeze, Omarchy Dock, Classic)
+        - label: Ran the disk installer (whole disk or prepared partitions)
+        - label: Tried the machine spirit (Super+A)
+        - label: Tried local dictation (Right Alt)
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: Did it reach the desktop?
+      options:
+        - Yes, worked as expected
+        - Booted with issues
+        - Failed before reaching the desktop
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What worked, what broke, or where did you get stuck?
+      description: Include any error messages, screenshots, or the step where you stopped.
+    validations:
+      required: true

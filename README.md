@@ -1,34 +1,61 @@
 <p align="center"><img src="desktop/quickshell/assets/mechanicus.png" width="120" alt="OniNix"></p>
 
 <h1 align="center">OniNix</h1>
-<p align="center"><b>OmnissiaNix.</b> NixOS with my Hyprland desktop, and a machine spirit you can talk to.</p>
+<p align="center">A Hyprland desktop on NixOS with four live-switchable styles (including BeOS / Haiku and KDE Plasma 6 Breeze), local dictation, and a machine spirit you can talk to.</p>
+<p align="center">
+  <a href="https://oninix.k3lmiir.eu/iso/oninix-latest-x86_64.iso"><b>Download ISO</b></a> ·
+  <a href="#try-in-a-vm">Try in a VM</a> ·
+  <a href="https://oninix.k3lmiir.eu/iso/SHA256SUMS">SHA256SUMS</a> ·
+  <a href="#the-machine-spirit">Machine spirit</a> ·
+  <a href="#install">Install</a> ·
+  <a href="https://ilyakubryakov.github.io/omnissiah-desktop/">Project page</a>
+</p>
 
-![Control Station](docs/screenshots/control-station.png)
+![BeOS / Haiku desktop style on OniNix](docs/screenshots/beos-haiku.png)
 
-This is the desktop I work in every day, packed as a distribution. Four live-switchable desktop styles (Classic twin panels, Omarchy Dock, BeOS / Haiku Deskbar with yellow title tabs, and KDE Plasma 6 Breeze), Control Station, Luciole native file manager, local dictation, and a machine spirit that changes the system when you ask it. Under it sits NixOS: system rebuilds keep earlier generations, and if something goes sideways I can boot a retained one from GRUB. No heroics.
+This is the desktop I work in every day, packed as a NixOS distribution. Four live-switchable desktop styles (Classic twin panels, Omarchy Dock, BeOS / Haiku Deskbar with yellow title tabs, and KDE Plasma 6 Breeze), Control Station, Luciole native file manager, local dictation, and a machine spirit that proposes system changes with a diff and an undo. Under it sits NixOS: system rebuilds keep earlier generations, and if something goes sideways I can boot a retained one from GRUB. No heroics.
 
-## Why not just Omarchy
+## Try it now
 
-Omarchy is great. It inspired a lot of this and I'm not ashamed. It even has Btrfs snapshots and dictation now. So here is what I wanted that it doesn't do:
+### Get the ISO
 
-| | Omarchy | OniNix |
-|---|---|---|
-| Base | Arch Linux | NixOS: the whole system is one config you can read |
-| Going back | Btrfs snapshots in Limine | Retained system generations in GRUB, packages and config together |
-| Changing the system | Menus, scripts, the package manager | Ask the machine spirit, read the diff, apply or don't |
-| Settings | Omarchy menu and dotfiles | Control Station, with search |
-| Dictation | Superwhisper, local model optional | Local Whisper, sized to your hardware by a benchmark |
-| Windows | Tiling, scrolling, and floating workspaces with titlebars in 4.6 | Floating or tiling per workspace, animated Pin button, Haiku yellow tabs, and the titlebars plugin loaded only when it matches the running Hyprland |
-| Wallpapers | Static images | Static, or live from Wallpaper Engine's Workshop, paused under your windows |
-| Look | Lots of themes | Four desktop styles, Retrosmart/Papirus/Breeze icons, live palettes and Mechanicus from GRUB to the lock screen |
+Download [oninix-latest-x86_64.iso](https://oninix.k3lmiir.eu/iso/oninix-latest-x86_64.iso) (~4 GB, resumable). Versioned releases and `SHA256SUMS` are in the [same folder](https://oninix.k3lmiir.eu/iso/).
 
-[Omarchy snapshots](https://omarchy.org/manual/system-snapshots/) · [Omarchy dictation](https://omarchy.org/news/2026/11/omarchy-4-5/)
+Verify the download on Linux, in the download folder, before booting or writing it to USB (for Windows PowerShell, see [Verify on Windows](#verify-on-windows)):
+
+```sh
+curl -fsSO https://oninix.k3lmiir.eu/iso/SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
+```
+
+It must print `oninix-latest-x86_64.iso: OK`.
+
+### Try in a VM
+
+The fastest way to see the desktop without installing Nix or touching a disk is to boot `oninix-latest-x86_64.iso` in **virt-manager**, **GNOME Boxes**, or **QEMU**:
+
+- **Firmware:** x86-64 **UEFI** (OVMF) with **Secure Boot disabled**
+- **Compute:** 2+ CPU cores and **4 GiB RAM** recommended (2 GiB minimum for the live desktop)
+- **Graphics:** Virtio (`virtio-gpu` / DRM-KMS; enable 3D acceleration if your hypervisor supports it)
+
+The live ISO auto-logs straight into the Hyprland desktop (user `nixos`). From there you can switch between the four desktop styles in **Control Station → Panels & windows** (`Super+,`), or attach an empty 32 GB+ virtual disk and launch **Install OniNix** to test a full install.
+
+If you already have Nix with flakes enabled and prefer building a preconfigured demo VM (`demo` / `demo`) from source:
+
+```sh
+nix --extra-experimental-features 'nix-command flakes' build github:ilyakubryakov/omnissiah-desktop#nixosConfigurations.demo.config.system.build.vm
+./result/bin/run-oninix-demo-vm
+```
+
+(The first build downloads several gigabytes; the prebuilt ISO above is faster if you just want to look around.)
+
+> **Tried the live ISO or installer?** Please share a 1-minute [Boot / VM test report](https://github.com/ilyakubryakov/omnissiah-desktop/issues/new?template=boot-report.yml) (your VM or hardware, whether it reached the desktop, and where you got stuck).
 
 ## The machine spirit
 
 Press **Super+A**, or hold **Right Ctrl** and say it. "Install Blender." "Turn on the gaming set." "Add the German layout."
 
-1. Claude Code or Codex edits a scratch copy of `settings.nix` in a sandbox. Set up an account and choose the default in **Control Station → Agents** first. OniNix takes only that file as a configuration proposal. The agent CLI can refresh its own login. Your request and configuration can go to the provider, so keep secrets out of both.
+1. Claude Code, Codex, or Antigravity edits a scratch copy of `settings.nix` in a sandbox. Set up an account and choose the default in **Control Station → Agents** first (the AI set packages Claude Code, Codex and Ollama; Antigravity works when installed with file-backed OAuth or `GEMINI_API_KEY`, as the sandbox does not expose desktop keyring OAuth). OniNix takes only that file as a configuration proposal. The agent CLI can refresh its own login. Your request and configuration can go to the provider, so keep secrets out of both.
 2. OniNix builds the proposal. If it doesn't build, nothing happens.
 3. You get the config diff and the package diff.
 4. **Apply** asks for sudo and switches to exactly the build you looked at. `oninix-spirit undo` puts the previous settings back, byte for byte, and activates the previous system again as a new generation.
@@ -38,20 +65,6 @@ If I already have a complete `settings.nix` from somewhere else, `oninix-spirit 
 I read the diff before I apply. You should too: a NixOS config can change anything an admin can. Rollback covers system software and config. Your home files keep their current contents.
 
 I wanted a way to ask for a change, read what it would do and keep a way back.
-
-## Agents and the harness
-
-With the AI set, an installed OniNix is ready for coding agents without setup. Claude Code and Codex come with instructions that explain this system: it is a NixOS flake in `/etc/nixos`, `settings.nix` is the file to change, build and read the diff before you switch, and `nixos-rebuild switch --rollback` takes you back. They also know the `oninix.*` options and the `oninix-*` tools.
-
-The instructions live in the system, so an OniNix update updates them. Claude Code reads `/etc/claude-code/CLAUDE.md` and two skills from `/etc/claude-code/.claude/skills`. Codex reads the same two skills from `/etc/codex/skills` and a short pointer from `/etc/codex/config.toml`. If you set your own `developer_instructions` in `~/.codex/config.toml`, it replaces that pointer. The longer pages (options, safe changes, tools, workflow) are in `/etc/oninix/agents`, which exists on every OniNix machine, and agents open them only when they need them. Your own `~/.claude` and `~/.codex` files stay yours.
-
-The instruction files are opt-in. `oninix.agents.instructions.enable` is off by default, and the installer writes `oninix.agents.instructions.enable = true;` into `settings.nix` when you choose the AI set. If you are upgrading from 0.3, nothing in `/etc/claude-code` or `/etc/codex` changes until you add that line yourself, so an update never takes over agent policy you manage by hand. With it on, OniNix owns `/etc/claude-code/CLAUDE.md`, the two skills and `/etc/codex/config.toml`. A file you made by hand at one of those paths is replaced at activation, and turning the option off does not bring it back. To keep your own while the option is on, define the same `environment.etc` entry in `settings.nix`: your definition wins, and if you give only `text` it is installed as a read-only copy unless you set `mode`. The harness itself (`oninix.agents.enable`, which follows the AI set) works without the instruction files.
-
-The harness is [Fleetwright](https://github.com/ilyakubryakov/fleetwright), packaged by OniNix. Open a terminal in a project and run `agent` to start Claude Code or Codex in a tmux session you can leave and come back to. `fleet-search` finds earlier decisions in your notes, `agent-ledger` shows where tokens went, and `agent-review` asks the other agent to check a change. Two user timers refresh the search index and the ledger every hour, and they wait while Game mode is on. If an earlier Fleetwright `install.sh` left its own units in `~/.config/systemd/user`, they shadow these ones: run `./install.sh --uninstall` from that checkout first.
-
-At first login OniNix creates `~/Vault` with Fleetwright's starter notes and `~/.config/fleetwright/config.toml`, only if they don't exist. It never overwrites them. `oninix.agents.vaultPath` only picks where that first seed goes; afterwards the notes folder is the `vault_path` in the Fleetwright config, and Control Station → Agents shows it next to whether the harness, the reference pages and the instruction files are in place, and tells you the settings line to add when the instructions are off. `oninix.agents.enable` turns the harness on or off on its own.
-
-Machines installed before this release don't have `AGENTS.md` and `CLAUDE.md` in `/etc/nixos`, and OniNix doesn't write there by itself. With the harness installed (`oninix.agents.enable`), run `sudo oninix-agents config-docs` to add them. It only creates missing files, in a root-owned `/etc/nixos`.
 
 ## Voice
 
@@ -79,9 +92,9 @@ For first-run troubleshooting, see the [dictation status on a VM without GPU acc
 - Game mode with the Gaming set: switches on by itself when a game starts, pauses selected apps and services and restores them when the game closes.
 - GRUB, boot splash, login screen, Reboot to UEFI, and fastfetch in Mechanicus style. Of course.
 
-| BeOS / Haiku Deskbar and tabs | KDE Plasma 6 Breeze and Kickoff |
+| Control Station (desktop styles & settings) | KDE Plasma 6 Breeze and Kickoff |
 |---|---|
-| ![BeOS / Haiku desktop style](docs/screenshots/beos-haiku.png) | ![KDE Plasma 6 Breeze desktop style](docs/screenshots/plasma-breeze.png) |
+| ![Control Station](docs/screenshots/control-station.png) | ![KDE Plasma 6 Breeze desktop style](docs/screenshots/plasma-breeze.png) |
 
 | Luciole file manager | Floating titlebars with Pin button |
 |---|---|
@@ -130,22 +143,44 @@ For first-run troubleshooting, see the [dictation status on a VM without GPU acc
 
 The screenshots use a demo account. [Encrypted boot](docs/screenshots/luks-unlock.png) · [Boot splash](docs/screenshots/plymouth.png).
 
+## Why not just Omarchy
+
+Omarchy is great. It inspired a lot of this and I'm not ashamed. It has Btrfs snapshots and dictation too. So here is what I wanted that it doesn't do:
+
+| | Omarchy | OniNix |
+|---|---|---|
+| Base | Arch Linux | NixOS: the whole system is one config you can read |
+| Going back | Btrfs snapshots (systemd-boot on newer UEFI installs; Limine on BIOS and older installs) | Retained system generations in GRUB, packages and config together |
+| Changing the system | Menus, scripts, the package manager | Ask the machine spirit, read the diff, apply or don't |
+| Settings | Omarchy menu and dotfiles | Control Station, with search |
+| Dictation | Superwhisper, local model optional | Local Whisper, sized to your hardware by a benchmark |
+| Windows | Tiling, scrolling, and floating workspaces with titlebars in 4.6 | Floating or tiling per workspace, animated Pin button, Haiku yellow tabs, and the titlebars plugin loaded only when it matches the running Hyprland |
+| Wallpapers | Static images | Static, or live from Wallpaper Engine's Workshop, paused under your windows |
+| Look | Lots of themes | Four desktop styles, Retrosmart/Papirus/Breeze icons, live palettes and Mechanicus from GRUB to the lock screen |
+
+[Omarchy snapshots](https://omarchy.org/manual/system-snapshots/) · [Omarchy dictation](https://omarchy.org/news/2026/11/omarchy-4-5/)
+
+## Agents and the harness
+
+With the AI set, an installed OniNix is ready for coding agents without setup. Claude Code and Codex come with instructions that explain this system: it is a NixOS flake in `/etc/nixos`, `settings.nix` is the file to change, build and read the diff before you switch, and `nixos-rebuild switch --rollback` takes you back. They also know the `oninix.*` options and the `oninix-*` tools.
+
+The instructions live in the system, so an OniNix update updates them. Claude Code reads `/etc/claude-code/CLAUDE.md` and two skills from `/etc/claude-code/.claude/skills`. Codex reads the same two skills from `/etc/codex/skills` and a short pointer from `/etc/codex/config.toml`. If you set your own `developer_instructions` in `~/.codex/config.toml`, it replaces that pointer. The longer pages (options, safe changes, tools, workflow) are in `/etc/oninix/agents`, which exists on every OniNix machine, and agents open them only when they need them. Your own `~/.claude` and `~/.codex` files stay yours.
+
+The instruction files are opt-in. `oninix.agents.instructions.enable` is off by default, and the installer writes `oninix.agents.instructions.enable = true;` into `settings.nix` when you choose the AI set. If you are upgrading from 0.3, nothing in `/etc/claude-code` or `/etc/codex` changes until you add that line yourself, so an update never takes over agent policy you manage by hand. With it on, OniNix owns `/etc/claude-code/CLAUDE.md`, the two skills and `/etc/codex/config.toml`. A file you made by hand at one of those paths is replaced at activation, and turning the option off does not bring it back. To keep your own while the option is on, define the same `environment.etc` entry in `settings.nix`: your definition wins, and if you give only `text` it is installed as a read-only copy unless you set `mode`. The harness itself (`oninix.agents.enable`, which follows the AI set) works without the instruction files.
+
+The harness is [Fleetwright](https://github.com/ilyakubryakov/fleetwright), packaged by OniNix. Open a terminal in a project and run `agent` to start Claude Code or Codex in a tmux session you can leave and come back to. `fleet-search` finds earlier decisions in your notes, `agent-ledger` shows where tokens went, and `agent-review` asks the other agent to check a change. Two user timers refresh the search index and the ledger every hour, and they wait while Game mode is on. If an earlier Fleetwright `install.sh` left its own units in `~/.config/systemd/user`, they shadow these ones: run `./install.sh --uninstall` from that checkout first.
+
+At first login OniNix creates `~/Vault` with Fleetwright's starter notes and `~/.config/fleetwright/config.toml`, only if they don't exist. It never overwrites them. `oninix.agents.vaultPath` only picks where that first seed goes; afterwards the notes folder is the `vault_path` in the Fleetwright config, and Control Station → Agents shows it next to whether the harness, the reference pages and the instruction files are in place, and tells you the settings line to add when the instructions are off. `oninix.agents.enable` turns the harness on or off on its own.
+
+Machines installed before this release don't have `AGENTS.md` and `CLAUDE.md` in `/etc/nixos`, and OniNix doesn't write there by itself. With the harness installed (`oninix.agents.enable`), run `sudo oninix-agents config-docs` to add them. It only creates missing files, in a root-owned `/etc/nixos`.
+
 ## Install
 
-### Get the ISO
+Download and verify [oninix-latest-x86_64.iso](https://oninix.k3lmiir.eu/iso/oninix-latest-x86_64.iso) (see [Get the ISO](#get-the-iso) above). If you saved the file under another name, run `sha256sum` on that file and compare the result with the line in [SHA256SUMS](https://oninix.k3lmiir.eu/iso/SHA256SUMS) by eye.
 
-Download [oninix-latest-x86_64.iso](https://oninix.k3lmiir.eu/iso/oninix-latest-x86_64.iso). It is one file of about 4 GB, and the download can be resumed. Older releases and `SHA256SUMS` are in the [same folder](https://oninix.k3lmiir.eu/iso/).
+### Verify on Windows
 
-Check the file you downloaded before writing it to a stick. On Linux, in the download folder:
-
-```sh
-curl -fsSO https://oninix.k3lmiir.eu/iso/SHA256SUMS
-sha256sum --ignore-missing -c SHA256SUMS
-```
-
-It must print `oninix-latest-x86_64.iso: OK`. If I saved the file under another name, I run `sha256sum` on that file and compare the result with the line in `SHA256SUMS` by eye.
-
-On Windows, in PowerShell in the download folder:
+In PowerShell in the download folder:
 
 ```powershell
 (Get-FileHash oninix-latest-x86_64.iso).Hash
@@ -194,10 +229,10 @@ On Linux, find the stick and write the image to the whole device, not a partitio
 
 ```sh
 lsblk -d -o NAME,SIZE,MODEL,TRAN
-sudo dd if=oninix.iso of=/dev/sdX bs=4M status=progress conv=fsync
+sudo dd if=oninix-latest-x86_64.iso of=/dev/sdX bs=4M status=progress conv=fsync
 ```
 
-Replace `sdX` with your stick. Get it wrong and you erase another disk. GNOME Disks with **Restore Disk Image** or Fedora Media Writer do the same with a window.
+Replace `sdX` with your stick (and replace `oninix-latest-x86_64.iso` with the built `.iso` filename if you built it from source). Get the target device wrong and you erase another disk. GNOME Disks with **Restore Disk Image** or Fedora Media Writer do the same with a window.
 
 ### Boot and install
 
@@ -210,7 +245,7 @@ The installer asks for the disk, encryption, your name, login, password, compute
 - **Gaming:** Steam, Proton, Game mode, launchers
 - **Coding:** editors, toolchains, developer tools
 - **Music:** low-latency audio and a DAW
-- **AI:** Claude Code and Codex (the machine spirit needs one of them) and local models through Ollama
+- **AI:** Claude Code and Codex (the machine spirit uses one of them, or Antigravity with file-backed OAuth or `GEMINI_API_KEY`) and local models through Ollama
 - **Unity:** Unity Hub and the editor launcher
 
 The installer has two modes. Pick one first.

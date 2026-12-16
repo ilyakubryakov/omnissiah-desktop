@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OniNix</title>
-<meta name="description" content="OmnissiaNix: NixOS with a Hyprland desktop, local voice and a machine spirit that changes the system when you ask, with a diff and an undo.">
+<meta name="description" content="OniNix: NixOS with a Hyprland desktop, four live-switchable styles, local dictation, and a machine spirit that previews system changes with a diff and an undo.">
 <link rel="icon" href="assets/mechanicus.png">
 <style>
 :root {
@@ -64,25 +64,42 @@ footer { padding: 64px 0 48px; color: var(--dim); font-size: 14px; text-align: c
   <header>
     <img class="mark" src="assets/mechanicus.png" alt="OniNix mark">
     <h1>ONINIX</h1>
-    <div class="kicker">OmnissiaNix</div>
-    <p class="lead">My Hyprland desktop on NixOS, with local dictation and a machine spirit that builds and previews the system changes you ask for.</p>
+    <div class="kicker">Hyprland on NixOS</div>
+    <p class="lead">A Hyprland desktop on NixOS with four live-switchable styles (including BeOS / Haiku and KDE Plasma 6 Breeze), local dictation, and a machine spirit that builds and previews system changes with a diff and an undo.</p>
     <div class="cta">
-      <a class="btn primary" href="#install">Install</a>
-      <a class="btn ghost" href="https://github.com/ilyakubryakov/omnissiah-desktop/">Source</a>
+      <a class="btn primary" href="https://oninix.k3lmiir.eu/iso/oninix-latest-x86_64.iso">Download ISO</a>
+      <a class="btn ghost" href="#try">Try in a VM</a>
+      <a class="btn ghost" href="https://github.com/ilyakubryakov/omnissiah-desktop/">GitHub</a>
     </div>
-    <img class="shot hero-shot" width="1920" height="1080" decoding="async" src="screenshots/control-station.png" alt="Control Station on the OniNix desktop">
+    <img class="shot hero-shot" width="1920" height="1080" decoding="async" src="screenshots/beos-haiku.png" alt="BeOS / Haiku desktop style on OniNix with yellow window tabs and vertical Deskbar">
   </header>
+
+  <section id="try">
+    <h2>Try OniNix in a VM</h2>
+    <p class="sub">Download the ready-to-boot live ISO (~4 GB, resumable), no Nix installation required. Versioned releases and checksums live in the <a href="https://oninix.k3lmiir.eu/iso/">ISO folder</a>.</p>
+    <div class="steps">
+      <div class="card"><h3>Download &amp; verify</h3><p>Grab <a href="https://oninix.k3lmiir.eu/iso/oninix-latest-x86_64.iso">oninix-latest-x86_64.iso</a> and check it against <a href="https://oninix.k3lmiir.eu/iso/SHA256SUMS">SHA256SUMS</a>.</p></div>
+      <div class="card"><h3>Boot in UEFI</h3><p>Use virt-manager, GNOME Boxes, or QEMU with x86-64 UEFI (OVMF), Secure Boot off, 2+ cores, 4 GiB RAM recommended, and Virtio DRM/KMS graphics.</p></div>
+      <div class="card"><h3>Switch styles live</h3><p>The live ISO auto-logs into Hyprland (user <code>nixos</code>). Press <kbd>Super</kbd> <kbd>,</kbd>, open <strong>Panels &amp; windows</strong>, and switch between BeOS / Haiku, Plasma Breeze, Omarchy Dock and Classic.</p></div>
+      <div class="card"><h3>Test the installer</h3><p>Attach an empty 32 GB+ virtual disk and launch <strong>Install OniNix</strong> to test a whole-disk (optional LUKS) install.</p></div>
+    </div>
+    <p class="sub">Verify on Linux in the download folder and confirm that it prints <code>oninix-latest-x86_64.iso: OK</code>:</p>
+<pre>curl -fsSO https://oninix.k3lmiir.eu/iso/SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS</pre>
+    <p class="sub">Already on Nix with flakes? You can also build the preconfigured demo VM (<code>demo</code> / <code>demo</code>) from source with <code>nix --extra-experimental-features 'nix-command flakes' build github:ilyakubryakov/omnissiah-desktop#nixosConfigurations.demo.config.system.build.vm &amp;&amp; ./result/bin/run-oninix-demo-vm</code>.</p>
+    <p>Tried the live ISO or installer? Share a quick <a href="https://github.com/ilyakubryakov/omnissiah-desktop/issues/new?template=boot-report.yml">Boot / VM test report</a>.</p>
+  </section>
 
   <section id="spirit">
     <h2>Tell the machine spirit what you want</h2>
     <p class="sub">Press <kbd>Super</kbd> <kbd>A</kbd>, or hold <kbd>Right Ctrl</kbd> and say it. "Install Blender." "Turn on the gaming set." "Add the German layout."</p>
     <div class="steps">
-      <div class="card"><h3>It edits a copy</h3><p>Claude Code or Codex proposes changes to a copy of settings.nix. Sign in first. The request and configuration can be sent to the agent provider.</p></div>
+      <div class="card"><h3>It edits a copy</h3><p>Claude Code, Codex, or Antigravity proposes changes to a copy of settings.nix. Sign in first (Antigravity needs file-backed OAuth or <code>GEMINI_API_KEY</code>; desktop keyring OAuth is not exposed in the sandbox). The request and configuration can be sent to the agent provider.</p></div>
       <div class="card"><h3>It builds first</h3><p>OniNix builds the new system from that copy. If it does not build, nothing changes.</p></div>
       <div class="card"><h3>You see the diff</h3><p>The config change and the package list, before anything happens.</p></div>
       <div class="card"><h3>Apply or undo</h3><p>Apply asks for sudo and activates the reviewed build. Undo restores the preceding settings and generation.</p></div>
     </div>
-    <p>If no agent is set up, enable the AI set, then sign in to Claude Code or Codex from Control Station → Agents.</p>
+    <p>If no agent is set up, enable the AI set, then sign in to Claude Code or Codex from Control Station → Agents (or configure Antigravity with file-backed OAuth or <code>GEMINI_API_KEY</code>).</p>
     <p class="quote">Read the diff before applying. A NixOS configuration can change anything an administrator can configure. Generation rollback restores system software and configuration. User data keeps its current contents.</p>
   </section>
 
@@ -92,28 +109,11 @@ footer { padding: 64px 0 48px; color: var(--dim); font-size: 14px; text-align: c
     <p>First-run troubleshooting: <a href="screenshots/voice-disabled.png">where to check dictation status in a VM</a>.</p>
   </section>
 
-  <section id="compare">
-    <h2>Why not just Omarchy</h2>
-    <p class="sub">Omarchy is great. It inspired a lot of this, and it even has Btrfs snapshots and dictation now. Here is what I wanted that it doesn't do.</p>
-    <div class="scroll">
-      <table>
-        <tr><th></th><th>Omarchy</th><th>OniNix</th></tr>
-        <tr><td>Base</td><td>Arch Linux</td><td>NixOS: the whole system is one config you can read</td></tr>
-        <tr><td>Going back</td><td>Btrfs snapshots in Limine</td><td>Retained system generations in GRUB, packages and config together</td></tr>
-        <tr><td>Changing the system</td><td>Menus, scripts, the package manager</td><td>Ask the machine spirit, read the diff, apply or don't</td></tr>
-        <tr><td>Settings</td><td>Omarchy menu and dotfiles</td><td>Control Station, with search</td></tr>
-        <tr><td>Dictation</td><td>Superwhisper, local model optional</td><td>Local Whisper, sized to your hardware by a benchmark</td></tr>
-        <tr><td>Look</td><td>Lots of themes</td><td>Live palettes and Mechanicus from GRUB to the lock screen</td></tr>
-      </table>
-    </div>
-    <p><a href="https://omarchy.org/manual/system-snapshots/">Omarchy snapshots</a> · <a href="https://omarchy.org/news/2026/11/omarchy-4-5/">Omarchy dictation</a></p>
-  </section>
-
   <section id="look">
     <h2>What it looks like</h2>
     <p class="sub">A demo desktop and the UEFI installer.</p>
     <div class="gallery">
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/beos-haiku.png" alt="BeOS / Haiku Deskbar and yellow window tabs"><figcaption>BeOS / Haiku style with vertical Deskbar, yellow window tabs and Retrosmart icons</figcaption></figure>
+      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/control-station.png" alt="Control Station on the OniNix desktop"><figcaption>Control Station: switch desktop styles live and search all system settings</figcaption></figure>
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/plasma-breeze.png" alt="KDE Plasma 6 Breeze panel and Kickoff"><figcaption>KDE Plasma 6 Breeze style with Kickoff menu and Breeze titlebars</figcaption></figure>
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/luciole.png" alt="Luciole native Wayland file manager"><figcaption>Luciole 1.1.0 themed live by the active palette with PDF and media previews</figcaption></figure>
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/floating.png" alt="Floating workspace with Pin button"><figcaption>Floating titlebars with an animated left-aligned Pin button</figcaption></figure>
@@ -157,13 +157,32 @@ footer { padding: 64px 0 48px; color: var(--dim); font-size: 14px; text-align: c
     </div>
   </section>
 
+  <section id="compare">
+    <h2>Why not just Omarchy</h2>
+    <p class="sub">Omarchy is great. It inspired a lot of this, and it has Btrfs snapshots and dictation too. Here is what I wanted that it doesn't do.</p>
+    <div class="scroll">
+      <table>
+        <tr><th></th><th>Omarchy</th><th>OniNix</th></tr>
+        <tr><td>Base</td><td>Arch Linux</td><td>NixOS: the whole system is one config you can read</td></tr>
+        <tr><td>Going back</td><td>Btrfs snapshots (systemd-boot on newer UEFI installs; Limine on BIOS and older installs)</td><td>Retained system generations in GRUB, packages and config together</td></tr>
+        <tr><td>Changing the system</td><td>Menus, scripts, the package manager</td><td>Ask the machine spirit, read the diff, apply or don't</td></tr>
+        <tr><td>Settings</td><td>Omarchy menu and dotfiles</td><td>Control Station, with search</td></tr>
+        <tr><td>Dictation</td><td>Superwhisper, local model optional</td><td>Local Whisper, sized to your hardware by a benchmark</td></tr>
+        <tr><td>Windows</td><td>Tiling, scrolling, and floating workspaces with titlebars in 4.6</td><td>Floating or tiling per workspace, animated Pin button, Haiku yellow tabs, and the titlebars plugin loaded only when it matches the running Hyprland</td></tr>
+        <tr><td>Wallpapers</td><td>Static images</td><td>Static, or live from Wallpaper Engine's Workshop, paused under your windows</td></tr>
+        <tr><td>Look</td><td>Lots of themes</td><td>Four desktop styles, Retrosmart/Papirus/Breeze icons, live palettes and Mechanicus from GRUB to the lock screen</td></tr>
+      </table>
+    </div>
+    <p><a href="https://omarchy.org/manual/system-snapshots/">Omarchy snapshots</a> · <a href="https://omarchy.org/news/2026/11/omarchy-4-5/">Omarchy dictation</a></p>
+  </section>
+
   <section id="install">
     <h2>Install</h2>
-    <p class="sub">Build the ISO with Nix on x86-64 Linux.</p>
+    <p class="sub">Download <a href="https://oninix.k3lmiir.eu/iso/oninix-latest-x86_64.iso">oninix-latest-x86_64.iso</a>, verify it against <a href="https://oninix.k3lmiir.eu/iso/SHA256SUMS">SHA256SUMS</a>, and write it to a USB stick as a disk image (DD mode in Rufus on Windows, or <code>dd</code> / GNOME Disks on Linux). Boot in UEFI mode with Secure Boot disabled, then launch <strong>Install OniNix</strong>. The installer needs a network connection and a target disk of at least 32 GB. See the <a href="https://github.com/ilyakubryakov/omnissiah-desktop#install">full installation and dual-boot guide</a>.</p>
+    <p class="sub">Or build the ISO from source with Nix on x86-64 Linux:</p>
 <pre>git clone https://github.com/ilyakubryakov/omnissiah-desktop.git
 cd omnissiah-desktop
 nix --extra-experimental-features 'nix-command flakes' build .#iso</pre>
-    <p class="sub">Write the ISO from <code>result/iso/</code> to a USB stick as a disk image. Boot in UEFI mode with Secure Boot disabled, then choose Install OniNix. The installer needs a network connection and a target disk of at least 32 GB. Review your disk, optional encryption and package sets before confirming the erase.</p>
     <p class="sub">I also run this desktop as a Nix layer on Ubuntu, Fedora and Arch. Run <code>./oninix-install</code> from the checkout and choose OniNix at the login screen. Fedora requires the community Hyprland COPR. <a href="https://github.com/ilyakubryakov/omnissiah-desktop#on-ubuntu-fedora-or-arch">Layer setup</a></p>
   </section>
 </div>
