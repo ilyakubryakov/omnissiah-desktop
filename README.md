@@ -8,7 +8,7 @@
   <a href="https://oninix.k3lmiir.eu/iso/SHA256SUMS">SHA256SUMS</a> ·
   <a href="#the-machine-spirit">Machine spirit</a> ·
   <a href="#install">Install</a> ·
-  <a href="https://ilyakubryakov.github.io/omnissiah-desktop/">Project page</a>
+  <a href="https://github.com/ilyakubryakov/omnissiah-desktop/releases">Releases</a>
 </p>
 
 ![BeOS / Haiku desktop style on OniNix](docs/screenshots/beos-haiku.png)
