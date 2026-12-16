@@ -94,7 +94,7 @@ saved=
 if [ "$save" = save ]; then
     saved=$(save_shot "$file") || saved=
 fi
-reply=$(oninix-shell ipc call screenshotPreview show "$file" "${saved:-}" "${output:-}" 2>/dev/null) || reply=
+reply=$(oninix-shell ipc call -- screenshotPreview show "$file" "${saved:-}" "${output:-}" 2>/dev/null) || reply=
 case "$reply" in
     ok|'"ok"')
         trap - EXIT INT TERM

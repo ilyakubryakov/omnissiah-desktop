@@ -69,12 +69,12 @@ class LockTests(unittest.TestCase):
         subprocess.run(['sh', HYPR / 'scripts/shot.sh', 'region'], env=env, check=True)
         self.assertEqual(clip.read_bytes(), b'SHOT_BYTES')
         args = ipc.read_text().split('\n')
-        self.assertEqual(args[:4], ['ipc', 'call', 'screenshotPreview', 'show'])
-        preview = Path(args[4])
+        self.assertEqual(args[:5], ['ipc', 'call', '--', 'screenshotPreview', 'show'])
+        preview = Path(args[5])
         self.assertEqual(preview.parent, runtime / 'oninix-shot-preview')
         self.assertTrue(preview.is_file())
         self.assertEqual(preview.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(args[5:7], ['', 'DP-3'])
+        self.assertEqual(args[6:8], ['', 'DP-3'])
         self.assertFalse((self.temp / 'Pictures').exists())
 
     def test_satty_config_is_portable_and_exits_through_the_clipboard(self):

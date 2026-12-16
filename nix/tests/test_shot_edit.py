@@ -293,13 +293,13 @@ class ShotEditTest(unittest.TestCase):
 
             self.assertEqual(wl_data.read_bytes(), b'SHOT_BYTES')
             args = ipc_log.read_text().splitlines()
-            self.assertEqual(args[:4], ['ipc', 'call', 'screenshotPreview', 'show'])
-            preview_path = Path(args[4])
+            self.assertEqual(args[:5], ['ipc', 'call', '--', 'screenshotPreview', 'show'])
+            preview_path = Path(args[5])
             self.assertTrue(preview_path.is_file())
             self.assertEqual(preview_path.parent, runtime / 'oninix-shot-preview')
             self.assertEqual(stat.S_IMODE(preview_path.stat().st_mode), 0o600)
-            self.assertEqual(args[5], '')
-            self.assertEqual(args[6], 'DP-3')
+            self.assertEqual(args[6], '')
+            self.assertEqual(args[7], 'DP-3')
 
     def _satty_stub(self, stubs: Path, body: str) -> None:
         self._make_stub(
@@ -536,7 +536,7 @@ class ShotEditTest(unittest.TestCase):
             monitors = ('[{"name":"DP-1","x":0,"y":0,"width":2560,"height":1440,"scale":1.0,"transform":0,"focused":true,"activeWorkspace":{"id":1}},'
                         '{"name":"DP-2","x":2560,"y":0,"width":2560,"height":1440,"scale":1.0,"transform":1,"focused":false,"activeWorkspace":{"id":2}}]')
             args, _ = self._run_shot_region(root, monitors, '2700,2000 100x100', 'ok')
-            self.assertEqual(args[6], 'DP-2')
+            self.assertEqual(args[7], 'DP-2')
 
     def test_satty_config_exists_with_clipboard_exit_actions(self):
         text = SATTY_CONF.read_text()
