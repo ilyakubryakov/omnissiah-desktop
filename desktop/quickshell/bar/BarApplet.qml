@@ -15,13 +15,15 @@ Item {
         && !!DesktopData.controls.laptop?.battery
         : token === "recording" ? StatusState.recording
         : token === "awake" ? StatusState.awake : true
-    readonly property int slotHeight: root.bar && root.bar.barHeight !== undefined ? root.bar.barHeight : PanelStyle.barHeight
+    readonly property int compactSlot: root.bar && root.bar.wellChipSize !== undefined ? root.bar.wellChipSize : 0
+    readonly property int slotHeight: compactSlot > 0 ? compactSlot : (root.bar && root.bar.barHeight !== undefined ? root.bar.barHeight : PanelStyle.barHeight)
+    readonly property bool vertical: !!(root.bar && root.bar.vertical)
     implicitWidth: loader.item ? loader.item.implicitWidth : 0
-    implicitHeight: slotHeight
+    implicitHeight: compactSlot > 0 ? compactSlot : (loader.item && vertical ? loader.item.implicitHeight : slotHeight)
 
     Loader {
         id: loader
-        height: parent.height
+        height: root.compactSlot > 0 ? root.compactSlot : (root.vertical ? implicitHeight : parent.height)
         sourceComponent: ({
             applications: applications, notebook: notebook, tray: tray, network: network, battery: battery,
             recording: recording, awake: awake, capture: capture, microphone: microphone,
@@ -166,7 +168,7 @@ Item {
             readonly property bool wired: links.some(c => c.type === "ethernet")
             readonly property bool wireless: links.some(c => c.type === "wifi")
             glyph: wired ? "\u{F0200}" : wireless ? "\u{F05A9}" : "\u{F05AA}"
-            label: wired || wireless ? "" : ({full: "Connected", portal: "Sign-in required", limited: "Limited", none: "Offline"})[DesktopData.network.connectivity] || "Network"
+            label: root.vertical || wired || wireless ? "" : ({full: "Connected", portal: "Sign-in required", limited: "Limited", none: "Offline"})[DesktopData.network.connectivity] || "Network"
             tint: Colors.foreground
             onClicked: networkPopup.togglePinned()
             BarPopup {
@@ -184,7 +186,7 @@ Item {
             id: batterySeg
             readonly property var battery: (DesktopData.controls.laptop || {}).battery
             glyph: battery && battery.status === "Charging" ? "\u{F089F}" : "\u{F008E}"
-            label: battery ? battery.percent + "%" : "--"
+            label: root.vertical ? "" : (battery ? battery.percent + "%" : "--")
             tint: battery && battery.percent <= 15 && battery.status === "Discharging" ? Colors.red : Colors.foreground
             onClicked: powerPopup.togglePinned()
             BarPopup {
@@ -253,6 +255,7 @@ Item {
                 DropdownRow { glyph: captureMenu.cap.audio === "yes" ? "\u{F0132}" : "\u{F0131}"; label: "Record system audio"; current: captureMenu.cap.audio === "yes"; onClicked: captureMenu.flip("audio") }
                 DropdownRow { glyph: captureMenu.cap.mic === "yes" ? "\u{F0132}" : "\u{F0131}"; label: "Record microphone"; current: captureMenu.cap.mic === "yes"; onClicked: captureMenu.flip("mic") }
                 DropdownRow { glyph: captureMenu.cap.pointer === "yes" ? "\u{F0132}" : "\u{F0131}"; label: "Show pointer"; current: captureMenu.cap.pointer === "yes"; onClicked: captureMenu.flip("pointer") }
+                DropdownRow { glyph: captureMenu.cap.backdrop === "yes" ? "\u{F0132}" : "\u{F0131}"; label: "Styled backdrop"; current: captureMenu.cap.backdrop === "yes"; onClicked: captureMenu.flip("backdrop") }
                 DropdownRow { header: true; label: "Now" }
                 DropdownRow {
                     glyph: StatusState.recording ? "\u{F0667}" : "\u{F0D5D}"
@@ -265,6 +268,12 @@ Item {
                     label: "Capture and save"
                     detail: captureMenu.pretty(captureMenu.cap.key_save)
                     onClicked: captureMenu.now("save")
+                }
+                DropdownRow {
+                    glyph: "\u{F020B}"
+                    label: "Pick colour"
+                    detail: "Super+Print"
+                    onClicked: { captureMenu.open = false; Hypr.exec("sh -c 'sleep 0.2; exec " + StatusState.scripts + "capture.sh colour'") }
                 }
                 DropdownRow {
                     glyph: "\u{F024F}"
@@ -323,7 +332,7 @@ Item {
             readonly property var sink: Pipewire.defaultAudioSink
             readonly property var audio: sink ? sink.audio : null
             glyph: audio && audio.muted ? "\u{F075F}" : "\u{F057E}"
-            label: audio ? Math.round(audio.volume * 100) + "%" : "--"
+            label: root.vertical ? "" : (audio ? Math.round(audio.volume * 100) + "%" : "--")
             tabular: true
             tint: audio && audio.muted ? Colors.muted : Colors.foreground
             toolTip: !audio ? "No output device"
@@ -363,10 +372,16 @@ Item {
             toolTip: "Control Center · " + (DesktopData.controls.mode || "normal") + " · Super+Ctrl+C"
             tint: (DesktopData.controls.mode || "normal") === "normal" ? Colors.foreground : Colors.accent
             onClicked: controlCenter.togglePinned()
-            readonly property bool primary: root.bar.screen === Shared.Screens.main
-            onPrimaryChanged: ControlCenterState.chips += primary ? 1 : -1
-            Component.onCompleted: if (primary) ControlCenterState.chips += 1
-            Component.onDestruction: if (primary) ControlCenterState.chips -= 1
+            readonly property bool primary: root.visible && root.bar.screen === Shared.Screens.main
+            property bool primaryCounted: false
+            function syncPrimary() {
+                if (primaryCounted === primary) return
+                primaryCounted = primary
+                ControlCenterState.chips += primaryCounted ? 1 : -1
+            }
+            onPrimaryChanged: syncPrimary()
+            Component.onCompleted: syncPrimary()
+            Component.onDestruction: if (primaryCounted) { primaryCounted = false; ControlCenterState.chips -= 1 }
             Connections {
                 target: ControlCenterState
                 function onToggleRequested() { if (controlsSeg.primary) controlCenter.togglePinned() }
@@ -379,8 +394,10 @@ Item {
                 ControlCenterCard {
                     Layout.fillWidth: true
                     opened: controlCenter.opened
-                    heightLimit: (root.bar.screen ? root.bar.screen.height : Shared.DesktopStyle.px(720))
-                                 - root.bar.height - PanelStyle.outerGap - Shared.DesktopStyle.px(50)
+                    heightLimit: Math.max(Shared.DesktopStyle.tileHeight * 2,
+                        (root.bar.screen ? root.bar.screen.height : Shared.DesktopStyle.px(720))
+                        - (root.bar.vertical ? Shared.DesktopStyle.space4 : root.bar.height)
+                        - PanelStyle.outerGap - Shared.DesktopStyle.px(50))
                     onSettingsRequested: page => { controlCenter.dismiss(); root.bar.openPanel(page || "controls") }
                 }
             }

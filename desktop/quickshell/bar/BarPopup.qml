@@ -223,11 +223,13 @@ PanelWindow {
     Timer { id: enter; interval: 180; onTriggered: if (Popup.hoverMayOpen(root)) root.reveal(false) }
     Timer { id: leave; interval: 800; onTriggered: if (Popup.leaveCloses(root)) root.dismiss() }
     Timer { interval: 1000; repeat: true; running: root.opened && root.idleClose > 0; onTriggered: if (Popup.idleCloses(root, Date.now())) root.dismiss() }
-    readonly property bool dockCatcher: ShellLayout.isDock && !catchBarClicks
+    readonly property bool dockCatcher: (ShellLayout.isDock || ShellLayout.isBeos || ShellLayout.isPlasma) && !catchBarClicks
     Shared.ClickCatcher {
         active: root.catchesOutside && !root.dockCatcher
         topInset: root.catchBarClicks ? 0 : PanelStyle.topChromeHeight
         bottomInset: root.catchBarClicks ? 0 : PanelStyle.bottomChromeHeight
+        leftInsetFor: root.catchBarClicks ? null : (name => ShellLayout.dockEdgeClearanceFor(name, "left"))
+        rightInsetFor: root.catchBarClicks ? null : (name => ShellLayout.dockEdgeClearanceFor(name, "right"))
         onClicked: root.dismiss()
     }
     Variants {
@@ -238,13 +240,16 @@ PanelWindow {
             required property var modelData
             readonly property var dockEntry: ShellLayout.dockClearances[modelData.name]
             readonly property var dockOwner: dockEntry?.owner
-            readonly property var dockHole: Dock.catcherInputRect(dockEntry?.edge, width, height,
-                margins.top, dockOwner?.width, dockOwner?.dockInput)
+            readonly property var dockHole: dockOwner?.plasmaInput
+                ? Dock.panelCatcherRect(dockOwner?.edge ?? dockEntry?.edge, width, height,
+                    dockOwner?.width ?? 0, dockOwner?.height ?? 0, dockOwner.plasmaInput)
+                : Dock.catcherInputRect(dockOwner?.edge ?? dockEntry?.edge, width, height,
+                    margins.top, dockOwner?.width, dockOwner?.dockInput ?? dockOwner?.deskbarInput)
             screen: modelData
             color: "transparent"
             anchors { top: true; bottom: true; left: true; right: true }
             margins.top: Dock.topBarGeometry(ShellLayout.dockBarHeight, ShellLayout.dockBarStyle,
-                n => Shared.DesktopStyle.px(n)).clearance
+                n => Shared.DesktopStyle.px(n)).clearance * (ShellLayout.isDock ? 1 : 0)
             exclusionMode: ExclusionMode.Ignore
             WlrLayershell.layer: WlrLayer.Top
             WlrLayershell.namespace: "oninix-click-catcher"

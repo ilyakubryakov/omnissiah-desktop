@@ -22,7 +22,10 @@ ColumnLayout {
     readonly property bool showLivePlacement: !!liveWallpaperId && !!livePlacement
     readonly property var wallpaper: appearance.wallpaper || ({})
     readonly property var desktop: appearance.desktop || ({})
-    readonly property string effects: desktop.effects || (Quickshell.env("ONINIX_HYPR_EFFECTS") === "omarchy" ? "omarchy" : "classic")
+    readonly property string effects: {
+        const preset = desktop.effects || Quickshell.env("ONINIX_HYPR_EFFECTS")
+        return ["omarchy", "haiku", "breeze"].includes(preset) ? preset : "classic"
+    }
     readonly property string activeVariant: (appearance.palettes.find(p => p.id === appearance.schedule.palette) || {}).mode || "dark"
     readonly property string targetSlot: wallpaper.mode === "variant" ? (wallpaperVariant || activeVariant) : "shared"
     readonly property string selectedWallpaper: wallpaper[targetSlot] || wallpaper.shared || ""
@@ -42,6 +45,11 @@ ColumnLayout {
         "Panel shape": ["panelTab", "look"], "Group colors": ["panelTab", "look"], "Button accents": ["panelTab", "look"],
         "Dock visibility": ["panelTab", "layout"], "Dock icons": ["panelTab", "layout"], "Dock magnification": ["panelTab", "layout"],
         "Position": ["panelTab", "layout"],
+        "Deskbar": ["panelTab", "layout"], "Deskbar replicants": ["panelTab", "look"],
+        "Window tab double-click": ["panelTab", "layout"],
+        "Plasma panel": ["panelTab", "layout"], "Application launcher": ["panelTab", "layout"],
+        "Task Manager style": ["panelTab", "layout"], "Inline System Tray": ["panelTab", "look"],
+        "Peek at Desktop button": ["panelTab", "layout"],
         "Top bar style": ["panelTab", "look"], "Frosted glass popups": ["panelTab", "look"],
         "Compositor effects": ["panelTab", "windows"], "Hyprland effects": ["panelTab", "windows"],
         "Windows & motion": ["panelTab", "windows"], "Panel corners": ["panelTab", "windows"],
@@ -358,7 +366,7 @@ ColumnLayout {
     SettingsGroup {
         visible: root.section === "panels"
         title: "Desktop style"
-        footer: "Switching styles preserves all settings of both Classic and Omarchy Dock."
+        footer: "Switching styles preserves all settings of Classic, Omarchy Dock, BeOS / Haiku and Plasma Breeze."
         SettingsRow {
             stacked: true
             GridLayout {
@@ -369,105 +377,12 @@ ColumnLayout {
                 Repeater {
                     model: [
                         { id: "classic", name: "Classic", detail: "Two panels · current layout and groups" },
-                        { id: "omarchy", name: "Omarchy Dock", detail: "Top glass bar · floating bottom dock" }
+                        { id: "omarchy", name: "Omarchy Dock", detail: "Top glass bar · floating bottom dock" },
+                        { id: "beos", name: "BeOS / Haiku", detail: "Vertical Deskbar · replicants · yellow tabs" },
+                        { id: "plasma", name: "Plasma Breeze", detail: "Floating panel · Kickoff · Task Manager" }
                     ]
-                    Rectangle {
-                        id: desktopCard
-                        required property var modelData
-                        readonly property bool active: ShellLayout.layout === modelData.id
-                        readonly property bool dockPreview: modelData.id === "omarchy"
-                        Layout.fillWidth: true
-                        implicitHeight: Shared.DesktopStyle.px(136)
-                        radius: Shared.DesktopStyle.radiusSmall
-                        color: Colors.background
-                        border.width: active ? Shared.DesktopStyle.px(2) : 1
-                        border.color: active || activeFocus || desktopMouse.containsMouse ? Colors.accent : Colors.selection
-                        Behavior on border.color { ColorAnimation { duration: Shared.DesktopStyle.fast } }
-                        activeFocusOnTab: true
-                        enabled: !DesktopData.busy
-                        function choose() { ShellLayout.change(["layout", modelData.id]) }
-                        Accessible.role: Accessible.Button
-                        Accessible.name: modelData.name + " desktop style"
-                        Accessible.onPressAction: choose()
-                        Keys.onReturnPressed: choose()
-                        Keys.onSpacePressed: choose()
-
-                        Rectangle {
-                            id: previewBox
-                            anchors { top: parent.top; left: parent.left; right: parent.right; margins: Shared.DesktopStyle.space3 }
-                            height: Shared.DesktopStyle.px(64)
-                            color: Colors.darkBackground
-                            radius: Shared.DesktopStyle.radiusBadge
-                            clip: true
-
-                            Rectangle {
-                                x: desktopCard.dockPreview ? Shared.DesktopStyle.px(8) : 0
-                                y: desktopCard.dockPreview ? Shared.DesktopStyle.px(5) : 0
-                                width: parent.width - 2 * x
-                                height: Shared.DesktopStyle.px(9)
-                                radius: desktopCard.dockPreview ? Shared.DesktopStyle.radiusBadge : 0
-                                color: desktopCard.active ? Colors.accent : Colors.selection
-                            }
-                            Rectangle {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                width: desktopCard.dockPreview ? Math.round(parent.width * 0.56) : parent.width
-                                height: desktopCard.dockPreview ? Shared.DesktopStyle.px(13) : Shared.DesktopStyle.px(9)
-                                y: parent.height - height - (desktopCard.dockPreview ? Shared.DesktopStyle.px(5) : 0)
-                                radius: desktopCard.dockPreview ? Shared.DesktopStyle.radiusBadge : 0
-                                color: desktopCard.active ? Colors.accent : Colors.selection
-                                Row {
-                                    visible: desktopCard.dockPreview
-                                    anchors.centerIn: parent
-                                    spacing: Shared.DesktopStyle.space1
-                                    Repeater {
-                                        model: 6
-                                        Rectangle {
-                                            width: Shared.DesktopStyle.px(6)
-                                            height: width
-                                            radius: Shared.DesktopStyle.radiusBadge
-                                            color: Colors.background
-                                            opacity: 0.85
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Column {
-                            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Shared.DesktopStyle.space3 }
-                            spacing: Shared.DesktopStyle.space1
-                            RowLayout {
-                                width: parent.width
-                                UiLabel {
-                                    text: desktopCard.modelData.name
-                                    font.pixelSize: Shared.DesktopStyle.fontSize
-                                    font.weight: desktopCard.active ? Font.DemiBold : Font.Normal
-                                    Layout.fillWidth: true
-                                }
-                                UiLabel {
-                                    visible: desktopCard.active
-                                    text: "Active"
-                                    color: Colors.accent
-                                    font.pixelSize: Shared.DesktopStyle.px(11)
-                                }
-                            }
-                            UiLabel {
-                                width: parent.width
-                                text: desktopCard.modelData.detail
-                                color: Colors.muted
-                                font.pixelSize: Shared.DesktopStyle.px(11)
-                                elide: Text.ElideRight
-                                wrapMode: Text.NoWrap
-                            }
-                        }
-
-                        MouseArea {
-                            id: desktopMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: desktopCard.choose()
-                        }
+                    DesktopStyleCard {
+                        onChosen: id => ShellLayout.change(["layout", id])
                     }
                 }
             }
@@ -477,17 +392,22 @@ ColumnLayout {
     Segmented {
         visible: root.section === "panels"
         Layout.alignment: Qt.AlignHCenter
-        model: ShellLayout.isDock
-            ? [{id: "layout", title: "Dock"}, {id: "look", title: "Top bar"}, {id: "windows", title: "Windows"},
-               {id: "text", title: "Text & metrics"}, {id: "cards", title: "Desktop cards"}]
-            : [{id: "layout", title: "Layout"}, {id: "look", title: "Panels"}, {id: "windows", title: "Windows"},
-               {id: "text", title: "Text & metrics"}, {id: "cards", title: "Desktop cards"}]
+        model: (ShellLayout.isDock
+            ? [{id: "layout", title: "Dock"}, {id: "look", title: "Top bar"}]
+            : ShellLayout.isBeos
+                ? [{id: "layout", title: "Deskbar"}, {id: "look", title: "Replicants"}]
+                : ShellLayout.isPlasma
+                    ? [{id: "layout", title: "Panel"}, {id: "look", title: "Tray"}]
+                    : [{id: "layout", title: "Layout"}, {id: "look", title: "Panels"}])
+            .concat([{id: "windows", title: "Windows"}, {id: "text", title: "Text & metrics"}, {id: "cards", title: "Desktop cards"}])
         current: root.panelTab
         onChosen: id => root.panelTab = id
     }
 
-    PanelEditor { visible: root.section === "panels" && !ShellLayout.isDock && root.panelTab === "layout"; Layout.fillWidth: true }
+    PanelEditor { visible: root.section === "panels" && ShellLayout.layout === "classic" && root.panelTab === "layout"; Layout.fillWidth: true }
     DockSettings { visible: root.section === "panels" && ShellLayout.isDock && (root.panelTab === "layout" || root.panelTab === "look"); tab: root.panelTab === "look" ? "topbar" : "dock"; Layout.fillWidth: true }
+    BeosSettings { visible: root.section === "panels" && ShellLayout.isBeos && (root.panelTab === "layout" || root.panelTab === "look"); tab: root.panelTab === "look" ? "replicants" : "deskbar"; Layout.fillWidth: true }
+    PlasmaSettings { visible: root.section === "panels" && ShellLayout.isPlasma && (root.panelTab === "layout" || root.panelTab === "look"); tab: root.panelTab === "look" ? "tray" : "panel"; Layout.fillWidth: true }
 
     SettingsGroup {
         visible: root.section === "panels" && root.panelTab === "cards"
@@ -517,7 +437,7 @@ ColumnLayout {
     }
 
     SettingsGroup {
-        visible: root.section === "panels" && !ShellLayout.isDock && root.panelTab === "look"
+        visible: root.section === "panels" && ShellLayout.layout === "classic" && root.panelTab === "look"
         title: "Panel shape"
         footer: "Panel shape applies to both bars. Islands join when tiled windows fill this display, or a window is maximized; floating windows keep islands."
         SettingsRow {
@@ -585,19 +505,31 @@ ColumnLayout {
         }
     }
 
-    LayoutSettings { visible: root.section === "panels" && !ShellLayout.isDock && root.panelTab === "look"; Layout.fillWidth: true }
+    LayoutSettings { visible: root.section === "panels" && ShellLayout.layout === "classic" && root.panelTab === "look"; Layout.fillWidth: true }
 
     SettingsGroup {
         visible: root.section === "panels" && root.panelTab === "windows"
         title: "Compositor effects"
-        footer: "Independent of Classic or Omarchy Dock panels. Omarchy adds eased window scaling and fades, gradient borders, squircle corners and frosted glass blur (disabled automatically on laptop battery). Workspace changes are instant."
+        footer: "Independent of desktop panel style. Omarchy adds eased window scaling and fades, gradient borders, squircle corners and frosted glass blur (disabled automatically on laptop battery). Haiku uses crisp 1 px borders, zero rounding and partial-width yellow titlebar tabs. Breeze uses 1 px accent borders, 6 px rounding, soft shadows and subtle blur."
         SettingsRow {
             title: "Hyprland effects"
             Segmented {
-                model: [{id: "classic", title: "Classic"}, {id: "omarchy", title: "Omarchy"}]
+                model: [{id: "classic", title: "Classic"}, {id: "omarchy", title: "Omarchy"}, {id: "haiku", title: "Haiku"}, {id: "breeze", title: "Breeze"}]
                 current: root.effects
                 enabled: !DesktopData.busy
                 onChosen: id => root.act(["desktop", "effects", id])
+            }
+        }
+        SettingsRow {
+            id: matchEffectsRow
+            readonly property string matchedEffect: ({ classic: "classic", omarchy: "omarchy", beos: "haiku", plasma: "breeze" })[ShellLayout.layout] || "classic"
+            readonly property string matchedTitle: ({ classic: "Classic", omarchy: "Omarchy", haiku: "Haiku", breeze: "Breeze" })[matchedEffect] || "Classic"
+            title: "Sync with desktop style"
+            subtitle: "Apply the " + matchedTitle + " Hyprland effects preset for the current desktop style"
+            UiButton {
+                text: "Match desktop style"
+                enabled: !DesktopData.busy && root.effects !== matchEffectsRow.matchedEffect
+                onClicked: root.act(["desktop", "effects", matchEffectsRow.matchedEffect])
             }
         }
         Repeater {

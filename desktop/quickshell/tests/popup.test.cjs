@@ -71,7 +71,7 @@ for (const name of fs.readdirSync(__dirname + '/../bar').filter(name => name.end
     assert.doesNotMatch(read('bar/' + name), /hoverOpens: false/, name);
 const state = read('bar/PopupState.qml');
 assert.match(state, /if \(!Popup\.mayClaim\(current, card, explicit\)\) return false/);
-assert.match(state, /function barPressed\(source\) \{ if \(Popup\.barPressCloses\(current, source\)\) current\.dismiss\(\) \}/);
+assert.match(state, /function barPressed\(source\) \{\s*panelPressed\(source\)\s*if \(Popup\.barPressCloses\(current, source\)\) current\.dismiss\(\)\s*\}/);
 assert.match(card, /property Item triggerItem: anchorItem/);
 assert.match(shelfPopup, /triggerItem: root/);
 assert.match(read('bar/Seg.qml'), /onPressed: PopupState\.barPressed\(root\)\n\s+onClicked:/);

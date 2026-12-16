@@ -53,6 +53,6 @@ assert.equal(m.powerChipPlaced({}, 'primary', true), true, 'the dock layout has 
     assert.equal(m.stationGroupPlaced(classic, 'primary', false), true);
     assert.equal(m.stationGroupPlaced({primary: {top: ['status'], bottom: ['media'], hidden: ['metrics']}}, 'primary', false), false);
     assert.equal(m.stationGroupPlaced({}, 'primary', true), true);
-    assert.match(page, /powerChip: Items\.powerChipPlaced\(ShellPrefs\.layouts, "primary", ShellLayout\.isDock\)/);
+    assert.match(page, /powerChip: Items\.powerChipPlaced\(ShellPrefs\.layouts, "primary", ShellLayout\.isDock \|\| ShellLayout\.isBeos \|\| ShellLayout\.isPlasma\)/);
 }
 console.log('bar items: ok');

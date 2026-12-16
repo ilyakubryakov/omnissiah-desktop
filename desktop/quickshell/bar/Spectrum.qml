@@ -13,7 +13,7 @@ Singleton {
     readonly property bool running: cava.running
     readonly property bool wanted: MusicViz.available && PanelBriefing.player !== null
         && PanelBriefing.player.playbackState === MprisPlaybackState.Playing
-        && (ShellLayout.isDock
+        && (ShellLayout.isDock || ShellLayout.isSinglePanel
             ? Shared.PowerState.screenOn && Quickshell.screens.some(s => !Dock.isMonitorFullscreen(Hypr.clients, Hypr.monitors, s.name))
             : !Shared.DesktopStyle.fullscreen)
     Process {

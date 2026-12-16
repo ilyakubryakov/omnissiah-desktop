@@ -7,6 +7,7 @@ import "../shared" as Shared
 RowLayout {
     id: root
     required property var barWindow
+    readonly property bool vertical: !!(barWindow && barWindow.vertical)
     property real availableWidth: 1920
     property bool showAi: true
     property bool quiet: false
@@ -15,7 +16,7 @@ RowLayout {
     function selectedProviders(providers, pins) { return providers.filter(p => pins.includes(p.id)) }
     implicitHeight: PanelStyle.barHeight
     spacing: Shared.DesktopStyle.gapHair
-    Layout.fillHeight: true
+    Layout.fillHeight: !vertical
 
     function dotColor(level) { return level === 'ok' ? Colors.green : levelColor(level) }
     function levelColor(level) {
@@ -34,7 +35,7 @@ RowLayout {
     Loader {
         id: aiLoader
         active: root.showAi; visible: active
-        Layout.fillHeight: true
+        Layout.fillHeight: !root.vertical
         sourceComponent: aiChip
     }
     Component {
@@ -45,7 +46,7 @@ RowLayout {
         Component.onCompleted: PanelBriefing.watch("ai", aiSeg, visible)
         Component.onDestruction: PanelBriefing.watch("ai", aiSeg, false)
         glyph: meters.length ? "" : '\u{F06A9}'
-        meters: root.pinnedProviders.map(p => {
+        meters: root.vertical ? [] : root.pinnedProviders.map(p => {
             const u = root.quotaSample(PanelBriefing.provider(p.id), ShellPrefs.aiChip.window)
             return { glyph: p.glyph, label: p.label, value: u.used >= 0 ? Math.round(u.used) + '%' : '--', fill: u.used / 100,
                 color: u.level === 'ok' ? Colors.foreground : root.levelColor(u.level) }

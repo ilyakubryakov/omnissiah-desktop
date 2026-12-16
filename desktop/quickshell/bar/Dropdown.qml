@@ -14,9 +14,14 @@ PopupWindow {
     default property alias content: column.data
 
     anchor.item: anchorItem
-    anchor.edges: barWindow.edge === "bottom" ? Edges.Top : Edges.Bottom
-    anchor.gravity: barWindow.edge === "bottom" ? Edges.Top : Edges.Bottom
-    anchor.margins.top: Shared.DesktopStyle.px(4)
+    anchor.edges: barWindow.edge === "bottom" ? Edges.Top
+        : barWindow.edge === "left" ? Edges.Right
+        : barWindow.edge === "right" ? Edges.Left : Edges.Bottom
+    anchor.gravity: anchor.edges
+    anchor.margins.top: barWindow.edge === "top" ? Shared.DesktopStyle.px(4) : 0
+    anchor.margins.bottom: barWindow.edge === "bottom" ? Shared.DesktopStyle.px(4) : 0
+    anchor.margins.left: barWindow.edge === "left" ? Shared.DesktopStyle.px(4) : 0
+    anchor.margins.right: barWindow.edge === "right" ? Shared.DesktopStyle.px(4) : 0
     implicitWidth: cardWidth
     implicitHeight: column.implicitHeight + Shared.DesktopStyle.px(16)
     visible: open

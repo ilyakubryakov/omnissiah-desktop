@@ -160,6 +160,10 @@ const smartClients = [fsClients[0], float];
 assert.equal(ctx.geometryPollScreen(smartClients, monitors, monitors, 'edge'), 'eDP-1');
 assert.equal(ctx.isCoveredByWindow(smartClients, monitors, 'eDP-1', 66, 10), false);
 assert.equal(ctx.isCoveredByWindow([fsClients[0], { ...float, at: [4200, 800] }], monitors, 'eDP-1', 66, 10), true);
+assert.equal(ctx.isCoveredByWindow([fsClients[0], { ...float, at: [4200, 12] }], monitors, 'eDP-1', 66, 10, 'top'), true, 'top-edge dock dodges top-anchored window');
+assert.equal(ctx.isCoveredByWindow([fsClients[0], { ...float, at: [4200, 300] }], monitors, 'eDP-1', 66, 10, 'top'), false, 'top-edge dock ignores mid-screen window');
+assert.deepEqual({ ...ctx.catcherInputRect('top', 960, 750, 40, 960, { x: 200, width: 560, height: 110 }) },
+    { x: 200, y: 0, width: 560, height: 70 }, 'top catcher leaves top dock input untouched');
 assert.equal(ctx.geometryPollScreen(smartClients, monitors, monitors, 'eDP-1'), '', 'not on the excluded output');
 for (const asleep of [{ disabled: true }, { dpmsStatus: false }, { dpmsStatus: 0 }]) {
     assert.equal(ctx.geometryPollScreen(smartClients, [monitors[0], { ...monitors[1], ...asleep }], monitors, 'edge'), '');
@@ -343,7 +347,7 @@ assert.doesNotMatch(source('OmarchyTopBar.qml'), /PanelBriefing\.toggleView/);
     assert.equal(firstChip(metrics, 'resourceCluster'), 'loadSeg');
     assert.equal(firstChip(source('WeatherChips.qml'), 'nowCluster'), 'weatherSeg');
     assert.match(metrics, /visible: resourceCluster\.expanded \|\| bar\.cpuHot/);
-    assert.match(source('BarSystem.qml'), /visible: !root\.quiet \|\| root\.expanded \|\| attention/);
+    assert.match(source('BarSystem.qml'), /visible: root\.showUpdates && \(!root\.quiet \|\| root\.expanded \|\| attention\)/);
     const bar = source('OmarchyTopBar.qml');
     const quiet = bar.split('active: topBar.telemetry === "quiet"')[1].split('active: topBar.telemetry === "full"')[0];
     assert.match(quiet, /BarSystem \{ barWindow: topBar; quiet: true; expanded: careCluster\.expanded \}/);

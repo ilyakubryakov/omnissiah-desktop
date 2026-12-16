@@ -52,27 +52,40 @@ PanelWindow {
     MouseArea { id: backdrop; anchors.fill: parent; enabled: root.opened; onClicked: root.close() }
     Rectangle {
         id: surface
-        readonly property int topEdge: PanelStyle.topChromeHeight + Shared.DesktopStyle.space2
+        readonly property int topChrome: ShellLayout.isDock
+            ? PanelStyle.topChromeHeight
+            : ShellLayout.layout === "classic"
+                ? PanelStyle.barHeight + PanelStyle.outerGap
+                : ShellLayout.dockEdgeClearanceFor(root.activeScreen?.name, "top")
+        readonly property int topEdge: topChrome + Shared.DesktopStyle.space2
         readonly property int bottomChrome: ShellLayout.isDock
             ? (ShellLayout.dockPosition === "bottom"
                 ? Math.max(Shared.DesktopStyle.px(10), ShellLayout.dockClearanceFor(root.activeScreen?.name ?? "")) : 0)
-            : PanelStyle.barHeight + PanelStyle.outerGap
+            : ShellLayout.layout === "classic"
+                ? PanelStyle.barHeight + PanelStyle.outerGap
+                : ShellLayout.dockEdgeClearanceFor(root.activeScreen?.name, "bottom")
         readonly property int bottomEdge: bottomChrome + Shared.DesktopStyle.space2
         readonly property int chrome: header.implicitHeight + column.spacing + 2 * Shared.DesktopStyle.cardPadding
         readonly property int tallest: Math.max(Shared.DesktopStyle.px(240), root.height - topEdge - bottomEdge)
+        readonly property bool anchorLeft: (ShellLayout.isBeos && ShellLayout.beosEdge === "left")
+            || (ShellLayout.isPlasma && ShellLayout.plasmaEdge === "left")
         readonly property int leftDockInset: ShellLayout.dockEdgeClearanceFor(root.activeScreen?.name, "left")
         readonly property int rightDockInset: ShellLayout.dockEdgeClearanceFor(root.activeScreen?.name, "right")
-        width: Math.min(Shared.DesktopStyle.px(440), Math.max(Shared.DesktopStyle.px(8),
-            root.width - leftDockInset - rightDockInset - Shared.DesktopStyle.space6))
+        readonly property int availW: root.width > 0 ? root.width : (root.activeScreen ? root.activeScreen.width : Shared.DesktopStyle.px(1920))
+        width: Math.min(Shared.DesktopStyle.px(440), Math.max(Shared.DesktopStyle.px(280),
+            availW - leftDockInset - rightDockInset - Shared.DesktopStyle.space6))
         height: Math.min(tallest, chrome + Math.ceil(center.implicitHeight))
-        anchors { top: parent.top; right: parent.right; rightMargin: surface.rightDockInset + Shared.DesktopStyle.space2; topMargin: topEdge }
+        x: surface.anchorLeft
+            ? surface.leftDockInset + Shared.DesktopStyle.space2
+            : Math.max(Shared.DesktopStyle.space2, availW - width - surface.rightDockInset - Shared.DesktopStyle.space2)
+        y: surface.topEdge
         enabled: root.opened
         MouseArea { anchors.fill: parent }
         radius: Shared.DesktopStyle.radiusCard
         color: Colors.surface; border.width: Shared.DesktopStyle.stroke; border.color: Colors.windowOutline
         opacity: root.opened ? 1 : 0
         transform: Translate {
-            x: root.opened ? 0 : Shared.DesktopStyle.px(24)
+            x: root.opened ? 0 : (surface.anchorLeft ? -Shared.DesktopStyle.px(24) : Shared.DesktopStyle.px(24))
             Behavior on x {
                 id: slide
                 enabled: !root.instant

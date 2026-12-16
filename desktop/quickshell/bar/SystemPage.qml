@@ -6,13 +6,18 @@ import Quickshell
 import Quickshell.Io
 import "../shared" as Shared
 import "BarItemsLogic.js" as Items
+import "BeosLogic.js" as Beos
 
 ColumnLayout {
     id: root
     spacing: Shared.DesktopStyle.space6
     property string tab: "general"
     readonly property bool laptop: Quickshell.env("ONINIX_LAPTOP") === "1"
-    readonly property bool stationChips: Items.stationGroupPlaced(ShellPrefs.layouts, "primary", ShellLayout.isDock)
+    readonly property bool beosCarePlaced: ShellLayout.isBeos
+        && Beos.isVertical(ShellLayout.beosEdge)
+        && ShellLayout.beosMode !== "mini"
+        && Beos.hasReplicant(ShellLayout.beosReplicants, "care")
+    readonly property bool stationChips: Items.stationGroupPlaced(ShellPrefs.layouts, "primary", ShellLayout.isDock || ShellLayout.isPlasma || beosCarePlaced)
     function launch(command) {
         Qt.callLater(() => Quickshell.execDetached(["oninix-app", ...command]));
     }

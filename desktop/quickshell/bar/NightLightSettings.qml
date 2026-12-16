@@ -61,4 +61,28 @@ SettingsGroup {
             onCommitted: v => DesktopData.act("nightlight-set", [String(Math.round(v)), nightGroup.nl.from, nightGroup.nl.to])
         }
     }
+    SettingsRow {
+        id: overrideRow
+        readonly property bool hasOverride: !!(nightGroup.nl && nightGroup.nl.override)
+        title: "Manual warmth"
+        subtitle: hasOverride
+            ? "Holding " + nightGroup.nl.override + " K until cleared or Night light is turned off."
+            : "Hold a warmth now without changing your schedule."
+        UiButton {
+            text: "3200 K"
+            enabled: !DesktopData.busy
+            onClicked: DesktopData.act("nightlight-override", ["3200"])
+        }
+        UiButton {
+            text: "4000 K"
+            enabled: !DesktopData.busy
+            onClicked: DesktopData.act("nightlight-override", ["4000"])
+        }
+        UiButton {
+            visible: overrideRow.hasOverride
+            text: "Clear"
+            enabled: !DesktopData.busy
+            onClicked: DesktopData.act("nightlight-clear")
+        }
+    }
 }

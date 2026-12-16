@@ -90,6 +90,16 @@ Singleton {
         }
         return best(steps, controlPressedOnCard)
     }
+    readonly property color warnText: {
+        const steps = [yellow, mix(yellow, foreground, 0.3), mix(yellow, foreground, 0.55), mix(yellow, foreground, 0.8), foreground, bright]
+        const grounds = [surface, surfaceRaised]
+        for (let i = 0; i < steps.length; i++) {
+            let reads = true
+            for (let g = 0; g < grounds.length; g++) if (contrast(steps[i], grounds[g]) < 4.5) reads = false
+            if (reads) return steps[i]
+        }
+        return best(steps, surfaceRaised)
+    }
     function firstLegible(candidates, under) {
         for (let i = 0; i < candidates.length; i++) if (contrast(candidates[i], under) >= 4.5) return candidates[i]
         return best(candidates, under)

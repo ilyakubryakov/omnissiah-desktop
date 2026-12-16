@@ -223,7 +223,7 @@ function extraDockIds(clients, pinnedIds, apps, minimizedOrder, showRunning) {
     return seen
 }
 
-function isCoveredByWindow(clients, monitors, screenName, depth, gap, edge, sideLength) {
+function isCoveredByWindow(clients, monitors, screenName, depth, gap, edge, sideLength, horizLength) {
     var list = monitors || []
     var monitor = null
     for (var i = 0; i < list.length; i++) {
@@ -236,9 +236,14 @@ function isCoveredByWindow(clients, monitors, screenName, depth, gap, edge, side
     var height = (rotated ? monitor.width : monitor.height) / scale
     var mx = monitor.x || 0
     var my = monitor.y || 0
+    var zoneDepth = Math.max(0, depth + gap + 4)
+    var hz = (horizLength > 0 && horizLength < width) ? horizLength : width
+    var hx = Math.round((width - hz) / 2)
     var zone = isVertical(edge)
         ? edgeRect(edge, height / 2, sideLength, depth, gap, width)
-        : { x: 0, y: height - Math.max(0, depth + gap + 4), width: width, height: Math.max(0, depth + gap + 4) }
+        : edge === "top"
+            ? { x: hx, y: 0, width: hz, height: zoneDepth }
+            : { x: hx, y: height - zoneDepth, width: hz, height: zoneDepth }
     var x = mx + zone.x
     var y = my + zone.y
     var activeWs = monitor.activeWorkspace ? monitor.activeWorkspace.id : null
@@ -273,12 +278,28 @@ function topBarGeometry(configuredHeight, style, px) {
 
 function catcherInputRect(edge, catcherWidth, catcherHeight, topInset, dockWidth, dockInput) {
     if (!dockInput) return { x: 0, y: 0, width: 0, height: 0 }
-    if (!isVertical(edge))
-        return { x: dockInput.x, y: catcherHeight - dockInput.height, width: dockInput.width, height: dockInput.height }
+    if (!isVertical(edge)) {
+        var ry = edge === "top" ? 0 : catcherHeight - dockInput.height
+        var rh = edge === "top" ? Math.max(0, dockInput.height - (topInset || 0)) : dockInput.height
+        return { x: dockInput.x, y: ry, width: dockInput.width, height: rh }
+    }
     var x = dockInput.x + (edge === "right" ? catcherWidth - dockWidth : 0)
     var y = dockInput.y - topInset
     var top = Math.max(0, y)
     return { x: x, y: top, width: dockInput.width, height: Math.max(0, Math.min(catcherHeight, y + dockInput.height) - top) }
+}
+
+function panelCatcherRect(edge, catcherWidth, catcherHeight, ownerWidth, ownerHeight, panelInput) {
+    if (!panelInput) return { x: 0, y: 0, width: 0, height: 0 }
+    var baseX = edge === "right" ? Math.max(0, catcherWidth - (ownerWidth || 0)) : 0
+    var baseY = edge === "bottom" ? Math.max(0, catcherHeight - (ownerHeight || 0)) : 0
+    var rx = baseX + panelInput.x
+    var ry = baseY + panelInput.y
+    var x1 = Math.max(0, rx)
+    var y1 = Math.max(0, ry)
+    var x2 = Math.min(catcherWidth, rx + panelInput.width)
+    var y2 = Math.min(catcherHeight, ry + panelInput.height)
+    return { x: x1, y: y1, width: Math.max(0, x2 - x1), height: Math.max(0, y2 - y1) }
 }
 
 function sidePopupTop(anchorY, cardHeight, screenHeight, top, gap) {

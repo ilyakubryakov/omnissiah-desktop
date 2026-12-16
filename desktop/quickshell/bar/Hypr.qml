@@ -79,7 +79,7 @@ Singleton {
         if (c.includes("kdeconnect")) return "\u{F011C}"
         if (c.includes("kitty")) return "\u{F018D}"
         if (c.includes("chrome")) return "\u{F02AF}"
-        if (c.includes("dolphin")) return "\u{F024B}"
+        if (c.includes("dolphin") || c.includes("luciole")) return "\u{F024B}"
         if (c.includes("slack")) return "\u{F04B1}"
         if (c.includes("telegram")) return "\u{F048A}"
         if (c.includes("obsidian")) return "\u{F082E}"

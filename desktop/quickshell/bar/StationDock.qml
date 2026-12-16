@@ -77,6 +77,7 @@ PanelWindow {
     readonly property bool magnifyActive: pointerInside && Shared.DesktopStyle.motion && !dragAppId && !windowsPopup.opened && !popupOpen
 
     property bool holdOpen: false
+    property bool revealArmed: false
     property string dragAppId: ""
     property point dragPoint: Qt.point(-1e6, -1e6)
     property real pointerScene: -1e6
@@ -84,7 +85,8 @@ PanelWindow {
     property string clearanceScreen: ""
 
     readonly property bool popupOpen: !!PopupState.current && PopupState.current.opened && PopupState.current.barWindow === dockWindow
-    readonly property bool engaged: dockHover.hovered || revealHover.hovered || windowsPopup.opened || popupOpen || dragAppId !== "" || shelfChip.dragActive
+    readonly property bool immediateEngaged: dockHover.hovered || windowsPopup.opened || popupOpen || dragAppId !== "" || shelfChip.dragActive
+    readonly property bool engaged: immediateEngaged || revealArmed
     onEngagedChanged: {
         if (engaged) {
             holdTimer.stop()
@@ -92,6 +94,27 @@ PanelWindow {
         } else {
             holdTimer.restart()
         }
+    }
+    Connections {
+        target: revealHover
+        function onHoveredChanged() {
+            if (revealHover.hovered) {
+                if (dockWindow.dockShown) dockWindow.revealArmed = true
+                else revealTimer.restart()
+            } else {
+                revealTimer.stop()
+                dockWindow.revealArmed = false
+            }
+        }
+    }
+    onFullscreenChanged: if (fullscreen) {
+        revealTimer.stop()
+        revealArmed = false
+    }
+    Timer {
+        id: revealTimer
+        interval: 250
+        onTriggered: if (revealHover.hovered && !dockWindow.fullscreen) dockWindow.revealArmed = true
     }
     Timer {
         id: holdTimer

@@ -71,7 +71,7 @@ ColumnLayout {
         property alias subtitle: inner.subtitle
         default property alias control: inner.control
         property bool clickable: true
-        readonly property bool hovered: area.containsMouse
+        readonly property bool hovered: rowHover.hovered
         signal clicked()
         Layout.fillWidth: true
         implicitHeight: inner.implicitHeight
@@ -80,11 +80,12 @@ ColumnLayout {
             for (let i = 0; i < kids.length; i++) if (kids[i].visible && ("stacked" in kids[i])) return kids[i] === click
             return true
         }
+        HoverHandler { id: rowHover }
         Rectangle {
             anchors { fill: parent; margins: Shared.DesktopStyle.space1 }
             radius: Shared.DesktopStyle.radiusSmall
             color: Qt.alpha(Colors.selection, 0.5)
-            visible: area.containsMouse && click.clickable
+            visible: rowHover.hovered && click.clickable
         }
         MouseArea {
             id: area
@@ -164,14 +165,40 @@ ColumnLayout {
                 id: net
                 required property var modelData
                 readonly property bool secured: modelData.security !== "" && modelData.security !== "--"
+                readonly property int prio: typeof modelData.priority === "number" ? modelData.priority : 0
                 clickable: !modelData.active
                 title: modelData.ssid
                 subtitle: DesktopData.joining === modelData.ssid ? "Connecting…"
-                    : modelData.active ? "Connected" : modelData.known ? "Saved" : ""
+                    : modelData.active ? (net.prio !== 0 ? "Connected · priority " + net.prio : "Connected")
+                    : modelData.known ? (net.prio !== 0 ? "Saved · priority " + net.prio : "Saved") : ""
                 onClicked: {
                     if (net.modelData.active || DesktopData.joining !== "") return
                     if (net.secured && !net.modelData.known) DesktopData.askSsid = net.modelData.ssid
                     else DesktopData.connectWifi(net.modelData.ssid, "")
+                }
+                RowLayout {
+                    visible: !!net.modelData.known && net.hovered
+                    spacing: Shared.DesktopStyle.space1
+                    UiButton {
+                        glyph: "\u{F0374}"
+                        implicitHeight: Shared.DesktopStyle.px(28)
+                        enabled: !DesktopData.busy && net.prio > -999
+                        Accessible.name: "Lower autoconnect priority for " + net.modelData.ssid
+                        onClicked: DesktopData.act("wifi-priority", [net.modelData.known, String(Math.max(-999, Math.min(999, net.prio - 10)))])
+                    }
+                    UiLabel {
+                        text: String(net.prio)
+                        font.pixelSize: Shared.DesktopStyle.textCaption
+                        font.features: ({ "tnum": 1 })
+                        color: net.prio !== 0 ? Colors.accent : Colors.muted
+                    }
+                    UiButton {
+                        glyph: "\u{F0415}"
+                        implicitHeight: Shared.DesktopStyle.px(28)
+                        enabled: !DesktopData.busy && net.prio < 999
+                        Accessible.name: "Raise autoconnect priority for " + net.modelData.ssid
+                        onClicked: DesktopData.act("wifi-priority", [net.modelData.known, String(Math.max(-999, Math.min(999, net.prio + 10)))])
+                    }
                 }
                 UiButton {
                     visible: !!net.modelData.known && net.hovered

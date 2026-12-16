@@ -8,8 +8,12 @@ Singleton {
     property var state: ({})
     property bool missing: true
     property bool loaded: false
-    readonly property string layout: (state.layout || Quickshell.env("ONINIX_DESKTOP_STYLE")) === "omarchy" ? "omarchy" : "classic"
+    readonly property string requestedLayout: state.layout || Quickshell.env("ONINIX_DESKTOP_STYLE") || "classic"
+    readonly property string layout: ["omarchy", "beos", "plasma"].includes(requestedLayout) ? requestedLayout : "classic"
     readonly property bool isDock: layout === "omarchy"
+    readonly property bool isBeos: layout === "beos"
+    readonly property bool isPlasma: layout === "plasma"
+    readonly property bool isSinglePanel: isBeos || isPlasma
     readonly property string dockVisibility: ["smart", "always", "autohide"].includes(state.dockVisibility) ? state.dockVisibility : "smart"
     readonly property string dockPosition: ["bottom", "left", "right"].includes(state.dockPosition) ? state.dockPosition : "bottom"
     readonly property int dockIconSize: typeof state.dockIconSize === "number" ? Math.max(36, Math.min(64, Math.round(state.dockIconSize))) : 46
@@ -25,7 +29,57 @@ Singleton {
     readonly property bool dockAdaptiveBar: state.dockAdaptiveBar !== false
     readonly property string dockTelemetry: ["auto", "quiet", "full", "compact"].includes(state.dockTelemetry) ? state.dockTelemetry : "auto"
     readonly property bool dockGlassPopups: state.dockGlassPopups !== false
-    readonly property bool glassPopups: isDock && dockGlassPopups
+    readonly property bool glassPopups: (isDock && dockGlassPopups) || (isPlasma && plasmaOpacity < 0.99)
+    readonly property string beosMode: ["expanded", "mini"].includes(state.beosMode) ? state.beosMode : "expanded"
+    readonly property string beosEdge: ["right", "left", "top", "bottom"].includes(state.beosEdge) ? state.beosEdge : "right"
+    readonly property string beosHeight: ["auto", "full"].includes(state.beosHeight) ? state.beosHeight : "auto"
+    readonly property int beosWidth: typeof state.beosWidth === "number" ? Math.max(168, Math.min(280, Math.round(state.beosWidth))) : 212
+    readonly property string beosSurface: ["bevel", "flat"].includes(state.beosSurface) ? state.beosSurface : "bevel"
+    readonly property string beosWindowList: ["expando", "submenu"].includes(state.beosWindowList) ? state.beosWindowList : "expando"
+    readonly property bool beosExpandNew: state.beosExpandNew === true
+    readonly property string beosSort: ["launch", "alpha"].includes(state.beosSort) ? state.beosSort : "launch"
+    readonly property string beosVisibility: ["always", "autohide"].includes(state.beosVisibility) ? state.beosVisibility : "always"
+    readonly property var beosAllReplicants: ["workspaces", "pulse", "ai", "media", "meeting", "care", "weather", "shelf"]
+    readonly property var beosReplicants: Array.isArray(state.beosReplicants)
+        ? state.beosReplicants.filter(id => beosAllReplicants.includes(id))
+        : ["workspaces", "pulse", "ai", "media", "meeting", "care", "shelf"]
+    readonly property string beosTabDoubleClick: ["minimize", "maximize"].includes(state.beosTabDoubleClick) ? state.beosTabDoubleClick : "minimize"
+    readonly property string beosTabMiddleClick: ["lower", "close", "none"].includes(state.beosTabMiddleClick) ? state.beosTabMiddleClick : "lower"
+    readonly property string plasmaEdge: ["bottom", "top", "left"].includes(state.plasmaEdge) ? state.plasmaEdge : "bottom"
+    readonly property string plasmaWidth: ["fill", "fit"].includes(state.plasmaWidth) ? state.plasmaWidth : "fill"
+    readonly property int plasmaHeight: typeof state.plasmaHeight === "number" ? Math.max(32, Math.min(60, Math.round(state.plasmaHeight))) : 44
+    readonly property bool plasmaFloating: state.plasmaFloating !== false
+    readonly property bool plasmaDeFloat: state.plasmaDeFloat !== false
+    readonly property string plasmaVisibility: ["always", "dodge", "autohide"].includes(state.plasmaVisibility) ? state.plasmaVisibility : "always"
+    readonly property real plasmaOpacity: typeof state.plasmaOpacity === "number" ? Math.max(0.4, Math.min(1, state.plasmaOpacity / 100)) : 0.90
+    readonly property string plasmaLauncher: ["kickoff", "launchpad"].includes(state.plasmaLauncher) ? state.plasmaLauncher : "kickoff"
+    readonly property string plasmaTasks: ["icons-text", "icons-only"].includes(state.plasmaTasks) ? state.plasmaTasks : "icons-only"
+    readonly property bool plasmaGroupTasks: state.plasmaGroupTasks !== false
+    readonly property string plasmaClickActive: ["minimize", "none"].includes(state.plasmaClickActive) ? state.plasmaClickActive : "minimize"
+    readonly property string plasmaMiddleClick: ["new", "close"].includes(state.plasmaMiddleClick) ? state.plasmaMiddleClick : "new"
+    readonly property string plasmaClockLines: ["two", "one"].includes(state.plasmaClockLines) ? state.plasmaClockLines : "two"
+    readonly property bool plasmaPeek: state.plasmaPeek !== false
+    readonly property var plasmaAllTrayItems: ["notebook", "shelf", "tools", "controls", "network", "volume", "microphone", "notifications", "doctor", "updates", "resources", "ai", "media", "weather", "capture"]
+    readonly property var plasmaTrayInline: Array.isArray(state.plasmaTrayInline)
+        ? state.plasmaTrayInline.filter(id => plasmaAllTrayItems.includes(id))
+        : ["network", "volume", "microphone", "notifications"]
+    property var pendingPlasmaTrayInline: null
+    readonly property var effectivePlasmaTrayInline: Array.isArray(pendingPlasmaTrayInline) ? pendingPlasmaTrayInline : plasmaTrayInline
+    Timer {
+        id: plasmaTrayPendingTimer
+        interval: 5000
+        onTriggered: root.pendingPlasmaTrayInline = null
+    }
+    function togglePlasmaTrayInline(id) {
+        if (!plasmaAllTrayItems.includes(id)) return
+        const cur = effectivePlasmaTrayInline.slice()
+        const idx = cur.indexOf(id)
+        if (idx >= 0) cur.splice(idx, 1)
+        else cur.push(id)
+        pendingPlasmaTrayInline = cur
+        plasmaTrayPendingTimer.restart()
+        change(["plasma-tray-inline", cur.join(",")])
+    }
     readonly property bool wallpaperDimOnWindows: state.wallpaperDimOnWindows === true
     property var dockClearances: ({})
     function setDockClearance(screenName, owner, depth, edge = "bottom") {
@@ -44,12 +98,16 @@ Singleton {
         return dockEdgeClearanceFor(screenName, "bottom")
     }
     function dockEdgeClearanceFor(screenName, edge) {
-        if (!isDock || !screenName) return 0
+        if (!screenName) return 0
         const entry = dockClearances[screenName]
-        return entry && entry.edge === edge && entry.edge === dockPosition ? entry.depth : 0
+        if (!entry || entry.edge !== edge) return 0
+        if (isDock) return entry.edge === dockPosition ? entry.depth : 0
+        if (typeof isBeos !== "undefined" && isBeos) return entry.depth
+        if (typeof isPlasma !== "undefined" && isPlasma) return entry.depth
+        return 0
     }
-    onIsDockChanged: {
-        if (!isDock) dockClearances = ({})
+    onLayoutChanged: {
+        dockClearances = ({})
         if (wantsWallpaper) refreshWallpaper()
         else wallpaperPreview = ""
     }
@@ -214,7 +272,13 @@ Singleton {
             if (code === 0) {
                 root.error = ""
                 ShellPrefs.refresh()
-            } else if (!root.error) root.error = "Could not save layout settings"
+            } else {
+                if (!root.error) root.error = "Could not save layout settings"
+                if (!root.queue.length) {
+                    root.pendingPlasmaTrayInline = null
+                    plasmaTrayPendingTimer.stop()
+                }
+            }
             store.reload()
             Qt.callLater(root.pump)
         }
@@ -230,6 +294,10 @@ Singleton {
             root.missing = false
             try { root.state = JSON.parse(text()) || ({}) }
             catch (_) { root.error = "Invalid shell settings; using defaults"; root.state = ({}) }
+            if (!root.busy) {
+                root.pendingPlasmaTrayInline = null
+                plasmaTrayPendingTimer.stop()
+            }
             root.loaded = true
         }
         onLoadFailed: { root.missing = true; root.state = ({}); root.loaded = true }

@@ -16,6 +16,7 @@ ColumnLayout {
         { id: "lock", title: "Lock", glyph: "\u{F033E}", tone: Colors.accent, confirm: false, command: ["loginctl", "lock-session"] },
         { id: "sleep", title: "Sleep", glyph: "\u{F0904}", tone: Colors.cyan, confirm: false, command: ["systemctl", "suspend"] },
         { id: "reboot", title: "Restart", glyph: "\u{F0709}", tone: Colors.yellow, confirm: true, command: ["systemctl", "reboot"] },
+        { id: "uefi", title: "Reboot to UEFI", glyph: "\u{F061A}", tone: Colors.blue, confirm: true, command: ["systemctl", "reboot", "--firmware-setup"] },
         { id: "poweroff", title: "Shut down", glyph: "\u{F0425}", tone: Colors.red, confirm: true, command: ["systemctl", "poweroff"] }
     ]
     function run(action) {
@@ -44,7 +45,7 @@ ColumnLayout {
         Layout.fillWidth: true; spacing: Shared.DesktopStyle.cardSpacing
         Image {
             Layout.preferredWidth: Shared.DesktopStyle.px(40); Layout.preferredHeight: Shared.DesktopStyle.px(40)
-            source: "file://" + Quickshell.env("ONINIX_SHARE") + "/quickshell/assets/mechanicus.png"
+            source: "../assets/mechanicus.png"
             sourceSize: Qt.size(Shared.DesktopStyle.px(96), Shared.DesktopStyle.px(96))
             fillMode: Image.PreserveAspectFit
             smooth: true; mipmap: true
@@ -82,8 +83,8 @@ ColumnLayout {
                 Accessible.onPressAction: root.run(modelData)
                 Keys.onReturnPressed: event => { if (!event.isAutoRepeat) root.run(modelData) }
                 Keys.onSpacePressed: event => { if (!event.isAutoRepeat) root.run(modelData) }
-                Keys.onLeftPressed: tiles.itemAt((index + 3) % 4).forceActiveFocus()
-                Keys.onRightPressed: tiles.itemAt((index + 1) % 4).forceActiveFocus()
+                Keys.onLeftPressed: tiles.itemAt((index + root.actions.length - 1) % root.actions.length).forceActiveFocus()
+                Keys.onRightPressed: tiles.itemAt((index + 1) % root.actions.length).forceActiveFocus()
                 Rectangle {
                     id: disc
                     anchors.horizontalCenter: parent.horizontalCenter
@@ -137,8 +138,8 @@ ColumnLayout {
     }
     UiLabel {
         Layout.fillWidth: true
-        text: root.armed ? "Click again to " + (root.armed === "poweroff" ? "shut down" : "restart") + "  ·  Esc cancels"
-            : "Restart and shut down ask to confirm"
+        text: root.armed ? "Click again to " + (root.armed === "poweroff" ? "shut down" : root.armed === "uefi" ? "restart to UEFI" : "restart") + "  ·  Esc cancels"
+            : "Restart, UEFI and shut down ask to confirm"
         color: Colors.dim; font.pixelSize: Shared.DesktopStyle.px(11)
         horizontalAlignment: Text.AlignHCenter
     }

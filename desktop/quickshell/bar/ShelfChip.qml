@@ -11,6 +11,9 @@ StatusChip {
     id: root
     required property var barWindow
     property Item popupAnchor: null
+    property bool backgroundWatch: false
+    property Item fallbackAnchor: null
+    readonly property bool activeWatch: backgroundWatch ? (!!barWindow && !Shared.StationMode.gaming) : visible
 
     readonly property string helper: "oninix-shelf"
     readonly property string directory: Quickshell.env("XDG_RUNTIME_DIR") + "/oninix-desktop/shelf"
@@ -44,8 +47,8 @@ StatusChip {
     glyph: "\u{F0C3F}"
     badge: view.items.length || chipDrop.containsDrag ? Colors.accent : "transparent"
     Accessible.name: "Shelf, " + view.items.length + " items"
-    onVisibleChanged: {
-        if (visible) shelfFile.reload()
+    onActiveWatchChanged: {
+        if (activeWatch) shelfFile.reload()
         else shelfPopup.dismiss()
     }
     onClicked: {
@@ -56,7 +59,7 @@ StatusChip {
     Connections {
         target: DesktopData
         function onShelfToggleRequested() {
-            if (!root.visible || !root.barWindow) return
+            if (!root.activeWatch || !root.barWindow) return
             if (shelfPopup.opened) {
                 shelfPopup.dismiss()
                 return
@@ -77,7 +80,7 @@ StatusChip {
 
     function run(args, options = {}, payload = undefined) {
         const runner = action
-        if (runner.job || !visible) return false
+        if (runner.job || !(visible || root.activeWatch)) return false
         const command = [helper].concat(args, ["--quiet"])
         let argv = command
         if (options.binary) {
@@ -264,7 +267,7 @@ StatusChip {
     }
 
     function dropMime(event) {
-        if (job || dragId || !visible || !(event.supportedActions & Qt.CopyAction)
+        if (job || dragId || !activeWatch || !(event.supportedActions & Qt.CopyAction)
                 || event.source && event.source.shelfDragSource) return ""
         const urls = event.hasUrls ? Array.from(event.urls, String) : []
         return Shelf.dropFormat(Array.from(event.formats), urls, event.hasText)
@@ -410,7 +413,7 @@ StatusChip {
         path: root.directory
         preload: false
         printErrors: false
-        watchChanges: root.visible && !root.loadedText
+        watchChanges: root.activeWatch && !root.loadedText
         onFileChanged: shelfFile.reload()
     }
 
@@ -418,7 +421,7 @@ StatusChip {
         path: root.directory.substring(0, root.directory.lastIndexOf("/"))
         preload: false
         printErrors: false
-        watchChanges: root.visible && !root.loadedText
+        watchChanges: root.activeWatch && !root.loadedText
         onFileChanged: {
             shelfDirectory.reload()
             shelfFile.reload()
@@ -428,8 +431,8 @@ StatusChip {
     FileView {
         id: shelfFile
         path: root.directory + "/view.json"
-        preload: root.visible
-        watchChanges: root.visible
+        preload: root.activeWatch
+        watchChanges: root.activeWatch
         printErrors: false
         onFileChanged: reload()
         onLoaded: {
@@ -444,7 +447,7 @@ StatusChip {
         onLoadFailed: {
             root.loadedText = ""
             root.useView(Shelf.snapshot(null))
-            if (root.visible && !root.initialized && !root.job)
+            if (root.activeWatch && !root.initialized && !root.job)
                 root.initialized = root.run(["list"], { silent: true })
         }
     }
@@ -459,7 +462,7 @@ StatusChip {
 
     BarPopup {
         id: shelfPopup
-        anchorItem: root.popupAnchor || root
+        anchorItem: root.popupAnchor || (root.visible ? root : (root.fallbackAnchor || root))
         barWindow: root.barWindow
         above: !!root.barWindow && root.barWindow.edge === "bottom"
         cardWidth: Shared.DesktopStyle.cardDefault

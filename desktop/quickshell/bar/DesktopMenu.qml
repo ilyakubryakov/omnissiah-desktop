@@ -127,11 +127,11 @@ Scope {
                     DropdownRow { glyph: "\u{F02E9}"; label: "Change wallpaper…"; onClicked: root.run(() => root.openPanel("wallpaper")) }
                     DropdownRow { glyph: "\u{F03D8}"; label: "Themes & appearance"; onClicked: root.run(() => root.openPanel("appearance")) }
                     DropdownRow {
-                        glyph: "\u{F056E}"; label: ShellLayout.isDock ? "Desktop style & dock" : "Edit panels"
+                        glyph: "\u{F056E}"; label: ShellLayout.layout === "classic" ? "Edit panels" : "Desktop style & panels"
                         onClicked: {
                             const role = menu.role
                             root.run(() => {
-                                if (!ShellLayout.isDock) { ShellPrefs.editRole = role; ShellPrefs.editingPanels = true }
+                                if (ShellLayout.layout === "classic") { ShellPrefs.editRole = role; ShellPrefs.editingPanels = true }
                                 root.openPanel("panels")
                             })
                         }

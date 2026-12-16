@@ -13,7 +13,7 @@ ColumnLayout {
         .sort((a, b) => Number(PinnedApps.contains(b.id)) - Number(PinnedApps.contains(a.id)) || a.name.localeCompare(b.name))
     SettingsGroup {
         title: "Icon theme"
-        footer: "One icon family for GTK, Qt and Launchpad; light and dark variants follow your palette, and some open applications need a restart. Papirus folders follow the palette; Tela, Colloid and Fluent use calm grey folders. Panel icons stay monochrome and follow your chosen group accent."
+        footer: "One icon family for GTK, Qt and Launchpad; light and dark variants follow your palette, and some open applications need a restart. Papirus folders follow the palette; Tela, Colloid and Fluent use calm grey folders; Retrosmart brings Haiku-inspired 3D isometric icons. Panel icons stay monochrome and follow your chosen group accent."
         SettingsRow {
             stacked: true
             GridLayout {

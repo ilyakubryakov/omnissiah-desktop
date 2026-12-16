@@ -132,6 +132,7 @@ PANEL_SURFACES = {
     "bar/Seg.qml": set(), "bar/StatusChip.qml": set(), "bar/QuotaBlocks.qml": set(), "bar/BarWorkspaces.qml": set(),
     "bar/BarItems.qml": set(), "bar/AppButton.qml": set(), "bar/SpectrumBars.qml": set(),
     "bar/OmarchyTopBar.qml": set(), "bar/StationDock.qml": {"radiusControl"},
+    "bar/BeosDeskbar.qml": set(), "bar/PlasmaPanel.qml": {"radiusControl"},
 }
 RADIUS_TOKEN = re.compile(r"\bDesktopStyle\.(radius\w+)")
 RAW_RADIUS_METRIC = re.compile(r"\bmetrics\.(?:\w*radius\w*)")

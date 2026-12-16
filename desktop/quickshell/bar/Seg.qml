@@ -26,8 +26,8 @@ Item {
     }
     readonly property string accentGroup: inheritedGroup()
     readonly property bool accentable: !preserveTint && (tint == Colors.foreground || tint == Colors.accent)
-    readonly property color buttonTint: !ShellLayout.isDock && accentable ? ShellLayout.buttonColor(accentGroup) : tint
-    readonly property color glyphColor: tint.a > 0 ? buttonTint : ShellLayout.buttonColor(accentGroup)
+    readonly property color buttonTint: !ShellLayout.isDock && !ShellLayout.isBeos && !ShellLayout.isPlasma && accentable ? ShellLayout.buttonColor(accentGroup) : tint
+    readonly property color glyphColor: tint.a > 0 ? buttonTint : (!ShellLayout.isDock && !ShellLayout.isBeos && !ShellLayout.isPlasma ? ShellLayout.buttonColor(accentGroup) : Colors.accent)
     readonly property bool hovered: mouse.containsMouse
     signal clicked()
     signal rightClicked()

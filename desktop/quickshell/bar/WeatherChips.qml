@@ -6,23 +6,24 @@ import "../shared" as Shared
 RowLayout {
     id: root
     required property var barWindow
+    readonly property bool vertical: !!(barWindow && barWindow.vertical)
     property bool roomy: false
     property bool quiet: false
     spacing: 0
-    Layout.fillHeight: true
+    Layout.fillHeight: !vertical
     BarCluster {
         id: nowCluster
         quiet: root.quiet
         Seg {
             id: weatherSeg
             glyph: Weather.glyph(Weather.code, Weather.isDay)
-            label: Weather.now ? Weather.now + (Weather.next !== "" && nowCluster.expanded ? " → " + Weather.next : "") : "--"
+            label: root.vertical ? "" : (Weather.now ? Weather.now + (Weather.next !== "" && nowCluster.expanded ? " → " + Weather.next : "") : "--")
             onClicked: weatherPopup.togglePinned()
         }
         Seg {
             id: sunSeg
             onClicked: weatherPopup.togglePinned()
-            visible: Weather.sun !== "" && nowCluster.expanded
+            visible: !root.vertical && Weather.sun !== "" && nowCluster.expanded
             glyph: Weather.sunrise ? "\u{F059C}" : "\u{F059B}"
             label: Weather.sun
         }

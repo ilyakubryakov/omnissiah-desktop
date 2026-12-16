@@ -9,6 +9,80 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SINGLETON = re.compile(r"^\s*pragma Singleton\s*$", re.MULTILINE)
+LAYER_BINDING = re.compile(r"^\s*WlrLayershell\.[^\n]+\n", re.MULTILINE)
+
+OFFSCREEN_PANEL = """import QtQuick
+import Quickshell
+FloatingWindow {
+    property int exclusiveZone
+    property int exclusionMode
+    property bool focusable
+    property PanelAnchors anchors: PanelAnchors {}
+    property PanelMargins margins: PanelMargins {}
+    component PanelAnchors: QtObject {
+        property bool top
+        property bool bottom
+        property bool left
+        property bool right
+    }
+    component PanelMargins: QtObject {
+        property int top
+        property int bottom
+        property int left
+        property int right
+    }
+}
+"""
+
+PANEL_FIXTURE = """import QtQuick
+import Quickshell
+import "bar"
+ShellRoot {
+    ColorPicker { id: picker }
+    ScreenshotToast { id: screenshot; durationMs: 2000 }
+    Variants {
+        id: beos
+        model: ShellLayout.isBeos ? Quickshell.screens : []
+        BeosDeskbar {}
+    }
+    Variants {
+        id: plasma
+        model: ShellLayout.isPlasma ? Quickshell.screens : []
+        PlasmaPanel {}
+    }
+    Timer {
+        interval: 60
+        running: true
+        repeat: true
+        property bool opened: false
+        property bool clamped: false
+        onTriggered: {
+            if (!ShellLayout.loaded) return
+            const panels = ShellLayout.isBeos ? beos.instances : plasma.instances
+            if (!panels.length) return
+            if (!opened) {
+                const output = Quickshell.screens[0].name
+                const shot = Quickshell.env("XDG_RUNTIME_DIR") + "/oninix-shot-preview/demo.png"
+                screenshot.showShot(shot, "", output)
+                picker.monitorsByName = { [output]: {
+                    imgWidth: 32, imgHeight: 32, image: Qt.resolvedUrl("assets/mechanicus.png")
+                } }
+                picker.queryPixel(output, 40, 4)
+                clamped = picker.px === 31 && picker.py === 4
+                picker.sampledHex = "#abcdef"
+                picker.active = true
+                DesktopData.shelfToggleRequested()
+                opened = true
+                return
+            }
+            const panel = panels[0]
+            console.log("STYLE_SMOKE", ShellLayout.layout, panel.edge, panel.popupOpen)
+            console.log("CAPTURE_SMOKE", screenshot.visible, picker.active, clamped)
+            Qt.quit()
+        }
+    }
+}
+"""
 
 class QmlSmokeTest(unittest.TestCase):
     def missing_metadata(self):
@@ -55,7 +129,7 @@ class QmlSmokeTest(unittest.TestCase):
                             message = f"Unresolved QML singleton or type {name}: {message}"
                         else:
                             continue
-                    elif issue["type"] != "error" and issue["id"] != "syntax":
+                    elif issue["type"] not in {"critical", "error"} and issue["id"] != "syntax":
                         continue
                     failures.append(f"{path.relative_to(source)}:{issue.get('line', '?')}: {message}")
             self.assertEqual(failures, [])
@@ -70,6 +144,52 @@ class QmlSmokeTest(unittest.TestCase):
                     for file in report["files"] for issue in file["warnings"] if issue["id"] == "syntax"
                 ]
                 self.assertEqual(failures, [])
+
+    def test_single_panel_styles_open_shelf_from_variants(self):
+        shell = shutil.which("quickshell")
+        if not shell:
+            self.missing_metadata()
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            source = home / "quickshell"
+            shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns("tests"))
+            panels = set()
+            for path in source.rglob("*.qml"):
+                data = path.read_text()
+                if "PanelWindow {" in data:
+                    path.write_text(LAYER_BINDING.sub("", data.replace("PanelWindow {", "OffscreenPanel {")))
+                    panels.add(path.parent)
+            for directory in panels:
+                (directory / "OffscreenPanel.qml").write_text(OFFSCREEN_PANEL)
+            fixture = source / "smoke.qml"
+            fixture.write_text(PANEL_FIXTURE)
+            runtime = home / "run"
+            runtime.mkdir(mode=0o700)
+            previews = runtime / "oninix-shot-preview"
+            previews.mkdir()
+            shutil.copyfile(source / "assets/mechanicus.png", previews / "demo.png")
+            settings = home / "state/theme/shell.json"
+            settings.parent.mkdir(parents=True)
+            no_bus = f"unix:path={runtime / 'unused'}"
+            env = dict(HOME=tmp, USER="demo", PATH=tmp, LANG="C.UTF-8", TZ="Europe/Berlin",
+                       XDG_RUNTIME_DIR=str(runtime), XDG_CACHE_HOME=str(home / "cache"),
+                       XDG_CONFIG_HOME=str(home / "config"), XDG_STATE_HOME=str(settings.parents[1]),
+                       QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software",
+                       DBUS_SESSION_BUS_ADDRESS=no_bus, DBUS_SYSTEM_BUS_ADDRESS=no_bus,
+                       PIPEWIRE_RUNTIME_DIR=str(runtime))
+            for layout, edge, overrides in (
+                ("beos", "right", {"beosReplicants": ["pulse"]}),
+                ("plasma", "left", {"plasmaEdge": "left", "plasmaTrayInline": []}),
+            ):
+                with self.subTest(layout=layout):
+                    settings.write_text(json.dumps({"layout": layout, **overrides}))
+                    result = subprocess.run([shell, "--no-color", "-p", str(fixture)], env=env,
+                                            text=True, capture_output=True, timeout=10)
+                    output = result.stdout + result.stderr
+                    self.assertEqual(result.returncode, 0, output)
+                    self.assertIn(f"STYLE_SMOKE {layout} {edge} true", output)
+                    self.assertIn("CAPTURE_SMOKE true true true", output)
+                    self.assertNotRegex(output, r"(?:TypeError|ReferenceError|Binding loop|Required property|Unable to assign)")
 
 if __name__ == "__main__":
     unittest.main()

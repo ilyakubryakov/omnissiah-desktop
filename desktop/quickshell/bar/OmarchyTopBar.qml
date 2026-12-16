@@ -222,6 +222,13 @@ PanelWindow {
 
             Rectangle { implicitWidth: 1; implicitHeight: Shared.DesktopStyle.px(14); color: Colors.selection; opacity: 0.7 }
 
+            Seg {
+                visible: !!AppIcons.apps["dev.noctalia.luciole"]
+                glyph: "\u{F024B}"
+                toolTip: "Files"
+                onClicked: PinnedApps.launch("dev.noctalia.luciole")
+            }
+
             StatusChip {
                 id: toolsChip
                 glyph: "\u{F1064}"

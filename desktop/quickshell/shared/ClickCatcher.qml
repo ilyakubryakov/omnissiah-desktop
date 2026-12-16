@@ -8,7 +8,11 @@ Scope {
     property var exceptScreen: null
     property int topInset: 0
     property int bottomInset: 0
+    property int leftInset: 0
+    property int rightInset: 0
     property var bottomInsetFor: null
+    property var leftInsetFor: null
+    property var rightInsetFor: null
     signal clicked()
 
     Variants {
@@ -21,6 +25,8 @@ Scope {
             margins {
                 top: root.topInset
                 bottom: root.bottomInsetFor ? root.bottomInsetFor(modelData.name) : root.bottomInset
+                left: root.leftInsetFor ? root.leftInsetFor(modelData.name) : root.leftInset
+                right: root.rightInsetFor ? root.rightInsetFor(modelData.name) : root.rightInset
             }
             exclusionMode: ExclusionMode.Ignore
             WlrLayershell.layer: WlrLayer.Top

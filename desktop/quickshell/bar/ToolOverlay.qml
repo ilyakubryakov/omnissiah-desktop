@@ -13,7 +13,14 @@ PanelWindow {
     onGamingChanged: if (gaming) close()
     property int cardWidth: Shared.DesktopStyle.px(960)
     property int cardHeight: Shared.DesktopStyle.px(720)
+    readonly property int leftInset: edgeInset("left")
+    readonly property int rightInset: edgeInset("right")
+    readonly property int topInset: edgeInset("top")
+    readonly property int bottomInset: edgeInset("bottom")
     default property alias content: body.data
+    function edgeInset(edge) {
+        return ShellLayout.isSinglePanel ? ShellLayout.dockEdgeClearanceFor(screen?.name, edge) : 0
+    }
     function open() { if (!gaming && screen) { PopupState.close(); opened = true } }
     function close() { opened = false }
     function toggle() { opened ? close() : open() }
@@ -33,8 +40,10 @@ PanelWindow {
     FocusScope {
         id: scope
         anchors.centerIn: parent
-        width: Math.min(root.cardWidth, root.width - Shared.DesktopStyle.px(80))
-        height: Math.min(root.cardHeight, root.height - Shared.DesktopStyle.px(120))
+        anchors.horizontalCenterOffset: (root.leftInset - root.rightInset) / 2
+        anchors.verticalCenterOffset: (root.topInset - root.bottomInset) / 2
+        width: Math.max(0, Math.min(root.cardWidth, root.width - root.leftInset - root.rightInset - Shared.DesktopStyle.px(80)))
+        height: Math.max(0, Math.min(root.cardHeight, root.height - root.topInset - root.bottomInset - Shared.DesktopStyle.px(120)))
         focus: root.opened
         Keys.onEscapePressed: root.close()
         Rectangle {

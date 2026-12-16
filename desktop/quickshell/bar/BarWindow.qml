@@ -23,6 +23,12 @@ RowLayout {
 
     BarCluster {
         ShelfChip { barWindow: bar.barWindow }
+        Seg {
+            visible: !!AppIcons.apps["dev.noctalia.luciole"]
+            glyph: "\u{F024B}"
+            toolTip: "Files"
+            onClicked: PinnedApps.launch("dev.noctalia.luciole")
+        }
         StatusChip {
             id: toolsChip
             visible: bar.barWindow !== null

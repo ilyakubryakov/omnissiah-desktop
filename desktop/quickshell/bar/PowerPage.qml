@@ -12,7 +12,7 @@ ColumnLayout {
     id: root
     spacing: Shared.DesktopStyle.space6
     readonly property bool laptop: Quickshell.env("ONINIX_LAPTOP") === "1"
-    readonly property bool powerChip: Items.powerChipPlaced(ShellPrefs.layouts, "primary", ShellLayout.isDock)
+    readonly property bool powerChip: Items.powerChipPlaced(ShellPrefs.layouts, "primary", ShellLayout.isDock || ShellLayout.isBeos || ShellLayout.isPlasma)
     readonly property bool keepAwake: StatusState.awake
     readonly property var idleChoices: [0, 1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120]
     readonly property string batteryHelper: "oninix-battery"
@@ -31,8 +31,8 @@ ColumnLayout {
         limitAction.command = [root.batteryHelper, "limit", op]
         limitAction.running = true
     }
-    Component.onCompleted: refreshBattery()
-    onVisibleChanged: if (visible) refreshBattery()
+    Component.onCompleted: { refreshBattery(); DesktopData.readSettings() }
+    onVisibleChanged: if (visible) { refreshBattery(); DesktopData.readSettings() }
     Process {
         id: batteryRead
         command: [root.batteryHelper, "status", "--json"]
@@ -91,6 +91,89 @@ ColumnLayout {
             UiButton {
                 text: "Turn off displays"
                 onClicked: root.launch(["sh", "-c", "sleep 1; hyprctl eval 'hl.dispatch(hl.dsp.dpms({ action = \"disable\" }))'"])
+            }
+        }
+        SettingsRow {
+            readonly property bool loaded: Array.isArray(DesktopData.settings.inhibitors)
+            readonly property var blockers: loaded ? DesktopData.settings.inhibitors : []
+            readonly property var failedSources: Array.isArray(DesktopData.settings.inhibitorsFailed) ? DesktopData.settings.inhibitorsFailed : []
+            stacked: true
+            title: "Active inhibitors"
+            subtitle: !loaded
+                ? "Checking systemd-inhibit and Hyprland idle locks..."
+                : blockers.length
+                    ? blockers.length + (blockers.length === 1 ? " process is holding idle or sleep." : " processes are holding idle or sleep.")
+                        + (failedSources.length ? " (" + failedSources.join(", ") + " unavailable.)" : "")
+                    : failedSources.length
+                        ? "Could not query " + failedSources.join(" or ") + "."
+                        : "None active in systemd-inhibit or Hyprland idle locks."
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: Shared.DesktopStyle.space1
+                Repeater {
+                    model: Array.isArray(DesktopData.settings.inhibitors) ? DesktopData.settings.inhibitors : []
+                    RowLayout {
+                        id: inhRow
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: Shared.DesktopStyle.space2
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: Shared.DesktopStyle.gapHair
+                            UiLabel {
+                                Layout.fillWidth: true
+                                text: inhRow.modelData.who || "Unknown"
+                                font.pixelSize: Shared.DesktopStyle.textSmall
+                                font.weight: Font.Medium
+                                wrapMode: Text.NoWrap
+                                maximumLineCount: 1
+                                elide: Text.ElideRight
+                            }
+                            UiLabel {
+                                Layout.fillWidth: true
+                                visible: !!(inhRow.modelData.why)
+                                text: inhRow.modelData.why || ""
+                                color: Colors.muted
+                                font.pixelSize: Shared.DesktopStyle.textCaption
+                                wrapMode: Text.NoWrap
+                                maximumLineCount: 1
+                                elide: Text.ElideRight
+                            }
+                        }
+                        Rectangle {
+                            readonly property bool blocking: (inhRow.modelData.mode || "block").startsWith("block")
+                            radius: Shared.DesktopStyle.radiusBadge
+                            color: blocking ? Colors.stateOn : Colors.surfaceRaised
+                            border.width: 1
+                            border.color: blocking ? Colors.accent : Colors.outline
+                            clip: true
+                            Layout.maximumWidth: Shared.DesktopStyle.px(180)
+                            implicitWidth: Math.min(Shared.DesktopStyle.px(180), badgeText.implicitWidth + Shared.DesktopStyle.space3)
+                            implicitHeight: Shared.DesktopStyle.px(22)
+                            UiLabel {
+                                id: badgeText
+                                anchors.centerIn: parent
+                                width: Math.max(0, Math.min(implicitWidth, parent.width - Shared.DesktopStyle.space2))
+                                text: (inhRow.modelData.what || "idle") + " · " + (inhRow.modelData.mode || "block")
+                                font.pixelSize: Shared.DesktopStyle.textCaption
+                                color: parent.blocking ? Colors.onText : Colors.muted
+                                wrapMode: Text.NoWrap
+                                maximumLineCount: 1
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Item { Layout.fillWidth: true }
+                    UiButton {
+                        text: "Refresh"
+                        glyph: "\u{F0450}"
+                        enabled: !DesktopData.busy
+                        onClicked: DesktopData.readSettings()
+                    }
+                }
             }
         }
     }

@@ -45,6 +45,13 @@ ShellRoot {
         target: "restartCover"
         function ready(outputs: string): bool {
             if (!shell.integrated || !shell.restartLayoutReady) return false
+            if (ShellLayout.isSinglePanel) {
+                const panels = (ShellLayout.isBeos ? beosDeskbars : plasmaPanels).instances
+                return outputs.split(",").every(name => {
+                    const panel = panels.find(bar => bar.screen?.name === name)
+                    return !!panel && (!panel.visible || panel.restartFrameReady)
+                })
+            }
             const primary = (ShellLayout.isDock ? omarchyBars : topBars).instances
             const secondary = (ShellLayout.isDock ? docks : bottomBars).instances
             return outputs.split(",").every(name => {
@@ -76,9 +83,18 @@ ShellRoot {
     AudioOsd { dictationOsd: voiceOsd }
     DictationOsd { id: voiceOsd }
     WindowSwitcher {}
+    ColorPicker {}
+    ScreenshotToast { id: screenshotToast }
+    IpcHandler {
+        target: "screenshotPreview"
+        function show(path: string, savedPath: string, output: string): void {
+            screenshotToast.showShot(path, savedPath, output)
+        }
+        function hide(): void { screenshotToast.dismiss() }
+    }
     MonthCalendar { id: calendar; cal: agenda; onAccountsRequested: desktop.show("calendars") }
     CalData { id: agenda }
-    DesktopPanel { id: desktop; cal: agenda; onCalendarRequested: calendar.toggle(); onGuideRequested: cheat.open(); onToolRequested: tool => (tool === "overview" ? windowsTool : clipboardTool).toggle() }
+    DesktopPanel { id: desktop; cal: agenda; onCalendarRequested: calendar.toggle(); onGuideRequested: cheat.open(); onToolRequested: tool => shell.openTool(tool) }
     CheatPanel { id: cheat; screenTarget: Shared.Screens.main }
     QuickKeys { id: quickKeys }
     IpcHandler {
@@ -107,12 +123,13 @@ ShellRoot {
         function show(): void { cheat.open() }
         function hide(): void { cheat.close() }
     }
+    function openTool(tool) {
+        if (tool === "overview") windowsTool.toggle()
+        else if (tool === "clipboard") clipboardTool.toggle()
+    }
     IpcHandler {
         target: "tools"
-        function toggle(tool: string): void {
-            if (tool === "overview") windowsTool.toggle()
-            else if (tool === "clipboard") clipboardTool.toggle()
-        }
+        function toggle(tool: string): void { shell.openTool(tool) }
     }
     Launchpad { id: launchpad }
     WallpaperPicker {}
@@ -138,7 +155,7 @@ ShellRoot {
 
     Variants {
         id: topBars
-        model: ShellLayout.isDock ? [] : workScreens
+        model: ShellLayout.layout === "classic" ? workScreens : []
         TopBar {
             readonly property alias restartFrameReady: classicTopFrame.submitted
             RestartFrame { id: classicTopFrame }
@@ -147,7 +164,7 @@ ShellRoot {
     }
     Variants {
         id: bottomBars
-        model: ShellLayout.isDock ? [] : workScreens
+        model: ShellLayout.layout === "classic" ? workScreens : []
         BottomBar {
             readonly property alias restartFrameReady: classicBottomFrame.submitted
             RestartFrame { id: classicBottomFrame }
@@ -168,6 +185,30 @@ ShellRoot {
         }
     }
     Variants {
+        id: beosDeskbars
+        model: ShellLayout.isBeos ? workScreens : []
+        BeosDeskbar {
+            readonly property alias restartFrameReady: beosFrame.submitted
+            RestartFrame { id: beosFrame }
+            cal: agenda
+            onOpenPanel: page => shell.openPanel(page)
+            onOpenCalendar: calendar.toggle()
+            onOpenTool: tool => shell.openTool(tool)
+        }
+    }
+    Variants {
+        id: plasmaPanels
+        model: ShellLayout.isPlasma ? workScreens : []
+        PlasmaPanel {
+            readonly property alias restartFrameReady: plasmaFrame.submitted
+            RestartFrame { id: plasmaFrame }
+            cal: agenda
+            onOpenPanel: page => shell.openPanel(page)
+            onOpenCalendar: calendar.toggle()
+            onOpenTool: tool => shell.openTool(tool)
+        }
+    }
+    Variants {
         id: docks
         model: ShellLayout.isDock ? workScreens : []
         StationDock {
@@ -176,7 +217,7 @@ ShellRoot {
             cal: agenda
             onOpenPanel: page => shell.openPanel(page)
             onOpenCalendar: calendar.toggle()
-            onOpenTool: tool => (tool === "overview" ? windowsTool : clipboardTool).toggle()
+            onOpenTool: tool => shell.openTool(tool)
         }
     }
 }

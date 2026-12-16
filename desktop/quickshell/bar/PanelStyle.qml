@@ -21,11 +21,19 @@ Singleton {
     readonly property int outerGap: 0
     readonly property int topChromeHeight: ShellLayout.isDock
         ? Dock.topBarGeometry(ShellLayout.dockBarHeight, ShellLayout.dockBarStyle, n => Shared.DesktopStyle.px(n)).clearance
-        : barHeight + outerGap
+        : ShellLayout.isPlasma
+            ? (ShellLayout.plasmaEdge === "top" ? ShellLayout.dockEdgeClearanceFor(Shared.Screens.main ? Shared.Screens.main.name : "", "top") : 0)
+            : ShellLayout.isBeos
+                ? (ShellLayout.beosEdge === "top" ? ShellLayout.dockEdgeClearanceFor(Shared.Screens.main ? Shared.Screens.main.name : "", "top") : 0)
+                : barHeight + outerGap
     readonly property int bottomChromeHeight: ShellLayout.isDock
         ? (ShellLayout.dockPosition === "bottom"
             ? Math.max(Shared.DesktopStyle.px(10), ShellLayout.dockClearanceFor(Shared.Screens.main ? Shared.Screens.main.name : "")) : 0)
-        : barHeight + outerGap
+        : ShellLayout.isPlasma
+            ? (ShellLayout.plasmaEdge === "bottom" ? ShellLayout.dockClearanceFor(Shared.Screens.main ? Shared.Screens.main.name : "") : 0)
+            : ShellLayout.isBeos
+                ? (ShellLayout.beosEdge === "bottom" ? ShellLayout.dockClearanceFor(Shared.Screens.main ? Shared.Screens.main.name : "") : 0)
+                : barHeight + outerGap
     readonly property int osdInset: bottomChromeHeight + Shared.DesktopStyle.px(20)
     readonly property bool customCorners: typeof ShellLayout.state.panelRadius === "number"
     property bool missing: false

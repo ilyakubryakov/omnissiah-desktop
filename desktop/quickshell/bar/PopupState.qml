@@ -10,6 +10,7 @@ Singleton {
     property var current: null
     property var outgoing: null
     property bool instant: false
+    signal panelPressed(var source)
     readonly property bool passiveCardOpen: current?.interactive && Popup.passive(current) || false
 
     Connections {
@@ -83,5 +84,18 @@ Singleton {
         if (current === card) { finishHandoff(); current = null }
     }
     function close() { finishHandoff(); if (current) current.dismiss(); current = null }
-    function barPressed(source) { if (Popup.barPressCloses(current, source)) current.dismiss() }
+    function closeForScreen(screenName) {
+        if (!screenName) return
+        if (outgoing && (outgoing.screen?.name === screenName || outgoing.barWindow?.modelData?.name === screenName))
+            finishHandoff()
+        if (current && (current.screen?.name === screenName || current.barWindow?.modelData?.name === screenName)) {
+            finishHandoff()
+            current.dismiss()
+            current = null
+        }
+    }
+    function barPressed(source) {
+        panelPressed(source)
+        if (Popup.barPressCloses(current, source)) current.dismiss()
+    }
 }

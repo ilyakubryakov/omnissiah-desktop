@@ -36,7 +36,7 @@ Singleton {
             Hypr.exec("'" + (id + ".desktop").replace(/'/g, "'\\''") + "'")
     }
     function seed() {
-        const defaults = ["kitty", "org.kde.dolphin", "firefox", "google-chrome"]
+        const defaults = ["kitty", "dev.noctalia.luciole", "firefox", "google-chrome"]
         ids = defaults.map(wanted => Object.keys(AppIcons.apps).find(id => id === wanted)).filter(Boolean)
         if (!ids.length) { seedDelay.restart(); return }
         loaded = true; save()
