@@ -8,6 +8,7 @@ hyprlandPlugins.mkHyprlandPlugin {
     rev = "7e901cb8f3e9b5c04fac26ffc36a93f209307521";
     hash = "sha256-dDeuwS5SNIgst/1QZt0ODJAHJYfAWHsWmgdLawtKix4=";
   };
+  patches = [ ./hyprland-titlebars-pin.patch ];
   inherit hyprland;
   nativeBuildInputs = [ cmake ];
   postPatch = ''

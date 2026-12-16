@@ -19,6 +19,19 @@ local function has_tag(window, name)
     return false
 end
 
+local function group_members(window)
+    return (window and window.group and window.group.members) or (window and { window }) or {}
+end
+
+local function group_pinned(window)
+    if not window then return false end
+    if window.pinned then return true end
+    for _, m in ipairs(group_members(window)) do
+        if m.pinned then return true end
+    end
+    return false
+end
+
 local function managed_id(ws)
     if not ws or ws.special then return nil end
     local id = tonumber(ws.id)
@@ -204,7 +217,7 @@ end
 
 local function tile(window)
     hl.dispatch(hl.dsp.window.tag({ window = window, tag = "-" .. ws_tag }))
-    if not has_tag(window, tag) or window.pinned then return end
+    if not has_tag(window, tag) or group_pinned(window) then return end
     hl.dispatch(hl.dsp.window.tag({ window = window, tag = "-" .. tag }))
     hl.dispatch(hl.dsp.window.float({ window = window, action = "disable" }))
     require("appsizes").later(window)
@@ -308,11 +321,25 @@ local function sync_rules()
     suppress_rules = math.max(suppress_rules, #tiled)
 end
 
+local function desktop_effects()
+    local dir = os.getenv("XDG_STATE_HOME") or (os.getenv("HOME") .. "/.local/state")
+    if dir == "" then dir = os.getenv("HOME") .. "/.local/state" end
+    local f = io.open(dir .. "/theme/desktop.conf", "r")
+    if not f then return "classic" end
+    local effects = "classic"
+    for line in f:lines() do
+        local eff = line:match("^effects=([%w_]+)%s*$")
+        if eff then effects = eff end
+    end
+    f:close()
+    return effects
+end
+
 local floating_ready = false
 local function set_up_floating()
     if floating_ready then return titlebars.setup() end
     floating_ready = true
-    if not hl.get_config("decoration.shadow.enabled") then
+    if desktop_effects() ~= "haiku" and not hl.get_config("decoration.shadow.enabled") then
         local colors = ONINIX_TITLEBAR or {}
         hl.config({ decoration = { shadow = { enabled = true, range = 16, render_power = 3, color = colors.shadow or "rgba(00000059)" } } })
         hl.window_rule({ name = "oninix-no-shadow", match = { class = ".*" }, no_shadow = true })
@@ -427,23 +454,97 @@ local function target(selector)
     return window
 end
 
+local function unpin_group(window)
+    local had_pin = false
+    for _, m in ipairs(group_members(window)) do
+        if m.pinned then
+            had_pin = true
+            hl.dispatch(hl.dsp.window.pin({ window = m }))
+        end
+    end
+    return had_pin
+end
+
+local function mark_manual_tile(window)
+    if not window or not M.floating_ws(window.workspace) then return end
+    local id = managed_id(window.workspace)
+    if not id then return end
+    local mark = manual_prefix .. id
+    for _, w in ipairs(group_members(window)) do
+        hl.dispatch(hl.dsp.window.tag({ window = w, tag = "-" .. tag }))
+        hl.dispatch(hl.dsp.window.tag({ window = w, tag = "-" .. ws_tag }))
+        hl.dispatch(hl.dsp.window.tag({ window = w, tag = "+" .. mark }))
+    end
+end
+
+local function refresh(window)
+    return (window and window.address and hl.get_window("address:" .. window.address)) or window
+end
+
 function M.tile_window(selector)
     local window = target(selector)
-    if not window or not window.mapped or not window.floating or window.pinned then return end
+    if not window or not window.mapped or not window.floating then return end
+    if unpin_group(window) then window = refresh(window) end
     if (window.fullscreen or 0) ~= 0 then
         hl.dispatch(hl.dsp.window.fullscreen({ window = window, mode = "maximized", action = "unset" }))
     end
-    if M.floating_ws(window.workspace) then
-        local mark = manual_prefix .. managed_id(window.workspace)
-        for _, w in ipairs((window.group and window.group.members) or { window }) do
-            hl.dispatch(hl.dsp.window.tag({ window = w, tag = "-" .. tag }))
-            hl.dispatch(hl.dsp.window.tag({ window = w, tag = "-" .. ws_tag }))
-            hl.dispatch(hl.dsp.window.tag({ window = w, tag = "+" .. mark }))
-        end
-    end
+    mark_manual_tile(window)
     hl.dispatch(hl.dsp.window.float({ window = window, action = "disable" }))
     require("appsizes").later(window)
     hint_once()
+end
+
+function M.toggle_float_window(selector)
+    local window = target(selector)
+    if window and M.floating_ws(window.workspace) then
+        if window.floating then M.tile_window("address:" .. window.address)
+        else M.float_window("address:" .. window.address) end
+        return
+    end
+    if window and unpin_group(window) then window = refresh(window) end
+    hl.dispatch(hl.dsp.window.float({ window = window, action = "toggle" }))
+    if window then require("appsizes").later(window) end
+end
+
+function M.pin_window(selector)
+    local window = target(selector)
+    if not window or not window.mapped then return false end
+    if window.pinned then
+        hl.dispatch(hl.dsp.window.pin({ window = window }))
+        local fresh = refresh(window)
+        if fresh and fresh.pinned then return false end
+        hl.notification.create({ text = "Unpinned", timeout = 1200 })
+        return true
+    end
+    if not window.floating then
+        hl.notification.create({ text = "Pin works on floating windows (Super+V first).", timeout = 2500 })
+        return false
+    end
+    local mon = window.monitor
+    local mon_special = mon and (mon.active_special_workspace or mon.special_workspace)
+    local special_open = (mon_special ~= nil and (mon_special.id == nil or mon_special.id ~= 0))
+        or (hl.get_active_special_workspace and hl.get_active_special_workspace() ~= nil)
+    if (window.workspace and window.workspace.special) or special_open then
+        hl.notification.create({ text = "Close the special workspace before pinning a window.", timeout = 2500 })
+        return false
+    end
+    local fs = window.fullscreen or 0
+    if fs == 1 then
+        hl.notification.create({ text = "Unmaximize the window before pinning it.", timeout = 2500 })
+        return false
+    elseif fs >= 2 then
+        return false
+    end
+    hl.dispatch(hl.dsp.window.pin({ window = window }))
+    local fresh = refresh(window)
+    if not fresh or not fresh.pinned then return false end
+    for _, m in ipairs(group_members(fresh)) do
+        if has_tag(m, tag) then
+            hl.dispatch(hl.dsp.window.tag({ window = m, tag = "-" .. tag }))
+        end
+    end
+    hl.notification.create({ text = "Pinned to all workspaces", timeout = 1200 })
+    return true
 end
 
 function M.float_window(selector)

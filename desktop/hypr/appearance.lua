@@ -9,7 +9,11 @@ local prefs = {
     outer = "0",
     motion = "off",
     density = "compact",
-    effects = os.getenv("ONINIX_HYPR_EFFECTS") == "omarchy" and "omarchy" or "classic",
+    effects = (function()
+        local value = os.getenv("ONINIX_HYPR_EFFECTS")
+        if value == "omarchy" or value == "haiku" or value == "breeze" then return value end
+        return "classic"
+    end)(),
     effects_anim = "spring",
     effects_border = "gradient",
     effects_blur = "glass",
@@ -54,7 +58,10 @@ if metrics_file then
 end
 
 local smooth = prefs.motion == "smooth"
-local omarchy = prefs.effects == "omarchy"
+local effects = prefs.effects
+local omarchy = effects == "omarchy"
+local haiku = effects == "haiku"
+local breeze = effects == "breeze"
 local pal = ONINIX_PALETTE or {}
 local accent = pal.accent or "c1893e"
 local cyan = pal.cyan or accent
@@ -124,6 +131,104 @@ if omarchy then
     hl.animation({ leaf = "fadeIn", enabled = true, speed = 1.38, bezier = "oninixFadeOut" })
     hl.animation({ leaf = "fadeOut", enabled = true, speed = 1.17, bezier = "oninixFadeOut" })
     hl.animation({ leaf = "border", enabled = true, speed = 4.0, bezier = "omarchyOut" })
+    hl.animation({ leaf = "borderangle", enabled = false })
+elseif haiku then
+    local anim_on = prefs.motion == "subtle" or smooth
+    hl.config({
+        general = {
+            gaps_in = bounded("gap") / 2,
+            gaps_out = bounded("outer"),
+            border_size = 1,
+            col = {
+                active_border = "rgb(" .. (pal.yellow or accent) .. ")",
+                inactive_border = "rgb(" .. light_bg .. ")",
+            },
+        },
+        decoration = {
+            rounding = 0,
+            rounding_power = 2.0,
+            dim_inactive = false,
+            dim_strength = 0.0,
+            shadow = not live and { enabled = false, range = 0, render_power = 1, color = "rgba(" .. shadow_hex .. "00)" } or nil,
+            blur = {
+                enabled = false,
+                size = 4,
+                passes = 1,
+                vibrancy = 0.0,
+                noise = 0.0,
+                contrast = 1.0,
+                new_optimizations = true,
+            },
+        },
+        group = {
+            groupbar = {
+                gradient_rounding = 0,
+                gradient_rounding_power = 2.0,
+                blur = false,
+            },
+        },
+        animations = { enabled = anim_on },
+    })
+    hl.curve("haikuSnappy", { type = "bezier", points = { { 0.2, 1.0 }, { 0.3, 1.0 } } })
+    hl.animation({ leaf = "global", enabled = anim_on, speed = 1.6, bezier = "haikuSnappy" })
+    hl.animation({ leaf = "windows", enabled = anim_on, speed = 1.6, bezier = "haikuSnappy" })
+    hl.animation({ leaf = "windowsIn", enabled = anim_on, speed = 1.6, bezier = "haikuSnappy", style = "popin 99%" })
+    hl.animation({ leaf = "windowsOut", enabled = anim_on, speed = 1.2, bezier = "haikuSnappy", style = "popin 99%" })
+    hl.animation({ leaf = "fade", enabled = anim_on, speed = 1.4, bezier = "haikuSnappy" })
+    hl.animation({ leaf = "border", enabled = false })
+    hl.animation({ leaf = "borderangle", enabled = false })
+elseif breeze then
+    local blur_enabled = not battery_save
+    hl.config({
+        general = {
+            gaps_in = bounded("gap") / 2,
+            gaps_out = bounded("outer"),
+            border_size = 1,
+            col = {
+                active_border = "rgb(" .. accent .. ")",
+                inactive_border = "rgba(" .. light_bg .. "cc)",
+            },
+        },
+        decoration = {
+            rounding = 6,
+            rounding_power = 2.0,
+            dim_inactive = false,
+            dim_strength = 0.0,
+            shadow = not live and {
+                enabled = true,
+                range = 18,
+                render_power = 3,
+                color = "rgba(" .. shadow_hex .. "5c)",
+            } or nil,
+            blur = {
+                enabled = blur_enabled,
+                size = 5,
+                passes = 2,
+                vibrancy = 0.12,
+                noise = 0.01,
+                contrast = 0.96,
+                new_optimizations = true,
+            },
+        },
+        group = {
+            groupbar = {
+                gradient_rounding = 6,
+                gradient_rounding_power = 2.0,
+                blur = blur_enabled,
+            },
+        },
+        animations = { enabled = true },
+    })
+    hl.curve("breezeOut", { type = "bezier", points = { { 0.16, 1.0 }, { 0.3, 1.0 } } })
+    hl.curve("oninixFadeOut", { type = "bezier", points = { { 0.215, 0.61 }, { 0.355, 1.0 } } })
+    hl.animation({ leaf = "global", enabled = true, speed = 2.4, bezier = "breezeOut" })
+    hl.animation({ leaf = "windows", enabled = true, speed = 2.4, bezier = "breezeOut" })
+    hl.animation({ leaf = "windowsIn", enabled = true, speed = 2.4, bezier = "breezeOut", style = "popin 94%" })
+    hl.animation({ leaf = "windowsOut", enabled = true, speed = 1.6, bezier = "breezeOut", style = "popin 95%" })
+    hl.animation({ leaf = "fade", enabled = true, speed = 2.0, bezier = "oninixFadeOut" })
+    hl.animation({ leaf = "fadeIn", enabled = true, speed = 1.6, bezier = "oninixFadeOut" })
+    hl.animation({ leaf = "fadeOut", enabled = true, speed = 1.4, bezier = "oninixFadeOut" })
+    hl.animation({ leaf = "border", enabled = true, speed = 2.4, bezier = "breezeOut" })
     hl.animation({ leaf = "borderangle", enabled = false })
 else
     hl.config({

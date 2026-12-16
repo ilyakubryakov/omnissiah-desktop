@@ -6,6 +6,7 @@ local floating = {
 	"^(alsa-scarlett-gui|com\\.focusrite\\.alsa-scarlett-gui)$",
 	"^(org\\.kde\\.polkit-kde-authentication-agent-1)$",
 	"^(xdg-desktop-portal.*)$",
+	"^(dev\\.noctalia\\.luciole-chooser)$",
 	"^(org\\.kde\\.kwalletmanager5?)$",
 	"^(nm-connection-editor)$",
 	"^(nmtui)$",
@@ -14,6 +15,8 @@ local floating = {
 for _, class in ipairs(floating) do
 	hl.window_rule({ match = { class = class }, float = true })
 end
+
+hl.window_rule({ match = { class = "^(com\\.gabm\\.satty)$" }, float = true, center = true })
 
 hl.window_rule({ match = { class = "(?i)^(battle\\.net(\\.exe)?)$", title = "^(Battle\\.net)$" }, size = { 1238, 963 }, center = true })
 
@@ -33,7 +36,8 @@ for _, kv in ipairs(require("prefs").lines("workspaces")) do
     end
 end
 
-hl.window_rule({ match = { title = "^(Picture.in.[Pp]icture)$" }, float = true, pin = true })
+local pip_title = "^(Picture.in.[Pp]icture)$"
+hl.window_rule({ match = { title = pip_title }, float = true, pin = true })
 
 hl.layer_rule({ match = { namespace = "^(quickshell.*)$" }, no_anim = true })
 
@@ -41,11 +45,11 @@ hl.window_rule({ match = { class = "^(org\\.quickshell)$", title = "^(Wallpaper 
 hl.window_rule({ match = { class = "^(org\\.quickshell)$", title = "^(Music visualizer)$" }, float = true, center = true, idle_inhibit = "none" })
 hl.window_rule({ match = { class = "^(org\\.quickshell)$", title = "^(Control Station)$" }, float = true, center = true, no_anim = true, border_size = 0, no_blur = true, rounding = 22, rounding_power = 2 })
 
-hl.layer_rule({ match = { namespace = "^oninix-(panel|omarchy-bar|dock)$" }, blur = true, ignore_alpha = 0.05, no_anim = true })
+hl.layer_rule({ match = { namespace = "^oninix-(panel|omarchy-bar|dock|plasma-panel|beos-deskbar)$" }, blur = true, ignore_alpha = 0.05, no_anim = true })
 hl.window_rule({ match = { class = "^(org\\.quickshell)$", title = "^(Launchpad)$" }, float = true, center = true, no_anim = true, no_blur = true })
 hl.layer_rule({ match = { namespace = "^oninix-launchpad$" }, blur = true, xray = false, ignore_alpha = 0.5, no_anim = true })
-hl.layer_rule({ match = { namespace = "^oninix-(card|calendar|notebook|notifications|desktop|desktop-menu)$" }, no_anim = true })
-hl.layer_rule({ match = { namespace = "^oninix-(audio-osd|dictation|switcher|tool|notification-popups|click-catcher|dock-reservation|wallpaper|restart-cover|agent-details)$" }, no_anim = true })
+hl.layer_rule({ match = { namespace = "^oninix-(card|calendar|notebook|notifications|desktop|desktop-menu|beos-menu|plasma-popup)$" }, no_anim = true })
+hl.layer_rule({ match = { namespace = "^oninix-(audio-osd|dictation|switcher|tool|notification-popups|screenshot-preview|click-catcher|dock-reservation|beos-reservation|plasma-reservation|wallpaper|restart-cover|color-picker|agent-details)$" }, no_anim = true })
 do
     local state = os.getenv("XDG_STATE_HOME")
     if not state or state == "" then state = os.getenv("HOME") .. "/.local/state" end
@@ -57,8 +61,8 @@ do
     end
     local style = raw:match('"layout"%s*:%s*"([%a]+)"') or os.getenv("ONINIX_DESKTOP_STYLE")
     local glass_off = raw:find('"dockGlassPopups"%s*:%s*false') ~= nil
-    if style == "omarchy" and not glass_off then
-        hl.layer_rule({ match = { namespace = "^oninix-(card|audio-osd|switcher|desktop-menu)$" }, blur = true, ignore_alpha = 0.05 })
+    if (style == "omarchy" and not glass_off) or style == "plasma" then
+        hl.layer_rule({ match = { namespace = "^oninix-(card|audio-osd|switcher|desktop-menu|plasma-popup)$" }, blur = true, ignore_alpha = 0.05 })
     end
 end
 
@@ -73,11 +77,12 @@ hl.window_rule({ match = unity_helper, no_focus = true, border_size = 0, no_shad
 
 return {
 	unity_helper = unity_helper,
+	pip_title = pip_title,
 	own_float = {
 		class = {
 			"(?i)battle\\.net(\\.exe)?", "org\\.pulseaudio\\.pavucontrol|pavucontrol",
 			"alsa-scarlett-gui|com\\.focusrite\\.alsa-scarlett-gui", "org\\.kde\\.polkit-kde-authentication-agent-1",
-			"xdg-desktop-portal.*", "org\\.kde\\.kwalletmanager5?", "nm-connection-editor", "nmtui", "blueman-manager",
+			"xdg-desktop-portal.*", "dev\\.noctalia\\.luciole-chooser", "org\\.kde\\.kwalletmanager5?", "nm-connection-editor", "nmtui", "blueman-manager",
 			"1Password|com\\.onepassword\\.OnePassword", "org\\.quickshell",
 			"unity-hub|unityhub", "Unity-[0-9][0-9a-z.]*|Unity",
 		},

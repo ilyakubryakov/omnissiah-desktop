@@ -10,8 +10,8 @@ Set these in `/etc/nixos/settings.nix` under `oninix`. Everything not listed her
 | `oninix.hardware.gpu` | `nvidia`, `amd`, `intel` or `none` | Graphics driver profile. |
 | `oninix.hardware.laptop` | bool, false | Laptop lid, backlight and power handling. |
 | `oninix.hardware.autoMount` | bool, false | Mount removable media in the desktop session. |
-| `oninix.desktop.defaultStyle` | `classic` or `omarchy` | Initial panel layout. |
-| `oninix.desktop.defaultEffects` | `classic` or `omarchy` | Initial Hyprland effects. |
+| `oninix.desktop.defaultStyle` | `classic`, `omarchy`, `beos` or `plasma` | Initial panel layout. |
+| `oninix.desktop.defaultEffects` | `classic`, `omarchy`, `haiku` or `breeze` | Initial Hyprland effects. |
 | `oninix.desktop.musicVisualizer` | bool, true | Music visualizer and lock-screen spectrum. |
 | `oninix.desktop.monoIcons` | bool, true | Automatic monochrome app icons. |
 | `oninix.desktop.gpuRecording` | bool, false | Hardware-accelerated recording. |

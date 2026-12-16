@@ -309,13 +309,30 @@ assert(not configured.for_window({ class = "orgZexample.App" }))
 assert(not configured.for_window({ class = "org.example.TooSmall" }))
 
 local dir = here .. "/../../desktop/hypr/"
-for _, enabled in ipairs({false, true}) do
+local function run_titlebars(opts)
+    opts = opts or {}
+    local enabled = opts.enabled ~= false
+    local loaded_plugins = opts.loaded_plugins
+    if loaded_plugins == nil then
+        loaded_plugins = enabled and { { name = "hyprbars", version = "1.1" } } or {}
+    end
     local plugin_path = "/nix/store/mock-titlebars/titlebars.so"
     local files = {
         ["/etc/oninix/titlebars-enabled"] = "enabled\n" .. plugin_path .. "\n",
         ["/proc/sys/kernel/random/boot_id"] = "1111-2222\n",
         [plugin_path] = "",
     }
+    if opts.desktop_conf then
+        files[state .. "/theme/desktop.conf"] = opts.desktop_conf
+    elseif opts.effects then
+        files[state .. "/theme/desktop.conf"] = "effects=" .. opts.effects .. "\n"
+    end
+    if opts.tab_dbl or opts.tab_mid then
+        local json_parts = {}
+        if opts.tab_dbl then json_parts[#json_parts + 1] = '"beosTabDoubleClick":"' .. opts.tab_dbl .. '"' end
+        if opts.tab_mid then json_parts[#json_parts + 1] = '"beosTabMiddleClick":"' .. opts.tab_mid .. '"' end
+        files[state .. "/theme/shell.json"] = "{" .. table.concat(json_parts, ",") .. "}"
+    end
     local function pipe(command)
         local value = ({
             ["echo $PPID"] = "42",
@@ -324,8 +341,11 @@ for _, enabled in ipairs({false, true}) do
         assert(value, command)
         return {read = function() return value end, close = function() end}
     end
-    local found, frameless, rules
+    local found, frameless, rules, hyprbars_cfg
+    local seen_rules, added_buttons = {}, {}
     local test_env = setmetatable({
+        ONINIX_PALETTE = opts.palette ~= nil and opts.palette or { accent = "a6e3a1" },
+        ONINIX_TITLEBAR = opts.titlebar,
         require = function(name)
             if name == "rules" then return rules end
             return require(name)
@@ -333,14 +353,18 @@ for _, enabled in ipairs({false, true}) do
         hl = {
             on = function() end,
             exec_cmd = function(command) assert(command:find("plugin load", 1, true)) end,
-            config = function() end,
+            config = function(cfg)
+                if cfg and cfg.plugin and cfg.plugin.hyprbars then hyprbars_cfg = cfg.plugin.hyprbars end
+            end,
             layer_rule = function() end,
             window_rule = function(rule)
+                if rule.name then seen_rules[rule.name] = rule end
                 if rule.match.title and rule.no_focus and rule.border_size == 0 then frameless = rule end
                 if rule.name == "oninix-titlebar-unity-helper" then found = rule end
             end,
             plugin = {load = function(path) assert(path == plugin_path) end,
-                hyprbars = enabled and {add_button = function() end} or nil},
+                hyprbars = enabled and {add_button = function(btn) added_buttons[#added_buttons + 1] = btn end} or nil},
+            get_loaded_plugins = function() return loaded_plugins end,
         },
         io = {popen = pipe, open = function(path, mode)
             if mode ~= "w" and files[path] == nil then return nil end
@@ -353,14 +377,258 @@ for _, enabled in ipairs({false, true}) do
     }, { __index = _G })
     rules = assert(loadfile(dir .. "rules.lua", "t", test_env))()
     local bars = assert(loadfile(dir .. "titlebars.lua", "t", test_env))()
-    bars.setup()
-    if enabled then
-        assert(found and found["hyprbars:no_bar"] and found.match == frameless.match)
-        local title_pattern = found.match.title:gsub("Unity-", "Unity%%-")
-        assert(("Unity-6000.3.29f1"):match(title_pattern))
-        assert(not ("Unity Editor 6000.3.29f1"):match(title_pattern), "The main editor can still have a bar")
-    else
-        assert(not found, "Do not register custom rules without Hyprbars")
+    local reload_needed = bars.setup()
+    return {
+        bars = bars, hyprbars_cfg = hyprbars_cfg, seen_rules = seen_rules,
+        added_buttons = added_buttons, found = found, frameless = frameless,
+        reload_needed = reload_needed,
+    }
+end
+
+do
+    local off = run_titlebars({ enabled = false })
+    assert(not off.found, "Do not register custom rules without Hyprbars")
+
+    local classic = run_titlebars({ enabled = true, effects = "classic" })
+    assert(classic.found and classic.found["hyprbars:no_bar"] and classic.found.match == classic.frameless.match)
+    local title_pattern = classic.found.match.title:gsub("Unity-", "Unity%%-")
+    assert(("Unity-6000.3.29f1"):match(title_pattern))
+    assert(not ("Unity Editor 6000.3.29f1"):match(title_pattern), "The main editor can still have a bar")
+    assert(not classic.seen_rules["oninix-titlebar-pinned"], "Do not hide titlebars on all pinned windows")
+    assert(classic.seen_rules["oninix-titlebar-pip"] and classic.seen_rules["oninix-titlebar-pip"]["hyprbars:no_bar"])
+    assert(classic.seen_rules["oninix-titlebar-pin-accent"] and classic.seen_rules["oninix-titlebar-pin-accent"]["hyprbars:title_color"] == "rgb(a6e3a1)")
+    assert(classic.bars.has_bar({ class = "mpv", title = "Video", pinned = true }), "regular pinned window keeps its bar")
+    assert(not classic.bars.has_bar({ class = "google-chrome", title = "Picture-in-Picture", pinned = true }), "Chrome PiP stays frameless")
+    assert(classic.hyprbars_cfg.bar_tab_mode == false)
+    assert(classic.hyprbars_cfg.bar_border_size == 0)
+    assert(classic.hyprbars_cfg.bar_border_color == "rgba(00000000)")
+    assert(classic.hyprbars_cfg.bar_text_align == "left")
+    assert(classic.hyprbars_cfg.button_rounding == 0)
+    assert(classic.hyprbars_cfg.bar_height == 30)
+    assert(classic.hyprbars_cfg.bar_text_size == 11)
+    assert(classic.hyprbars_cfg.bar_padding == 10)
+    assert(classic.hyprbars_cfg.bar_button_padding == 8)
+    assert(classic.hyprbars_cfg.on_middle_click == "")
+    assert(#classic.added_buttons == 5)
+    local classic_shapes = {}
+    local pin_btn
+    for _, btn in ipairs(classic.added_buttons) do
+        assert(btn.size == 20)
+        classic_shapes[#classic_shapes + 1] = btn.shape
+        if btn.action and btn.action:find("pin_window", 1, true) then pin_btn = btn end
     end
+    assert(table.concat(classic_shapes, ",") == "close,tile,maximize,minimize,pin")
+    assert(pin_btn and pin_btn.shape == "pin" and pin_btn.align == "left" and pin_btn.active_color == "rgb(a6e3a1)" and pin_btn.icon == "󰐃",
+        "Pin button registered on the left edge with animated vector pin shape and palette accent")
+end
+
+do
+    local haiku = run_titlebars({
+        enabled = true,
+        effects = "haiku",
+        palette = {
+            accent = "bca58a", yellow = "c5b185", dark_background = "1c1c1c",
+            background = "242424", bright = "f0efeb", foreground = "dededc", selection = "51473d",
+        },
+    })
+    local cfg = haiku.hyprbars_cfg
+    assert(cfg.bar_tab_mode == true and cfg.bar_tab_min_width == 160)
+    assert(cfg.bar_precedence_over_border == false, "v1.1 Haiku sets bar_precedence_over_border=false")
+    assert(cfg.bar_border_size == 1 and cfg.bar_border_color == "rgb(51473d)")
+    assert(cfg.bar_height == 26 and cfg.bar_text_size == 10 and cfg.bar_padding == 6 and cfg.bar_button_padding == 5)
+    assert(cfg.button_rounding == 0 and cfg.bar_text_align == "left")
+    assert(cfg.bar_color == "rgb(c5b185)" and cfg.col.text == "rgb(1c1c1c)")
+    assert(cfg.on_double_click == "hyprctl eval 'require(\"minimize\").minimize(\"address:%WINDOW%\")'")
+    assert(cfg.on_middle_click == "hyprctl eval 'hl.dispatch(hl.dsp.window.alter_zorder({ mode = \"bottom\", window = \"address:%WINDOW%\" }))'")
+    assert(haiku.seen_rules["oninix-titlebar-pin-accent"] == nil, "pin accent rule skipped under Haiku")
+    assert(#haiku.added_buttons == 4)
+    local shapes = {}
+    for _, btn in ipairs(haiku.added_buttons) do
+        shapes[#shapes + 1] = btn.shape
+        assert(btn.size == 17 and btn.bg_color == "rgb(c5b185)" and btn.fg_color == "rgb(1c1c1c)")
+    end
+    assert(table.concat(shapes, ",") == "beos_close,zoom,pin,tile")
+    assert(haiku.added_buttons[1].align == "left" and haiku.added_buttons[1].icon == "□")
+    assert(haiku.added_buttons[2].align == nil and haiku.added_buttons[4].align == nil)
+    assert(haiku.added_buttons[3].align == nil and haiku.added_buttons[3].active_color == "rgb(1c1c1c)" and haiku.added_buttons[3].icon == "󰐃")
+end
+
+do
+    local haiku_dark = run_titlebars({
+        enabled = true,
+        effects = "haiku",
+        tab_dbl = "maximize",
+        tab_mid = "close",
+        palette = {
+            accent = "bca58a", yellow = "5c4810", dark_background = "1c1c1c",
+            bright = "f0efeb", foreground = "dededc", selection = "51473d",
+        },
+    })
+    local cfg = haiku_dark.hyprbars_cfg
+    assert(cfg.col.text == "rgb(f0efeb)")
+    assert(cfg.on_double_click:find('fullscreen({ mode = "maximized", action = "toggle"', 1, true))
+    assert(cfg.on_middle_click:find("dsp.window.close", 1, true))
+end
+
+do
+    local haiku_min = run_titlebars({
+        enabled = true,
+        effects = "haiku",
+        tab_mid = "none",
+        palette = { accent = "4a3a18" },
+    })
+    local cfg = haiku_min.hyprbars_cfg
+    assert(cfg.on_middle_click == "")
+    assert(cfg.bar_color == "rgb(4a3a18)")
+    assert(cfg.col.text == "rgb(ffffff)")
+    assert(cfg.bar_border_color == "rgb(444444)")
+end
+
+do
+    local mid = run_titlebars({
+        enabled = true,
+        effects = "haiku",
+        palette = { accent = "757575" },
+    })
+    assert(mid.hyprbars_cfg.col.text == "rgb(ffffff)" or mid.hyprbars_cfg.col.text == "rgb(000000)")
+
+    local omnissiah = run_titlebars({
+        enabled = true,
+        effects = "haiku",
+        palette = {
+            accent = "c1893e", yellow = "c1893e", red = "b43c32", blue = "4f6f79",
+            dark_background = "0a0909", background = "121010", foreground = "ded6c6", bright = "f5eee0",
+        },
+    })
+    local pin_active = omnissiah.added_buttons[3].active_color
+    assert(pin_active ~= "rgb(c1893e)", "Omnissiah pin active_color must not equal yellow tab")
+    assert(pin_active == "rgb(0a0909)", "Omnissiah pin active_color falls back to WCAG-legible ink")
+
+    local pin_blue = run_titlebars({
+        enabled = true,
+        effects = "haiku",
+        palette = {
+            accent = "bca58a", yellow = "f0e090", blue = "102050", cyan = "104050",
+            dark_background = "1c1c1c", background = "242424",
+        },
+    })
+    assert(pin_blue.added_buttons[3].active_color == "rgb(102050)", "Haiku pin selects legible blue when red is absent")
+
+    local ws_eff = run_titlebars({
+        enabled = true,
+        desktop_conf = "other_effects=classic\neffects=haiku   \n",
+    })
+    assert(ws_eff.bars.BAR_HEIGHT == 26, "anchored effects= tolerates trailing whitespace")
+
+    local non_eff = run_titlebars({
+        enabled = true,
+        desktop_conf = "other_effects=haiku\n",
+    })
+    assert(non_eff.bars.BAR_HEIGHT == 30, "anchored effects= ignores substring matches like other_effects=")
+end
+
+do
+    local breeze = run_titlebars({
+        enabled = true,
+        effects = "breeze",
+        tab_dbl = "minimize",
+        tab_mid = "lower",
+        titlebar = { bar = "rgb(2a2e32)", bar_inactive = "rgb(232629)", text = "rgb(eff0f1)" },
+    })
+    local cfg = breeze.hyprbars_cfg
+    assert(cfg.bar_tab_mode == false and cfg.bar_border_size == 0 and cfg.bar_border_color == "rgba(00000000)")
+    assert(cfg.bar_text_align == "center" and cfg.button_rounding == 10)
+    assert(cfg.bar_height == 30 and cfg.bar_text_size == 11 and cfg.bar_padding == 10 and cfg.bar_button_padding == 8)
+    assert(cfg.bar_color == "rgb(2a2e32)" and cfg.bar_color_inactive == "rgb(232629)" and cfg.col.text == "rgb(eff0f1)")
+    assert(cfg.on_double_click:find('fullscreen({ mode = "maximized", action = "toggle"', 1, true))
+    assert(cfg.on_middle_click == "")
+    assert(breeze.seen_rules["oninix-titlebar-pin-accent"] and breeze.seen_rules["oninix-titlebar-pin-accent"]["hyprbars:title_color"] == "rgb(a6e3a1)")
+    assert(#breeze.added_buttons == 5)
+    local shapes = {}
+    for _, btn in ipairs(breeze.added_buttons) do
+        assert(btn.size == 20)
+        shapes[#shapes + 1] = btn.shape
+    end
+    assert(table.concat(shapes, ",") == "close,tile,maximize,minimize,pin")
+    assert(breeze.added_buttons[5].align == "left")
+end
+
+do
+    local v10 = run_titlebars({
+        enabled = true,
+        effects = "haiku",
+        loaded_plugins = { { name = "hyprbars", version = "1.0" } },
+        palette = { accent = "bca58a", yellow = "c5b185", dark_background = "1c1c1c", selection = "51473d" },
+    })
+    assert(v10.bars.loaded() == true)
+    assert(v10.bars.BAR_HEIGHT == 26)
+    assert(v10.hyprbars_cfg.bar_height == 26 and v10.hyprbars_cfg.bar_color == "rgb(c5b185)")
+    assert(v10.hyprbars_cfg.bar_part_of_window == true, "v1.0 keeps bar_part_of_window=true")
+    assert(v10.hyprbars_cfg.bar_precedence_over_border == true, "v1.0 keeps bar_precedence_over_border=true")
+    assert(v10.hyprbars_cfg.col.text_inactive == nil, "v1.0 skips col.text_inactive")
+    assert(v10.hyprbars_cfg.inactive_button_color == nil, "v1.0 skips inactive_button_color")
+    assert(v10.hyprbars_cfg.bar_tab_mode == nil, "v1.0 skips bar_tab_mode")
+    assert(v10.hyprbars_cfg.bar_tab_min_width == nil, "v1.0 skips bar_tab_min_width")
+    assert(v10.hyprbars_cfg.bar_border_size == nil, "v1.0 skips bar_border_size")
+    assert(v10.hyprbars_cfg.bar_border_color == nil, "v1.0 skips bar_border_color")
+    assert(v10.hyprbars_cfg.on_middle_click == nil, "v1.0 skips on_middle_click")
+
+    local unloaded = run_titlebars({
+        enabled = true,
+        effects = "haiku",
+        loaded_plugins = {},
+        palette = { accent = "bca58a", yellow = "c5b185", dark_background = "1c1c1c", selection = "51473d" },
+    })
+    assert(unloaded.bars.loaded() == false)
+    assert(unloaded.hyprbars_cfg.bar_tab_mode == nil, "unloaded skips bar_tab_mode")
+    assert(unloaded.hyprbars_cfg.bar_tab_min_width == nil)
+    assert(unloaded.hyprbars_cfg.bar_border_size == nil)
+    assert(unloaded.hyprbars_cfg.bar_border_color == nil)
+    assert(unloaded.hyprbars_cfg.on_middle_click == nil)
+
+    local v11 = run_titlebars({
+        enabled = true,
+        effects = "haiku",
+        loaded_plugins = { { name = "hyprbars", version = "1.1" } },
+        palette = { accent = "bca58a", yellow = "c5b185", dark_background = "1c1c1c", selection = "51473d" },
+    })
+    assert(v11.bars.loaded() == true)
+    assert(v11.bars.BAR_HEIGHT == 26)
+    assert(v11.hyprbars_cfg.bar_tab_mode == true)
+    assert(v11.hyprbars_cfg.bar_part_of_window == false)
+    assert(v11.hyprbars_cfg.bar_precedence_over_border == false)
+    assert(v11.hyprbars_cfg.bar_tab_min_width == 160)
+    assert(v11.hyprbars_cfg.bar_border_size == 1)
+    assert(v11.hyprbars_cfg.bar_border_color == "rgb(51473d)")
+    assert(type(v11.hyprbars_cfg.col.text_inactive) == "string" and v11.hyprbars_cfg.col.text_inactive ~= "")
+    assert(type(v11.hyprbars_cfg.inactive_button_color) == "string" and v11.hyprbars_cfg.inactive_button_color ~= "")
+    assert(v11.hyprbars_cfg.on_middle_click ~= nil and v11.hyprbars_cfg.on_middle_click ~= "")
+end
+
+do
+    local shadow_configs = {}
+    local hstate = os.tmpname()
+    os.remove(hstate)
+    assert(os.execute("mkdir -p '" .. hstate .. "/theme'"))
+    local df = assert(io.open(hstate .. "/theme/desktop.conf", "w"))
+    df:write("effects=haiku\n")
+    df:close()
+    local fake_haiku = setmetatable({
+        config = function(cfg)
+            if cfg and cfg.decoration and cfg.decoration.shadow then
+                shadow_configs[#shadow_configs + 1] = cfg.decoration.shadow
+            end
+        end,
+        get_config = function(key)
+            if key == "decoration.shadow.enabled" then return false end
+            return fake.get_config(key)
+        end,
+    }, { __index = fake })
+    local h_os = setmetatable({ getenv = function(k) return k == "XDG_STATE_HOME" and hstate or os.getenv(k) end }, { __index = os })
+    package.preload["prefs"] = function() return { lines = function() return { { "mode", "floating" } } end } end
+    local h_env = setmetatable({ hl = fake_haiku, os = h_os }, { __index = _G })
+    assert(loadfile(here .. "/../../desktop/hypr/windowmode.lua", "t", h_env))()
+    assert(#shadow_configs == 0, "haiku effects keep shadows disabled in set_up_floating()")
+    os.execute("rm -rf '" .. hstate .. "'")
 end
 print("windowmode: ok")

@@ -13,6 +13,7 @@ FAMILIES = {
     'tela': ('Tela-grey-light', 'Tela-grey-dark'),
     'colloid': ('Colloid-Grey-Light', 'Colloid-Grey-Dark'),
     'fluent': ('Fluent-grey-light', 'Fluent-grey-dark'),
+    'retrosmart': ('retrosmart-icon-theme', 'retrosmart-icon-theme-dark'),
 }
 DATA = list(dict.fromkeys([Path(os.environ.get('XDG_DATA_HOME', str(Path.home() / '.local/share'))),
     *map(Path, os.environ.get('XDG_DATA_DIRS', '/run/current-system/sw/share:/usr/local/share:/usr/share').split(':')),
@@ -40,7 +41,7 @@ def select(name):
 
 @lru_cache(maxsize=None)
 def theme_dirs(theme):
-    dirs, inherited = [], []
+    sub_scores, inherited = {}, []
     for root in ROOTS:
         conf = configparser.ConfigParser(interpolation=None, strict=False)
         try:
@@ -55,8 +56,17 @@ def theme_dirs(theme):
             spec = conf[sub]
             size = spec.getint('Size', 48) * spec.getint('Scale', 1)
             score = 0 if spec.get('Type') == 'Scalable' else abs(size - 48) + 1
-            dirs.append((score, root / theme / sub))
-    return [p for _, p in sorted(dirs, key=lambda x: x[0])], list(dict.fromkeys(i for i in inherited if i))
+            if sub not in sub_scores or score < sub_scores[sub]:
+                sub_scores[sub] = score
+    dirs = []
+    seen = set()
+    for sub, _ in sorted(sub_scores.items(), key=lambda x: x[1]):
+        for root in ROOTS:
+            candidate = root / theme / sub
+            if candidate not in seen and candidate.is_dir():
+                seen.add(candidate)
+                dirs.append(candidate)
+    return dirs, list(dict.fromkeys(i for i in inherited if i))
 
 @lru_cache(maxsize=None)
 def lookup(name, theme, seen=()):

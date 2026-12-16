@@ -51,12 +51,12 @@ in
 
     desktop = {
       defaultStyle = lib.mkOption {
-        type = lib.types.enum [ "classic" "omarchy" ];
+        type = lib.types.enum [ "classic" "omarchy" "beos" "plasma" ];
         default = "classic";
         description = "Initial panel layout before a user selects their own style.";
       };
       defaultEffects = lib.mkOption {
-        type = lib.types.enum [ "classic" "omarchy" ];
+        type = lib.types.enum [ "classic" "omarchy" "haiku" "breeze" ];
         default = "classic";
         description = "Initial Hyprland effects independently of the panel layout.";
       };

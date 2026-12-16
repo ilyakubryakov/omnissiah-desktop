@@ -2,6 +2,8 @@
 let
   cfg = config.oninix;
   share = pkgs.callPackage ../pkgs/share.nix { inherit (cfg.desktop) monoIcons; };
+  luciole = pkgs.callPackage ../pkgs/luciole.nix { inherit pkgs; };
+  retrosmartIcons = pkgs.callPackage ../pkgs/retrosmart-icon-theme.nix { };
   keyboardLayout = config.services.xserver.xkb.layout;
   browserThemeInput = "${config.users.users.${cfg.user.name}.home}/.local/state/theme/chrome-policy.json";
   browserThemePath = "opt/chrome/policies/recommended/oninix-theme.json";
@@ -61,6 +63,11 @@ lib.mkIf cfg.enable {
       Exec=${pkgs.coreutils}/bin/false
       SystemdService=oninix-panel.service
     '')
+    (pkgs.writeTextDir "share/dbus-1/services/org.freedesktop.FileManager1.service" ''
+      [D-BUS Service]
+      Name=org.freedesktop.FileManager1
+      Exec=${luciole}/bin/luciole --file-manager-service
+    '')
   ];
   systemd.user.services.oninix-notify-log = {
     description = "Log notification arrivals and actions";
@@ -83,8 +90,15 @@ lib.mkIf cfg.enable {
     platformTheme = lib.mkDefault "qt5ct";
     style = lib.mkDefault "breeze";
   };
-  xdg.portal.extraPortals = [ pkgs.xdg-desktop-portal-gtk ];
-  xdg.mime.defaultApplications."inode/directory" = "org.kde.dolphin.desktop";
+  xdg.portal.extraPortals = [ luciole pkgs.xdg-desktop-portal-gtk ];
+  xdg.portal.config = {
+    common."org.freedesktop.impl.portal.FileChooser" = [ "luciole" "gtk" ];
+    hyprland = {
+      default = [ "hyprland" "gtk" ];
+      "org.freedesktop.impl.portal.FileChooser" = [ "luciole" "gtk" ];
+    };
+  };
+  xdg.mime.defaultApplications."inode/directory" = "dev.noctalia.luciole.desktop";
 
   systemd.user.services.oninix-panel = {
     description = "OniNix panels, Control Station and desktop overlays";
@@ -328,13 +342,14 @@ lib.mkIf cfg.enable {
     hunspellDicts.ru_RU
     hyphenDicts.en_US
     networkmanagerapplet
-    kdePackages.dolphin
+    luciole
     kdePackages.kio-extras
     kdePackages.breeze
     kdePackages.breeze-icons
     kdePackages.breeze-gtk
     kdePackages.kconfig
     papirus-icon-theme
+    retrosmartIcons
     (symlinkJoin {
       name = "rofi-without-menu-entries";
       paths = [ rofi ];
@@ -345,6 +360,7 @@ lib.mkIf cfg.enable {
     gsettings-desktop-schemas
     libcanberra
     sound-theme-freedesktop
+    satty
     swappy
     wf-recorder
   ] ++ lib.optional cfg.desktop.musicVisualizer pkgs.cava

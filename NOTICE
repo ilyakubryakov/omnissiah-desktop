@@ -14,6 +14,10 @@ OniNix is an unofficial fan project. Warhammer 40,000, Adeptus Mechanicus, Dark 
 
 The agent harness is Fleetwright (https://github.com/ilyakubryakov/fleetwright), under MIT, packaged by nix/pkgs/fleetwright.nix. Its notice is in the package at share/fleetwright/LICENSE. Its note templates are copied to a new notes vault.
 
+The file manager is Luciole (https://github.com/noctalia-dev/luciole), under MIT, built from source by nix/pkgs/luciole.nix. nix/pkgs/luciole-oninix.patch adds a KDE Connect sidebar to it. The window titlebars plugin is built from omarchy-hyprland-titlebars (https://github.com/omacom/omarchy-hyprland-titlebars), BSD-3-Clause and MIT, with the pin and tab changes in nix/pkgs/hyprland-titlebars-pin.patch.
+
+The Retrosmart icon theme (https://github.com/mdomlop/retrosmart-icon-theme) is packaged by nix/pkgs/retrosmart-icon-theme.nix. It is GPL-3.0-or-later, with some icons under CC BY-SA 2.0 or 3.0 and some older icons under mixed terms; Nix marks the package unfree for that reason. Screenshot annotation uses Satty (https://github.com/gabm/Satty), under MPL-2.0.
+
 I also took ideas from Sweeteh (https://github.com/Aarav2709/Sweeteh) and the Linux desktop community.
 
 NixOS, Nixpkgs, Hyprland, Quickshell, Qt, GTK, KDE tools, whisper.cpp and the Whisper models, Papirus, the fonts and every other program are separate projects with their own licenses. Nix installs them from their upstream sources. Their licenses do not change because this desktop uses them.

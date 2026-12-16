@@ -25,7 +25,7 @@ end
 bind("SUPER + Return", app("kitty"), "terminal")
 bind("SUPER + space", hl.dsp.exec_cmd("oninix-launcher"), "launcher: apps, AI agents, projects, documents")
 bind("SUPER + D", hl.dsp.exec_cmd("oninix-shell ipc call launchpad toggle"), "launchpad: apps in folders")
-bind("SUPER + E", app("dolphin"), "files")
+bind("SUPER + E", app("luciole"), "files")
 bind("SUPER + N", hl.dsp.exec_cmd("oninix-shell ipc call notebook toggle"), "notebook: notes, calculator and timers")
 bind("SUPER + SHIFT + N", hl.dsp.exec_cmd("oninix-shell ipc call notebook capture"), "notebook: add selected text to the open note")
 bind("SUPER + Y", hl.dsp.exec_cmd("oninix-shell ipc call shelf toggle"), "shelf: drop box for files, pictures and text")
@@ -108,17 +108,8 @@ bind("SUPER + Q", hl.dsp.window.close(), "close window")
 bind("SUPER + SHIFT + W", function() require("minimize").minimize() end, "minimize window to the panel")
 bind("SUPER + CTRL + W", function() require("minimize").minimize_app() end, "minimize all windows of the app")
 bind("SUPER + CTRL + D", function() require("minimize").toggle_desktop() end, "show desktop / bring windows back")
-bind("SUPER + V", function()
-    local windowmode = require("windowmode")
-    local window = hl.get_active_window()
-    if window and windowmode.floating_ws(window.workspace) then
-        if window.floating then windowmode.tile_window("address:" .. window.address)
-        else windowmode.float_window("address:" .. window.address) end
-        return
-    end
-    hl.dispatch(hl.dsp.window.float({ action = "toggle" }))
-    if window then require("appsizes").later(window) end
-end, "float / tile window")
+bind("SUPER + V", function() require("windowmode").toggle_float_window() end, "float / tile window")
+bind("SUPER + ALT + V", function() require("windowmode").pin_window() end, "pin / unpin floating window (all workspaces)")
 bind("SUPER + F", hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle" }), "maximize")
 bind("SUPER + SHIFT + F", hl.dsp.window.fullscreen({ mode = "fullscreen", action = "toggle" }), "fullscreen")
 bind("SUPER + R", hl.dsp.layout("togglesplit"), "flip split (dwindle)")

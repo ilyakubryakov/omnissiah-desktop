@@ -15,6 +15,28 @@ PLACEHOLDER = re.compile(r'\{\{(?:(ui):)?([a-z_]+)(?::(rgb|sgr|hex))?\}\}')
 CONFIG_INCLUDES = {'fuzzel-metrics.ini': Path('fuzzel'),
                    'hyprlock-metrics.conf': Path('hypr')}
 STATUS_FALLBACK = {'status_warning': 'yellow', 'status_available': 'green', 'status_urgent': 'red'}
+ON_ROLES = {'on_accent': 'accent', 'on_cyan': 'cyan', 'on_magenta': 'magenta', 'on_red': 'red'}
+
+def _rel_lum(hex_color):
+    s = hex_color.removeprefix('#')
+    rgb = [int(s[i:i + 2], 16) / 255.0 for i in (0, 2, 4)]
+    lin = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+def _best_on(bg_hex, colors):
+    l_bg = _rel_lum(bg_hex)
+    candidates = [colors.get('background'), colors.get('bright_foreground'), '#000000', '#ffffff']
+    best, best_ratio = '#000000', 0.0
+    for cand in candidates:
+        if not isinstance(cand, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', cand):
+            continue
+        l_c = _rel_lum(cand)
+        ratio = (max(l_bg, l_c) + 0.05) / (min(l_bg, l_c) + 0.05)
+        if ratio >= 4.5:
+            return cand
+        if ratio > best_ratio:
+            best, best_ratio = cand, ratio
+    return best
 
 @dataclass
 class Template:
@@ -57,6 +79,8 @@ class Template:
                     raise ValueError(f'Template {self.path} wants an undefined UI metric: {key}')
                 return str(metrics[key])
             value = colors.get(key, colors.get(STATUS_FALLBACK.get(key)))
+            if value is None and key in ON_ROLES and ON_ROLES[key] in colors:
+                value = _best_on(colors[ON_ROLES[key]], colors)
             if value is None:
                 raise ValueError(f'Template {self.path} wants an undefined colour: {key}')
             if style is None:
@@ -106,8 +130,6 @@ def generated_files(root):
         '.pragma library\nvar values = '
         + fallback.render(palettes['omnissiah'], metrics).rstrip('\n') + '\n'
     ).encode()
-
-
 
 def render_all(mode):
     stale = False

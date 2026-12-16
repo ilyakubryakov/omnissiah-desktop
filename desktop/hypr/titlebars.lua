@@ -12,11 +12,14 @@ M.self_framed = table.concat({
     "org\\.gnome\\..*", "org\\.quickshell", "(?i:steam|steamwebhelper|chatgpt|com\\.openai\\.chatgpt)",
 }, "|")
 
-M.BAR_HEIGHT = 30
+local DEFAULT_BAR_HEIGHT = 30
+M.BAR_HEIGHT = DEFAULT_BAR_HEIGHT
 
 function M.has_bar(window)
     if not M.active or not window then return false end
-    if window.pinned or window.modal or (window.fullscreen or 0) ~= 0 then return false end
+    if window.modal or (window.fullscreen or 0) ~= 0 then return false end
+    local title = window.title or ""
+    if title:match("^Picture.in.[Pp]icture$") then return false end
     local helper = window.class and window.class:match("^Unity%-%d[%da-z.]*$")
     if helper and window.title and window.title:match("^Unity%-%d[%da-z.]*$") then return false end
     local class = window.class or ""
@@ -169,52 +172,207 @@ function M.setup()
 
     M.active = true
     local colors = ONINIX_TITLEBAR or {}
+    local pal = ONINIX_PALETTE or {}
     local window = 'window = "address:%WINDOW%"'
+
+    local state_dir = os.getenv("XDG_STATE_HOME") or (os.getenv("HOME") .. "/.local/state")
+    if state_dir == "" then state_dir = os.getenv("HOME") .. "/.local/state" end
+    local effects = "classic"
+    local desktop_conf = slurp(state_dir .. "/theme/desktop.conf") or ""
+    for line in desktop_conf:gmatch("[^\r\n]+") do
+        local eff = line:match("^effects=([%w_]+)%s*$")
+        if eff then effects = eff end
+    end
+    local shell_json = slurp(state_dir .. "/theme/shell.json") or ""
+    local tab_dbl = shell_json:match('"beosTabDoubleClick"%s*:%s*"([%w_]+)"') or "minimize"
+    local tab_mid = shell_json:match('"beosTabMiddleClick"%s*:%s*"([%w_]+)"') or "lower"
+
+    local is_haiku = effects == "haiku"
+    local is_breeze = effects == "breeze"
+
+    local function hex_luminance(hex)
+        if type(hex) ~= "string" then return 0.5 end
+        local h = hex:gsub("^#", "")
+        if #h ~= 6 then return 0.5 end
+        local function lin(v)
+            v = v / 255
+            return v <= 0.03928 and (v / 12.92) or ((v + 0.055) / 1.055) ^ 2.4
+        end
+        local r = lin(tonumber(h:sub(1, 2), 16) or 0)
+        local g = lin(tonumber(h:sub(3, 4), 16) or 0)
+        local b = lin(tonumber(h:sub(5, 6), 16) or 0)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    end
+    local function hex_contrast(a, b)
+        local la, lb = hex_luminance(a), hex_luminance(b)
+        if la < lb then la, lb = lb, la end
+        return (la + 0.05) / (lb + 0.05)
+    end
+    local function best_ink(bg, candidates)
+        local pick, best_ratio = nil, 0
+        for _, c in ipairs(candidates) do
+            if type(c) == "string" and #c:gsub("^#", "") == 6 then
+                local clean = c:gsub("^#", "")
+                local ratio = hex_contrast(bg, clean)
+                if ratio > best_ratio then
+                    best_ratio = ratio
+                    pick = clean
+                end
+            end
+        end
+        if pick and best_ratio >= 4.5 then return pick end
+        for _, c in ipairs({ "000000", "ffffff" }) do
+            local ratio = hex_contrast(bg, c)
+            if ratio > best_ratio then
+                best_ratio = ratio
+                pick = c
+            end
+        end
+        return pick or "ffffff"
+    end
+    local function pick_pin_active(bg, candidates, fallback)
+        for _, c in ipairs(candidates) do
+            if type(c) == "string" then
+                local clean = c:gsub("^#", "")
+                if #clean == 6 and hex_contrast(bg, clean) >= 4.5 then return clean end
+            end
+        end
+        return fallback
+    end
+
+    local function supports_haiku_tabs()
+        for _, p in ipairs(hl.get_loaded_plugins and hl.get_loaded_plugins() or {}) do
+            if p.name == "hyprbars" and p.version and p.version ~= "1.0" then return true end
+        end
+        return false
+    end
+
+    local v11_tabs = supports_haiku_tabs()
+    local ink_candidates = {}
+    for _, key in ipairs({ "dark_background", "background", "foreground", "bright" }) do
+        if pal[key] then ink_candidates[#ink_candidates + 1] = pal[key] end
+    end
+
+    local haiku_tab_hex = pal.yellow or pal.accent or "e0b84c"
+    local haiku_ink_hex = best_ink(haiku_tab_hex, ink_candidates)
+    local pin_candidates = {}
+    for _, key in ipairs({ "accent", "blue", "cyan" }) do
+        if pal[key] then pin_candidates[#pin_candidates + 1] = pal[key] end
+    end
+    local haiku_pin_active = pick_pin_active(haiku_tab_hex, pin_candidates, haiku_ink_hex)
+
+    local bar_color = is_haiku and ("rgb(" .. haiku_tab_hex .. ")") or (colors.bar or "rgb(303030)")
+    local bar_inactive = colors.bar_inactive or colors.bar or "rgb(303030)"
+    local bar_inactive_hex = bar_inactive:match("rgb%((%x%x%x%x%x%x)%)") or pal.dark_background or pal.background or "303030"
+    local haiku_inactive_ink_hex = best_ink(bar_inactive_hex, ink_candidates)
+    if is_haiku and not v11_tabs and hex_contrast(bar_inactive_hex, haiku_ink_hex) < 4.5 then
+        bar_inactive = bar_color
+    end
+    local text_color = is_haiku and ("rgb(" .. haiku_ink_hex .. ")") or (colors.text or "rgb(dededc)")
+
+    local dbl_action = dispatch('hl.dispatch(hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle", ' .. window .. ' }))')
+    if is_haiku and tab_dbl == "minimize" then
+        dbl_action = dispatch('require("minimize").minimize("address:%WINDOW%")')
+    end
+
+    local mid_action = ""
+    if is_haiku then
+        if tab_mid == "lower" then
+            mid_action = dispatch('hl.dispatch(hl.dsp.window.alter_zorder({ mode = "bottom", ' .. window .. ' }))')
+        elseif tab_mid == "close" then
+            mid_action = dispatch('hl.dispatch(hl.dsp.window.close({ ' .. window .. ' }))')
+        end
+    end
+
+    M.BAR_HEIGHT = is_haiku and 26 or DEFAULT_BAR_HEIGHT
+
+    local hyprbars_cfg = {
+        enabled = true,
+        workspace_tag = M.BAR_TAG,
+        bar_height = M.BAR_HEIGHT,
+        bar_color = bar_color,
+        bar_color_inactive = bar_inactive,
+        col = { text = text_color },
+        bar_text_font = "JetBrainsMono Nerd Font",
+        bar_text_size = is_haiku and 10 or 11,
+        bar_text_align = is_breeze and "center" or "left",
+        bar_buttons_alignment = "right",
+        bar_part_of_window = not (is_haiku and v11_tabs),
+        bar_precedence_over_border = not (is_haiku and v11_tabs),
+        bar_padding = is_haiku and 6 or 10,
+        bar_button_padding = is_haiku and 5 or 8,
+        button_rounding = is_breeze and 10 or 0,
+        icon_on_hover = false,
+        on_double_click = dbl_action,
+    }
+    if v11_tabs then
+        hyprbars_cfg.on_middle_click = mid_action
+        hyprbars_cfg.bar_tab_mode = is_haiku
+        hyprbars_cfg.bar_tab_min_width = 160
+        hyprbars_cfg.bar_border_size = is_haiku and 1 or 0
+        hyprbars_cfg.bar_border_color = is_haiku and ("rgb(" .. (pal.selection or "444444") .. ")") or "rgba(00000000)"
+        if is_haiku then
+            hyprbars_cfg.col.text_inactive = "rgb(" .. haiku_inactive_ink_hex .. ")"
+            hyprbars_cfg.inactive_button_color = bar_inactive
+        end
+    end
+
     hl.config({
         plugin = {
-            hyprbars = {
-                enabled = true,
-                workspace_tag = M.BAR_TAG,
-                bar_height = M.BAR_HEIGHT,
-                bar_color = colors.bar or "rgb(303030)",
-                bar_color_inactive = colors.bar_inactive or colors.bar or "rgb(303030)",
-                col = { text = colors.text or "rgb(dededc)" },
-                bar_text_font = "JetBrainsMono Nerd Font",
-                bar_text_size = 11,
-                bar_text_align = "left",
-                bar_buttons_alignment = "right",
-                bar_part_of_window = true,
-                bar_precedence_over_border = true,
-                bar_padding = 10,
-                bar_button_padding = 8,
-                button_rounding = 0,
-                icon_on_hover = false,
-                on_double_click = dispatch('hl.dispatch(hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle", ' .. window .. ' }))'),
-            },
+            hyprbars = hyprbars_cfg,
         },
     })
 
     hl.window_rule({ name = "oninix-titlebar-floating", match = { float = true }, tag = "+" .. M.BAR_TAG })
-    hl.window_rule({ name = "oninix-titlebar-pinned", match = { pin = true }, ["hyprbars:no_bar"] = true })
+    local rules = require("rules")
+    hl.window_rule({ name = "oninix-titlebar-pip", match = { title = rules.pip_title or "^(Picture.in.[Pp]icture)$" }, ["hyprbars:no_bar"] = true })
     hl.window_rule({ name = "oninix-titlebar-fullscreen", match = { fullscreen = true }, ["hyprbars:no_bar"] = true })
     hl.window_rule({ name = "oninix-titlebar-modal", match = { modal = true }, ["hyprbars:no_bar"] = true })
     hl.window_rule({ name = "oninix-titlebar-self-framed", match = { class = "^(" .. M.self_framed .. ")$" }, ["hyprbars:no_bar"] = true })
-    hl.window_rule({ name = "oninix-titlebar-unity-helper", match = require("rules").unity_helper, ["hyprbars:no_bar"] = true })
+    hl.window_rule({ name = "oninix-titlebar-unity-helper", match = rules.unity_helper, ["hyprbars:no_bar"] = true })
+    local accent = ONINIX_PALETTE and ONINIX_PALETTE.accent
+    if accent and not is_haiku then
+        hl.window_rule({ name = "oninix-titlebar-pin-accent", match = { pin = true }, ["hyprbars:title_color"] = "rgb(" .. accent .. ")" })
+    end
 
-    for _, button in ipairs({
-        { icon = "×", shape = "close", action = dispatch('hl.dispatch(hl.dsp.window.close({ ' .. window .. ' }))') },
-        { icon = "◫", shape = "tile", action = dispatch('require("windowmode").tile_window("address:%WINDOW%")') },
-        { icon = "□", shape = "maximize", action = dispatch('hl.dispatch(hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle", ' .. window .. ' }))') },
-        { icon = "−", shape = "minimize", action = dispatch('require("minimize").minimize("address:%WINDOW%")') },
-    }) do
-        hl.plugin.hyprbars.add_button({
-            bg_color = colors.bar or "rgb(303030)",
-            fg_color = colors.text or "rgb(dededc)",
-            size = 20,
+    local buttons
+    if is_haiku then
+        buttons = {
+            { icon = "□", shape = "beos_close", align = "left", action = dispatch('hl.dispatch(hl.dsp.window.close({ ' .. window .. ' }))') },
+            { icon = "◫", shape = "zoom", action = dispatch('hl.dispatch(hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle", ' .. window .. ' }))') },
+            {
+                icon = "󰐃", shape = "pin",
+                active_color = "rgb(" .. haiku_pin_active .. ")",
+                action = dispatch('require("windowmode").pin_window("address:%WINDOW%")'),
+            },
+            { icon = "◫", shape = "tile", action = dispatch('require("windowmode").tile_window("address:%WINDOW%")') },
+        }
+    else
+        buttons = {
+            { icon = "×", shape = "close", action = dispatch('hl.dispatch(hl.dsp.window.close({ ' .. window .. ' }))') },
+            { icon = "◫", shape = "tile", action = dispatch('require("windowmode").tile_window("address:%WINDOW%")') },
+            { icon = "□", shape = "maximize", action = dispatch('hl.dispatch(hl.dsp.window.fullscreen({ mode = "maximized", action = "toggle", ' .. window .. ' }))') },
+            { icon = "−", shape = "minimize", action = dispatch('require("minimize").minimize("address:%WINDOW%")') },
+            {
+                icon = "󰐃", shape = "pin", align = "left",
+                active_color = accent and ("rgb(" .. accent .. ")") or nil,
+                action = dispatch('require("windowmode").pin_window("address:%WINDOW%")'),
+            },
+        }
+    end
+
+    for _, button in ipairs(buttons) do
+        local spec = {
+            bg_color = bar_color,
+            fg_color = text_color,
+            size = is_haiku and 17 or 20,
             icon = button.icon,
-            shape = button.shape,
             action = button.action,
-        })
+        }
+        if button.shape then spec.shape = button.shape end
+        if button.align then spec.align = button.align end
+        if button.active_color then spec.active_color = button.active_color end
+        hl.plugin.hyprbars.add_button(spec)
     end
 end
 

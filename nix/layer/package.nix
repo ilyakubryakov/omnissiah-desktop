@@ -1,6 +1,8 @@
 { pkgs, lib, buildEnv, callPackage, makeWrapper, runCommand, writeText, extraPackages ? [ ] }:
 let
   share = callPackage ../pkgs/share.nix { softwareRendering = true; };
+  luciole = callPackage ../pkgs/luciole.nix { inherit pkgs; };
+  retrosmartIcons = callPackage ../pkgs/retrosmart-icon-theme.nix { };
   fonts = with pkgs; [ inter nerd-fonts.jetbrains-mono nerd-fonts.symbols-only noto-fonts-color-emoji ];
   fontConfig = writeText "oninix-layer-fonts.conf" ''
     <?xml version="1.0"?>
@@ -161,8 +163,8 @@ buildEnv {
   paths = [ share terminal integration ] ++ (with pkgs; [
     quickshell fuzzel rofi imagemagick wl-clipboard cliphist grim slurp swappy wf-recorder
     hyprpicker (tesseract.override { enableLanguages = [ "eng" "rus" ]; }) zbar
-    brightnessctl playerctl pavucontrol kdePackages.dolphin papirus-icon-theme cava libcanberra sound-theme-freedesktop
+    brightnessctl playerctl pavucontrol luciole satty papirus-icon-theme cava libcanberra sound-theme-freedesktop
     libnotify glib jq bubblewrap gum nvd pciutils whisper-cpp ffmpeg-headless btop
-  ]) ++ extraPackages;
+  ]) ++ lib.optional (pkgs.config.allowUnfree or false) retrosmartIcons ++ extraPackages;
   pathsToLink = [ "/bin" "/share" ];
 }

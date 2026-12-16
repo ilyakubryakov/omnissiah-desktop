@@ -42,8 +42,17 @@ local function release_focus()
     hl.dispatch(hl.dsp.focus({ workspace = id }))
 end
 
+local function group_pinned(window)
+    if not window then return false end
+    if window.pinned then return true end
+    for _, m in ipairs((window.group and window.group.members) or {}) do
+        if m.pinned then return true end
+    end
+    return false
+end
+
 local function park(window)
-    if not window or not window.mapped or window.pinned or window.modal or is_minimized(window) then return false end
+    if not window or not window.mapped or group_pinned(window) or window.modal or is_minimized(window) then return false end
     if window.workspace and window.workspace.special then return false end
     if (window.fullscreen or 0) >= 2 then
         hl.dispatch(hl.dsp.window.fullscreen({ window = window, mode = "fullscreen", action = "unset" }))
@@ -54,6 +63,10 @@ end
 
 function M.minimize(selector)
     local window = find(selector)
+    if window and window.mapped and group_pinned(window) then
+        hl.notification.create({ text = "Unpin the window before minimizing it.", timeout = 2500 })
+        return
+    end
     if park(window) then release_focus() end
 end
 

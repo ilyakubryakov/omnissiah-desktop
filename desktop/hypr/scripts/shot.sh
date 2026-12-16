@@ -2,12 +2,13 @@
 set -u
 conf="${XDG_STATE_HOME:-$HOME/.local/state}/oninix/capture.conf"
 shots="$HOME/Pictures/Screenshots"
-mode=region pointer=no
+mode=region pointer=no backdrop=no
 if [ -r "$conf" ]; then
     while IFS='=' read -r key value; do
         case "$key=$value" in
             mode=region|mode=screen|mode=video) mode=$value ;;
             pointer=yes|pointer=no) pointer=$value ;;
+            backdrop=yes|backdrop=no) backdrop=$value ;;
         esac
     done < "$conf"
 fi
@@ -19,41 +20,122 @@ record="$(dirname "$0")/screenrecord.sh"
 if "$record" stop; then exit 0; fi
 if [ "$mode" = video ]; then exec "$record" video; fi
 
+have() { command -v "$1" >/dev/null 2>&1; }
+
 windows() {
     hyprctl -j monitors | jq -r '.[].activeWorkspace.id' > "${XDG_RUNTIME_DIR:?}/shot-ws"
     hyprctl -j clients | jq -r --slurpfile ws "$XDG_RUNTIME_DIR/shot-ws" \
         '.[] | select(.workspace.id as $w | $ws | index($w)) | "\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"'
 }
 
-file="$XDG_RUNTIME_DIR/Screenshot $stamp.png"
+shot_name="Screenshot $stamp.png"
+preview_dir="${XDG_RUNTIME_DIR:?}/oninix-shot-preview"
+(umask 077 && mkdir -p "$preview_dir") || exit 1
+chmod 700 "$preview_dir" 2>/dev/null || true
+find "$preview_dir" -maxdepth 1 -type f -name 'shot-*.png' -mmin +10 -delete 2>/dev/null || true
+file=$(mktemp "$preview_dir/shot-XXXXXX.png") || exit 1
+chmod 600 "$file"
+trap 'rm -f "$file"' EXIT INT TERM
 cursor=
 [ "$pointer" = yes ] && cursor=-c
+output=$(hyprctl -j monitors | jq -r '.[] | select(.focused) | .name' 2>/dev/null || true)
 if [ "$mode" = screen ]; then
-    output=$(hyprctl -j monitors | jq -r '.[] | select(.focused) | .name')
     grim $cursor -o "$output" "$file" || exit 1
 else
     geom=$(windows | slurp -d) || exit 0
     grim $cursor -g "$geom" "$file" || exit 1
+    reg_out=$(hyprctl -j monitors | jq -r --arg g "$geom" '
+        ($g | capture("^(?<x>-?[0-9]+),(?<y>-?[0-9]+) (?<w>[0-9]+)x(?<h>[0-9]+)$")) as $r |
+        (($r.x | tonumber) + (($r.w | tonumber) / 2)) as $cx |
+        (($r.y | tonumber) + (($r.h | tonumber) / 2)) as $cy |
+        .[] | select($cx >= .x and $cx < (.x + .width / .scale) and $cy >= .y and $cy < (.y + .height / .scale)) | .name
+    ' 2>/dev/null | head -n 1 || true)
+    [ -n "$reg_out" ] && output="$reg_out"
+fi
+if [ "$backdrop" = yes ] && have oninix-shot-backdrop; then
+    oninix-shot-backdrop "$file" "$file" >/dev/null 2>&1 || true
 fi
 wl-copy --type image/png < "$file"
 oninix-desktop shelf-add --copy "$file" >/dev/null 2>&1 || true
 
+save_shot() {
+    if have oninix-shot-edit; then
+        oninix-shot-edit --save-only "$1"
+        return $?
+    fi
+    mkdir -p "$shots" || return 1
+    tmp_saved=$(mktemp "$shots/.shot.XXXXXX.png") || return 1
+    if ! cp "$1" "$tmp_saved" || ! chmod 644 "$tmp_saved"; then
+        rm -f "$tmp_saved"
+        return 1
+    fi
+    n=1
+    while :; do
+        if [ "$n" -eq 1 ]; then
+            dest="$shots/$shot_name"
+        else
+            dest="$shots/Screenshot $stamp ($n).png"
+        fi
+        if ln -T "$tmp_saved" "$dest" 2>/dev/null; then
+            rm -f "$tmp_saved"
+            printf '%s\n' "$dest"
+            return 0
+        fi
+        n=$((n + 1))
+        if [ "$n" -gt 99 ]; then
+            rm -f "$tmp_saved"
+            return 1
+        fi
+    done
+}
+
 saved=
 if [ "$save" = save ]; then
-    mkdir -p "$shots"
-    saved="$shots/${file##*/}"
-    cp "$file" "$saved"
+    saved=$(save_shot "$file") || saved=
 fi
+if oninix-shell ipc call screenshotPreview show "$file" "${saved:-}" "${output:-}" >/dev/null 2>&1; then
+    trap - EXIT INT TERM
+    exit 0
+fi
+
+trap - EXIT INT TERM
 (
-    if [ -n "$saved" ]; then
+    trap 'rm -f "$file"' EXIT INT TERM
+    if [ -n "$saved" ] && [ "$backdrop" != yes ]; then
+        action=$(oninix-notify wait --timeout 120 -a Screenshot -i "$saved" -A default=Edit -A backdrop=Backdrop -A folder="Open folder" -- "Screenshot saved and copied" "${saved##*/}")
+    elif [ -n "$saved" ]; then
         action=$(oninix-notify wait --timeout 120 -a Screenshot -i "$saved" -A default=Edit -A folder="Open folder" -- "Screenshot saved and copied" "${saved##*/}")
+    elif [ "$backdrop" != yes ]; then
+        action=$(oninix-notify wait --timeout 120 -a Screenshot -i "$file" -A default=Edit -A backdrop=Backdrop -A save=Save -- "Screenshot copied" "Click to edit")
     else
         action=$(oninix-notify wait --timeout 120 -a Screenshot -i "$file" -A default=Edit -A save=Save -- "Screenshot copied" "Click to edit")
     fi
     case "$action" in
-        default) mkdir -p "$shots"; swappy -f "${saved:-$file}" -o "$shots/${file##*/}" ;;
-        save) mkdir -p "$shots"; cp "$file" "$shots/" ;;
+        default)
+            if have oninix-shot-edit; then
+                if [ -n "$saved" ]; then
+                    oninix-shot-edit --saved "$saved" "$file"
+                else
+                    oninix-shot-edit "$file"
+                fi
+            elif [ -n "$saved" ]; then
+                swappy -f "$saved" -o "$saved"
+            else
+                edited=$(mktemp "$preview_dir/edited-XXXXXX.png")
+                swappy -f "$file" -o "$edited"
+                [ -s "$edited" ] && wl-copy --type image/png < "$edited" && save_shot "$edited" >/dev/null || true
+                rm -f "$edited"
+            fi
+            ;;
+        backdrop)
+            if have oninix-shot-backdrop && oninix-shot-backdrop "$file" "$file" >/dev/null 2>&1; then
+                wl-copy --type image/png < "$file"
+                if [ -n "$saved" ]; then
+                    tmp_saved=$(mktemp "$shots/.shot.XXXXXX.png") && cp "$file" "$tmp_saved" && chmod 644 "$tmp_saved" && mv -fT "$tmp_saved" "$saved" || rm -f "${tmp_saved:-}"
+                fi
+            fi
+            ;;
+        save) save_shot "$file" >/dev/null || true ;;
         folder) xdg-open "$shots" ;;
     esac
-    rm -f "$file"
 ) >/dev/null 2>&1 &

@@ -2,7 +2,8 @@
 
 case "$1" in
 colour)
-    hyprpicker -a -f hex
+    oninix-shell ipc call colorPicker open >/dev/null 2>&1 \
+        || hyprpicker -a -f hex
     ;;
 text)
     geom=$(slurp) || exit 0

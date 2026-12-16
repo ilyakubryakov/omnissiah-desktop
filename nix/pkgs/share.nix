@@ -32,7 +32,7 @@ stdenvNoCC.mkDerivation {
     runHook preInstall
     share=$out/share/oninix
     mkdir -p $share $out/bin
-    cp -r hypr quickshell bin lib themes fastfetch $share/
+    cp -r hypr quickshell bin lib themes fastfetch satty $share/
     chmod -R u+w $share
     for shader in "$share"/quickshell/bar/shaders/*.frag; do
       qsb --glsl "100es,120,150" --hlsl 50 --msl 12 -o "$shader.qsb" "$shader"
