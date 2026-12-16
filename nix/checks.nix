@@ -1,9 +1,10 @@
-{ lib, runCommand, callPackage, nodejs, python3, lua5_4, nix, bash, qt6, ruff, shellcheck, ffmpeg-headless, quickshell, util-linux, tzdata }:
+{ lib, runCommand, callPackage, nodejs, python3, lua5_4, nix, bash, jq, qt6, ruff, shellcheck, ffmpeg-headless, quickshell, util-linux, tzdata }:
 let
   src = lib.cleanSource ../.;
   fleetwright = callPackage ./pkgs/fleetwright.nix { };
+  testPython = python3.withPackages (ps: [ ps.pillow ps.numpy ]);
 in
-runCommand "oninix-checks" { nativeBuildInputs = [ fleetwright nodejs python3 lua5_4 nix bash qt6.qtdeclarative ruff shellcheck ffmpeg-headless quickshell util-linux ]; } ''
+runCommand "oninix-checks" { nativeBuildInputs = [ fleetwright nodejs testPython lua5_4 nix bash jq qt6.qtdeclarative ruff shellcheck ffmpeg-headless quickshell util-linux ]; } ''
   cp -r ${src} repo
   chmod -R u+w repo
   cd repo
@@ -12,6 +13,7 @@ runCommand "oninix-checks" { nativeBuildInputs = [ fleetwright nodejs python3 lu
   for test in desktop/quickshell/tests/*.cjs; do
     node "$test"
   done
+  HOME=$TMPDIR XDG_STATE_HOME=$TMPDIR/state ONINIX_THEME_ROOT="$PWD/desktop" bash desktop/bin/oninix-theme render-only >/dev/null
   python3 -IB nix/tests/test_desktop_scripts.py
   HOME=$TMPDIR python3 -IB nix/tests/test_single_shell_scripts.py
   HOME=$TMPDIR python3 -IB nix/tests/test_vram_guard.py
@@ -19,6 +21,10 @@ runCommand "oninix-checks" { nativeBuildInputs = [ fleetwright nodejs python3 lu
   HOME=$TMPDIR python3 -IB nix/tests/test_shelf_dictation.py
   HOME=$TMPDIR python3 -IB nix/tests/test_updates.py
   HOME=$TMPDIR python3 -IB nix/tests/test_core_hypr.py
+  HOME=$TMPDIR python3 -IB nix/tests/test_icon_themes.py
+  HOME=$TMPDIR python3 -IB nix/tests/test_noctalia_additions.py
+  HOME=$TMPDIR python3 -IB nix/tests/test_shot_edit.py
+  HOME=$TMPDIR python3 -IB nix/tests/test_theme_schedule.py
   HOME=$TMPDIR python3 -IB nix/greeter/tests/test_greeter_guard.py
   HOME=$TMPDIR python3 -IB nix/greeter/tests/test_greeter_qml.py
   ONINIX_TEST_FLEETWRIGHT_LIB=${fleetwright}/libexec/fleetwright/lib HOME=$TMPDIR python3 -IB nix/tests/test_agents.py

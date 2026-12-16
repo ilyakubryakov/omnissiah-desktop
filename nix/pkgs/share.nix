@@ -7,6 +7,8 @@ let
     google-auth-oauthlib
     icalendar
     msal
+    numpy
+    pillow
     recurring-ical-events
     requests
   ]);

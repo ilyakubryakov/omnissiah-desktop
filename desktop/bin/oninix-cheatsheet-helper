@@ -79,7 +79,7 @@ HYPR_LABELS = {
     'terminal': ('Launch & tools', 'Open terminal', 'kitty shell консоль Терминал Запуск'),
     'launcher: apps, AI agents, projects, documents': ('Launch & tools', 'Search apps, agents, projects and documents', 'launcher rofi лаунчер Поиск приложений, проектов и файлов Запуск'),
     'launchpad: apps in folders': ('Launch & tools', 'Open Launchpad', 'launchpad меню Лаунчпад с папками приложений Запуск'),
-    'files': ('Launch & tools', 'Open Dolphin', 'файловый менеджер Файлы в Dolphin Запуск'),
+    'files': ('Launch & tools', 'Open Luciole', 'файловый менеджер Файлы в Luciole Запуск'),
     'notebook: notes, calculator and timers': ('Launch & tools', 'Notes, calculator and timers', 'notes obsidian заметки напоминания Блокнот, калькулятор и таймеры Запуск'),
     '1Password quick access': ('Launch & tools', '1Password quick access', '1password Быстрый доступ к паролям Запуск'),
     'clipboard with previews': ('Launch & tools', 'Clipboard history', 'clipboard копировать вставить История буфера обмена Запуск'),
