@@ -8,7 +8,7 @@ runCommand "oninix-checks" { nativeBuildInputs = [ fleetwright nodejs testPython
   cp -r ${src} repo
   chmod -R u+w repo
   cd repo
-  export LANG=C.UTF-8 TZDIR=${tzdata}/share/zoneinfo TZ=Europe/Berlin
+  export PYTHONTZPATH=${tzdata}/share/zoneinfo LANG=C.UTF-8 TZDIR=${tzdata}/share/zoneinfo TZ=Europe/Berlin
   HOME=$TMPDIR PYTHONDONTWRITEBYTECODE=1 ONINIX_REQUIRE_QML_SMOKE=1 python3 -m unittest discover -s desktop/quickshell/tests
   for test in desktop/quickshell/tests/*.cjs; do
     node "$test"
@@ -75,7 +75,7 @@ runCommand "oninix-checks" { nativeBuildInputs = [ fleetwright nodejs testPython
   ruff check --isolated --select E9,F --no-cache "''${python_tools[@]}"
   ruff check --isolated --select E9,F --no-cache nix/installer/oninix-installer.py nix/tests/test_installer.py nix/greeter/greeter-guard.py nix/greeter/tests/*.py
   shellcheck --severity=warning "''${shell_tools[@]}"
-  find desktop/quickshell nix/greeter/quickshell -name '*.qml' -print0 | xargs -0 -n1 qmlformat > /dev/null
+  find desktop/quickshell nix/greeter/quickshell nix/setup -name '*.qml' -print0 | xargs -0 -n1 qmlformat > /dev/null
   for file in desktop/hypr/*.lua nix/greeter/quickshell/hyprland.lua; do
     luac -p "$file"
   done

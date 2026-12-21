@@ -6,12 +6,14 @@ local floating = {
 	"^(alsa-scarlett-gui|com\\.focusrite\\.alsa-scarlett-gui)$",
 	"^(org\\.kde\\.polkit-kde-authentication-agent-1)$",
 	"^(xdg-desktop-portal.*)$",
-	"^(dev\\.noctalia\\.luciole-chooser)$",
+	"^(folio-chooser)$",
 	"^(org\\.kde\\.kwalletmanager5?)$",
 	"^(nm-connection-editor)$",
 	"^(nmtui)$",
 	"^(blueman-manager)$",
 }
+hl.window_rule({ match = { class = "^omacalc$" }, float = true, size = { 326, 546 } })
+hl.window_rule({ match = { class = "^(org\\.quickshell)$", title = "^(Install OniNix|Welcome to OniNix)$" }, float = true, center = true })
 for _, class in ipairs(floating) do
 	hl.window_rule({ match = { class = class }, float = true })
 end
@@ -26,7 +28,7 @@ hl.window_rule({ match = { class = "^(1Password|com\\.onepassword\\.OnePassword)
 
 hl.window_rule({ match = { class = "^REAPER$", title = "^(REAPER( [^v].*)?|About REAPER.*|Actions|MIDI take.*|Render.*|Tuner|Control Surface Settings|Configure MIDI.*|New electronic session|AI Stems.*|New guitar session|Voice tools|FX:.*|Add FX.*|Customize.*|Toolbar.*|Project (Settings|Bay).*|Select toolbar icon|Set toolbar item.*|Import stems.*)$" }, float = true, center = true })
 
-hl.window_rule({ match = { class = ".*" }, idle_inhibit = "fullscreen" })
+-- idle-lock-guard distinguishes real fullscreen from maximized windows.
 
 for _, kv in ipairs(require("prefs").lines("workspaces")) do
     local ws = tonumber(kv[2])
@@ -82,7 +84,7 @@ return {
 		class = {
 			"(?i)battle\\.net(\\.exe)?", "org\\.pulseaudio\\.pavucontrol|pavucontrol",
 			"alsa-scarlett-gui|com\\.focusrite\\.alsa-scarlett-gui", "org\\.kde\\.polkit-kde-authentication-agent-1",
-			"xdg-desktop-portal.*", "dev\\.noctalia\\.luciole-chooser", "org\\.kde\\.kwalletmanager5?", "nm-connection-editor", "nmtui", "blueman-manager",
+			"xdg-desktop-portal.*", "folio-chooser", "omacalc", "org\\.kde\\.kwalletmanager5?", "nm-connection-editor", "nmtui", "blueman-manager",
 			"1Password|com\\.onepassword\\.OnePassword", "org\\.quickshell",
 			"unity-hub|unityhub", "Unity-[0-9][0-9a-z.]*|Unity",
 		},

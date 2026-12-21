@@ -881,15 +881,16 @@ class ControlTest(Private):
         row = store.arrive(epoch, 9, note('KDE Connect', 'Finance', 'Your login code is 482913'), 'important')
         plain = store.arrive(epoch, 10, note(body='Lunch at 1230?'), 'normal')
         with patch.object(desktop_cli.subprocess, 'run') as run, \
-                patch.object(oninix_notify, 'live', side_effect=oninix_notify.Unavailable('down')):
-            desktop_cli.action('notification-copy-code', ['r%d' % row['row']])
+                patch.object(oninix_notify, 'live', return_value=[
+                    {'id': 9, 'owner': ':1.23', 'summary': 'Login code', 'body': '482913'}]):
+            desktop_cli.action('notification-copy-code', [':1.23/9'])
             self.assertEqual(run.call_args.args[0], ['wl-copy', '--sensitive'])
             self.assertEqual(run.call_args.kwargs['input'], b'482913')
-            desktop_cli.action('notification-copy-code', ['9'])   # by bus id, from this server's rows
-            self.assertEqual(run.call_count, 2)
-            for reference in ('r%d' % plain['row'], 'r404'):
+            self.assertNotIn('482913', row['body'])
+            for reference in ('r%d' % row['row'], 'r%d' % plain['row'], '9', ':1.99/9', 'r404'):
                 with self.assertRaises(ValueError):
                     desktop_cli.action('notification-copy-code', [reference])
+            self.assertEqual(run.call_count, 1)
         with self.assertRaises(ValueError):
             desktop_cli.action('notification-copy-code', ['9;x'])
 

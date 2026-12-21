@@ -6,17 +6,17 @@ import Quickshell
 import Quickshell.Io
 import "../shared" as Shared
 import "SettingsCatalog.js" as Catalog
+import "PanelInput.js" as InputLogic
 
 FloatingWindow {
     id: root
+    readonly property bool laptop: Quickshell.env("ONINIX_LAPTOP") === "1"
     title: "Control Station"
     property var cal: null
     signal calendarRequested()
     signal guideRequested()
     signal toolRequested(string tool)
     property bool opened: false
-    property bool presented: false
-    property bool instant: false
     property bool openingFromKey: false
     readonly property bool gaming: Shared.StationMode.gaming
     onGamingChanged: if (gaming) close(true)
@@ -24,18 +24,39 @@ FloatingWindow {
     property string section: "network"
     property string appearanceSection: "themes"
     property var scrollPositions: ({})
+    property var history: []
+    readonly property var matchingPages: InputLogic.currentFirst(Catalog.search(search.text, root.laptop), section, search.text)
+    property int searchIndex: -1
+    onMatchingPagesChanged: searchIndex = search.text && matchingPages.length ? 0 : -1
+    function back() {
+        if (!history.length) return
+        const destination = history[history.length - 1]
+        history = history.slice(0, -1)
+        search.clear()
+        choose(destination, "", true)
+    }
+    function navigate(step) {
+        searchIndex = InputLogic.nextEnabled(matchingPages, searchIndex, step)
+        const entry = navRepeater.itemAt(searchIndex)
+        if (!entry || !navigation.contentItem) return
+        const top = entry.mapToItem(navigation.contentItem.contentItem, 0, 0).y
+        const view = navigation.contentItem
+        if (top < view.contentY) view.contentY = top
+        else if (top + entry.height > view.contentY + view.height)
+            view.contentY = Math.max(0, top + entry.height - view.height)
+    }
     property string focusText: ""
     property real highlightY: -1
     readonly property int navigationWidth: Math.max(Shared.DesktopStyle.px(198),
         Math.ceil(Math.max(...Catalog.pages.map(page => navigationMetrics.advanceWidth(page.title))))
         + Shared.DesktopStyle.iconLarge + Shared.DesktopStyle.space4 + 2 * Shared.DesktopStyle.space2)
     screen: Shared.Screens.main
-    visible: Shared.Screens.main !== null && presented && !gaming
+    visible: Shared.Screens.main !== null && opened && !gaming
     implicitWidth: Math.min(Shared.DesktopStyle.px(1080), screen ? screen.width - Shared.DesktopStyle.px(40) : Shared.DesktopStyle.px(1080))
     implicitHeight: Math.min(Shared.DesktopStyle.px(900), screen ? screen.height - Shared.DesktopStyle.px(80) : Shared.DesktopStyle.px(900))
     minimumSize: Qt.size(Math.min(Shared.DesktopStyle.px(760), implicitWidth), Math.min(Shared.DesktopStyle.px(560), implicitHeight))
     color: "transparent"
-    onClosed: { close(); hideDelay.stop(); presented = false }
+    onClosed: root.close(true)
     FontMetrics {
         id: navigationMetrics
         font.family: Colors.textFont
@@ -48,9 +69,13 @@ FloatingWindow {
         scrollPositions = next
         ShellPrefs.send("ui", {last: section, scroll: next})
     }
-    function choose(key, target) {
+    function choose(key, target, returning) {
+        if (key === "session" && target === "Shelf") { DesktopData.shelfToggleRequested(); return }
         if (key === "guide") { openGuide(); return }
-        if (opened) remember()
+        if (opened) {
+            remember()
+            if (!returning && Catalog.page(key).id !== section) history = history.slice(-31).concat([section])
+        }
         section = Catalog.page(key).id
         if (["themes", "panels", "apps"].includes(section)) {
             page = "appearance"; appearanceSection = section
@@ -62,15 +87,17 @@ FloatingWindow {
     }
     function show(which, focusTarget, withoutMotion) {
         if (gaming) return
+        if (which === "session" && focusTarget === "Shelf") { DesktopData.shelfToggleRequested(); return }
         if (which === "guide") { openGuide(); return }
         if (which === "notifications") { DesktopData.notificationsRequested(); return }
-        PopupState.close(); hideDelay.stop(); instant = !!withoutMotion; presented = true
+        if (!opened) { history = []; search.clear() }
+        PopupState.close()
         let key = which === "controls" ? (DesktopData.controlTab || ShellPrefs.ui.last || "network") : which === "appearance" ? "themes"
             : which === "notification-settings" ? "notifications" : which
         const target = which === "wallpaper" ? "Wallpaper" : focusTarget
         if (which === "wallpaper") key = "themes"
-        openingFromKey = instant
-        if (instant) { pageEnter.stop(); pageLoader.entrance = 1 }
+        openingFromKey = !!withoutMotion
+        if (openingFromKey) { pageEnter.stop(); pageLoader.entrance = 1 }
         choose(key, target)
         openingFromKey = false
         opened = true; DesktopData.open = true; DesktopData.refresh(); DesktopData.error = ""
@@ -80,10 +107,7 @@ FloatingWindow {
     }
     function close(withoutMotion) {
         if (!opened) return
-        instant = !!withoutMotion
         remember(); ShellPrefs.editingPanels = false; opened = false; DesktopData.open = false; DesktopData.controlTab = ""
-        if (instant || !Shared.DesktopStyle.popupOut) presented = false
-        else hideDelay.restart()
         DesktopData.clips = []; CalendarAccounts.opened = false
     }
     function toggle(which, withoutMotion) {
@@ -112,7 +136,6 @@ FloatingWindow {
         }
     }
     Timer { id: highlightDelay; interval: 2000; onTriggered: root.highlightY = -1 }
-    Timer { id: hideDelay; interval: Shared.DesktopStyle.popupOut; onTriggered: if (!root.opened) root.presented = false }
     IpcHandler {
         target: "desktop"
         function toggle(page: string): void {
@@ -134,17 +157,12 @@ FloatingWindow {
     }
     FocusScope {
         id: body; anchors.fill: parent
-        opacity: root.opened ? 1 : 0
-        Behavior on opacity {
-            enabled: !root.instant
-            NumberAnimation {
-                duration: root.opened ? Shared.DesktopStyle.popupIn : Shared.DesktopStyle.popupOut
-                easing.type: Easing.OutCubic
-            }
-        }
         Keys.onEscapePressed: { if (search.text) search.clear(); else root.close() }
         Keys.onPressed: event => {
-            if (root.opened && event.key === Qt.Key_F && (event.modifiers & Qt.ControlModifier)) {
+            if (root.opened && event.key === Qt.Key_Left && event.modifiers === Qt.AltModifier && root.history.length) {
+                root.back()
+                event.accepted = true
+            } else if (root.opened && event.key === Qt.Key_F && (event.modifiers & Qt.ControlModifier)) {
                 search.forceActiveFocus()
                 event.accepted = true
             }
@@ -166,6 +184,13 @@ FloatingWindow {
                     UiLabel { x: Shared.DesktopStyle.px(54); anchors.verticalCenter: parent.verticalCenter; text: "Control Station"; font.pixelSize: Shared.DesktopStyle.textLabel; font.weight: Font.DemiBold }
                     MouseArea { anchors.fill: parent; cursorShape: Qt.SizeAllCursor; onPressed: root.startSystemMove() }
                 }
+                UiButton {
+                    visible: root.history.length > 0
+                    subtle: true
+                    glyph: "\u{F0141}"
+                    Accessible.name: "Back (Alt+Left)"
+                    onClicked: root.back()
+                }
                 TextField {
                     id: search; Layout.fillWidth: true; placeholderText: "Find a setting…   Ctrl+F"
                     color: Colors.foreground; placeholderTextColor: Colors.muted; selectByMouse: true
@@ -173,11 +198,19 @@ FloatingWindow {
                     leftPadding: Shared.DesktopStyle.controlPadding; rightPadding: Shared.DesktopStyle.controlPadding
                     font.family: Colors.textFont; font.pixelSize: Shared.DesktopStyle.fontSize
                     background: Rectangle { radius: Shared.DesktopStyle.radiusControl; color: Colors.surfaceRaised; border.color: search.activeFocus ? Colors.accent : Colors.outline; border.width: Shared.DesktopStyle.stroke }
+                    Keys.onDownPressed: root.navigate(1)
+                    Keys.onUpPressed: root.navigate(-1)
+                    Keys.onPressed: event => {
+                        if (!event.isAutoRepeat && event.modifiers === Qt.NoModifier && !text && root.history.length && [Qt.Key_Backspace, Qt.Key_Left].includes(event.key)) {
+                            root.back()
+                            event.accepted = true
+                        }
+                    }
                     onAccepted: {
-                        const items = Catalog.search(text)
-                        if (!items.length) return
-                        const hits = Catalog.matches(text, items[0].id)
-                        root.choose(items[0].id, hits.length ? hits[0].target : Catalog.target(text)); clear()
+                        const destination = root.matchingPages[root.searchIndex]
+                        if (!destination) return
+                        const hits = Catalog.matches(text, destination.id, root.laptop)
+                        root.choose(destination.id, hits.length ? hits[0].target : Catalog.target(text)); clear()
                     }
                 }
                 UiButton { subtle: true; glyph: "\u{F0156}"; Accessible.name: "Close Control Station"; onClicked: root.close() }
@@ -191,13 +224,13 @@ FloatingWindow {
                         width: navigation.availableWidth; spacing: Shared.DesktopStyle.gapHair
                         Repeater {
                             id: navRepeater
-                            model: Catalog.search(search.text)
+                            model: root.matchingPages
                             ColumnLayout {
                                 id: entry
                                 required property var modelData
                                 required property int index
                                 readonly property bool groupStart: index > 0 && navRepeater.model[index - 1].group !== modelData.group
-                                readonly property var hits: Catalog.matches(search.text, modelData.id)
+                                readonly property var hits: Catalog.matches(search.text, modelData.id, root.laptop)
                                 Layout.fillWidth: true; spacing: Shared.DesktopStyle.gapHair
                                 Rectangle {
                                     visible: entry.groupStart
@@ -208,7 +241,7 @@ FloatingWindow {
                                 SidebarItem {
                                     Layout.fillWidth: true
                                     text: entry.modelData.title; glyph: entry.modelData.glyph; tone: Colors[entry.modelData.tone] || Colors.accent
-                                    selected: root.section === entry.modelData.id
+                                    selected: search.activeFocus && root.searchIndex >= 0 ? root.searchIndex === entry.index : root.section === entry.modelData.id
                                     onClicked: { root.choose(entry.modelData.id, search.text ? (entry.hits.length ? entry.hits[0].target : Catalog.target(search.text)) : ""); search.clear() }
                                 }
                                 Repeater {
@@ -223,7 +256,7 @@ FloatingWindow {
                                 }
                             }
                         }
-                        UiLabel { visible: Catalog.search(search.text).length === 0; text: "No matching settings"; color: Colors.muted; Layout.fillWidth: true }
+                        UiLabel { visible: root.matchingPages.length === 0; text: "No matching settings"; color: Colors.muted; Layout.fillWidth: true }
                     }
                 }
                 ColumnLayout {
@@ -251,7 +284,7 @@ FloatingWindow {
                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                         ScrollBar.vertical.policy: contentHeight > availableHeight ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
                         Loader {
-                            id: pageLoader; width: scroll.availableWidth - Shared.DesktopStyle.px(12); active: root.presented
+                            id: pageLoader; width: scroll.availableWidth - Shared.DesktopStyle.px(12); active: root.opened
                             property real entrance: 1
                             opacity: entrance
                             onLoaded: restoreScroll.restart()

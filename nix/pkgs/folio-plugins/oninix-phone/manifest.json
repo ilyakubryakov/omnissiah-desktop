@@ -1,0 +1,13 @@
+{
+  "folio": 1,
+  "requires": ["kdeconnect-cli"],
+  "poll": { "command": ["./run", "list"], "every": 86400 },
+  "section": { "title": "Mobile" },
+  "actions": [
+    {
+      "id": "oninix-phone",
+      "command": ["./run", "Phone"],
+      "label": "Browse Phone (KDE Connect)"
+    }
+  ]
+}

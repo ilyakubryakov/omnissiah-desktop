@@ -8,6 +8,7 @@ Usage: oninix-theme [render | render-only | check | diff | list | set PALETTE]
        oninix-theme wallpaper <shared|light|dark|palette> PATH
        oninix-theme wallpaper-path [PALETTE]
        oninix-theme wallpaper-config
+       oninix-theme [telegram-palette | slack-colors] [--copy]
        oninix-theme wallpaper-directory DIRECTORY
        oninix-theme wallpaper-mode MODE
 USAGE
@@ -49,8 +50,20 @@ save_name() {
     mv "$name_tmp" "$NAME_FILE"
 }
 
-palette_file() { printf '%s/themes/%s/colors.toml' "$REPO" "$1"; }
-out_dir() { printf '%s/themes/%s/out' "$REPO" "$1"; }
+desktop_base() {
+    case "$1" in
+        studio-light-*) printf 'kanagawa-lotus' ;;
+        studio-dark-*) printf 'graphite' ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+palette_file() { printf '%s/themes/%s/colors.toml' "$REPO" "$(desktop_base "$1")"; }
+out_dir() {
+    case "$1" in
+        studio-*) printf '%s/studio/%s/out' "$STATE" "$1" ;;
+        *) printf '%s/themes/%s/out' "$REPO" "$1" ;;
+    esac
+}
 
 wallpaper_settings() {
     python3 "$REPO/lib/oninix_wallpaper.py" "$1" "$(current_name)" "${@:2}"
@@ -277,7 +290,7 @@ apply_desktop() {
     fontconfig_dir="${XDG_CONFIG_HOME:-$HOME/.config}/fontconfig/conf.d"
     mkdir -p "$fontconfig_dir"
     ln -sfn "$STATE/ui-fontconfig.conf" "$fontconfig_dir/50-oninix-ui.conf"
-    conf="$REPO/themes/$1/desktop.conf"
+    conf="$REPO/themes/$(desktop_base "$1")/desktop.conf"
     [ -r "$conf" ] || return 0
 
     colorscheme=""; icontheme=""; folders=""; plasmatheme=""; gtktheme=""; keepawake_icon=""
@@ -463,12 +476,31 @@ wallpaper)
     reload_wallpaper
     exit 0
     ;;
+telegram-palette | slack-colors)
+    if [ "$#" -gt 2 ] || { [ "$#" -eq 2 ] && [ "$2" != --copy ]; }; then
+        printf 'Usage: oninix-theme %s [--copy]\n' "$mode" >&2
+        exit 1
+    fi
+    if [ "$mode" = telegram-palette ]; then
+        python3 "$REPO/themes/render.py" telegram "$STATE" || exit 1
+        value="$STATE/telegram.tdesktop-palette"
+    else
+        value=$(tail -n +2 "$CURRENT_LINK/slack-colors.txt") || exit 1
+        [ -n "$value" ] || { echo "No Slack colors in the active palette" >&2; exit 1; }
+    fi
+    if [ "${2:-}" = --copy ]; then
+        exec wl-copy -- "$value" >/dev/null 2>&1
+    fi
+    printf '%s\n' "$value"
+    exit 0
+    ;;
 list)
     for d in "$REPO"/themes/*/; do
         n=$(basename "$d")
         [ -f "$d/colors.toml" ] || continue
         [ "$n" = "$(current_name)" ] && printf '=> %s\n' "$n" || printf '   %s\n' "$n"
     done
+    python3 "$REPO/themes/studio_palettes.py" "$(current_name)"
     exit 0
     ;;
 set)
@@ -495,6 +527,14 @@ else
 fi
 
 name=${want:-$(current_name)}
+case "$name" in
+    studio-*)
+        if ! python3 "$REPO/themes/render.py" local "$name"; then
+            [ "$mode" != set ] || exit 1
+            name=$DEFAULT_THEME
+        fi
+        ;;
+esac
 install_state "$name"
 if [ "$LAYER" != 1 ]; then
     reload_terminals

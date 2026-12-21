@@ -137,7 +137,7 @@ Scope {
             }
             function loaded(index) {
                 const image = layers[index]
-                if (index === shown || !image.key) return
+                if (index === shown || !image.key || image.key !== wanted) return
                 if (image.status === Image.Ready) present(index)
                 else if (image.status === Image.Error) {
                     console.warn("Wallpaper decode failed on " + modelData.name)

@@ -45,7 +45,8 @@ in
   };
 
   config = lib.mkIf (cfg.enable && power.enable) {
-    environment.systemPackages = [ helper pkgs.iw pkgs.power-profiles-daemon ];
+    environment.systemPackages = [ helper pkgs.iw pkgs.power-profiles-daemon ]
+      ++ lib.optional config.hardware.i2c.enable pkgs.ddcutil;
     security.polkit.enablePkexecWrapper = true;
     security.polkit.extraConfig = ''
       polkit.addRule(function(action, subject) {
@@ -64,7 +65,7 @@ in
       SUBSYSTEM=="pci", TEST=="power/control", ATTR{power/control}="auto", GOTO="oninix_rpm_end"
       SUBSYSTEM!="usb", GOTO="oninix_rpm_end"
       ENV{DEVTYPE}!="usb_device", GOTO="oninix_rpm_end"
-      ENV{ID_USB_INTERFACES}=="*:03????:*|*:01????:*|*:0e????:*", GOTO="oninix_rpm_end"
+      ENV{ID_USB_INTERFACES}=="*:03????:*|*:01????:*|*:0e????:*|*:e00101:*", GOTO="oninix_rpm_end"
       TEST=="power/control", ATTR{power/control}="auto"
       LABEL="oninix_rpm_end"
     '';

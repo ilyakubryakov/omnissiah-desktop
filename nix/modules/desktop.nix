@@ -2,7 +2,8 @@
 let
   cfg = config.oninix;
   share = pkgs.callPackage ../pkgs/share.nix { inherit (cfg.desktop) monoIcons; };
-  luciole = pkgs.callPackage ../pkgs/luciole.nix { inherit pkgs; };
+  apps = pkgs.callPackage ../pkgs/desktop-apps.nix { };
+  inherit (apps) folio;
   retrosmartIcons = pkgs.callPackage ../pkgs/retrosmart-icon-theme.nix { };
   keyboardLayout = config.services.xserver.xkb.layout;
   browserThemeInput = "${config.users.users.${cfg.user.name}.home}/.local/state/theme/chrome-policy.json";
@@ -49,7 +50,7 @@ lib.mkIf cfg.enable {
     environment = {
       inherit (config.environment.sessionVariables) ONINIX_LAPTOP ONINIX_LAPTOP_POWER ONINIX_MUSIC_VISUALIZER;
     };
-    path = [ config.services.hypridle.package pkgs.python3 pkgs.util-linux "/run/current-system/sw" ];
+    path = [ config.services.hypridle.package pkgs.python3 pkgs.util-linux pkgs.procps pkgs.systemd "/run/current-system/sw" ];
     serviceConfig = {
       ExecStart = [ "" "${share}/share/oninix/hypr/scripts/idle.sh" ];
       Restart = "always";
@@ -66,7 +67,7 @@ lib.mkIf cfg.enable {
     (pkgs.writeTextDir "share/dbus-1/services/org.freedesktop.FileManager1.service" ''
       [D-BUS Service]
       Name=org.freedesktop.FileManager1
-      Exec=${luciole}/bin/luciole --file-manager-service
+      Exec=${folio}/bin/folio --file-manager-service
     '')
   ];
   systemd.user.services.oninix-notify-log = {
@@ -90,15 +91,29 @@ lib.mkIf cfg.enable {
     platformTheme = lib.mkDefault "qt5ct";
     style = lib.mkDefault "breeze";
   };
-  xdg.portal.extraPortals = [ luciole pkgs.xdg-desktop-portal-gtk ];
+  xdg.portal.extraPortals = [ folio pkgs.xdg-desktop-portal-gtk ];
   xdg.portal.config = {
-    common."org.freedesktop.impl.portal.FileChooser" = [ "luciole" "gtk" ];
+    common."org.freedesktop.impl.portal.FileChooser" = [ "folio" "gtk" ];
     hyprland = {
       default = [ "hyprland" "gtk" ];
-      "org.freedesktop.impl.portal.FileChooser" = [ "luciole" "gtk" ];
+      "org.freedesktop.impl.portal.FileChooser" = [ "folio" "gtk" ];
     };
   };
-  xdg.mime.defaultApplications."inode/directory" = "dev.noctalia.luciole.desktop";
+  xdg.mime.defaultApplications = {
+    "inode/directory" = "folio.desktop";
+    "application/pdf" = "signed.desktop";
+  } // lib.genAttrs [
+    "image/vnd.microsoft.icon" "video/vnd.avi" "audio/x-opus+ogg" "application/vnd.ms-asf"
+    "image/jpeg" "image/png" "image/gif" "image/webp" "image/bmp" "image/tiff"
+    "image/svg+xml" "image/x-icon" "image/x-tga" "image/x-portable-pixmap"
+    "image/x-portable-graymap" "image/x-portable-bitmap" "image/x-xbitmap"
+    "image/x-xpixmap" "image/heif" "image/heic" "image/avif" "image/jxl"
+    "video/mp4" "video/x-matroska" "video/webm" "video/quicktime" "video/x-msvideo"
+    "video/mpeg" "video/ogg" "video/x-flv" "video/x-ms-wmv" "video/3gpp" "video/3gpp2"
+    "video/x-ms-asf" "video/x-ogm+ogg" "video/x-theora+ogg" "video/mp2t" "video/x-m4v"
+    "application/ogg" "audio/mpeg" "audio/flac" "audio/ogg" "audio/x-wav" "audio/wav"
+    "audio/mp4" "audio/aac" "audio/opus" "audio/x-vorbis+ogg" "audio/x-matroska"
+  ] (_: "omaview.desktop");
 
   systemd.user.services.oninix-panel = {
     description = "OniNix panels, Control Station and desktop overlays";
@@ -113,7 +128,7 @@ lib.mkIf cfg.enable {
     path = [ "/run/wrappers" "/run/current-system/sw" ];
     environment = {
       inherit (config.environment.sessionVariables)
-        ONINIX_DESKTOP_STYLE ONINIX_LAPTOP_POWER ONINIX_MUSIC_VISUALIZER;
+        ONINIX_DESKTOP_STYLE ONINIX_LAPTOP ONINIX_LAPTOP_POWER ONINIX_MUSIC_VISUALIZER;
       ONINIX_SINGLE_SHELL = "1";
     };
     serviceConfig = {
@@ -294,6 +309,7 @@ lib.mkIf cfg.enable {
     '';
   };
 
+  networking.networkmanager.plugins = [ pkgs.networkmanager-openvpn ];
   hardware.bluetooth.enable = true;
   services.blueman.enable = true;
   services.power-profiles-daemon.enable = true;
@@ -342,7 +358,6 @@ lib.mkIf cfg.enable {
     hunspellDicts.ru_RU
     hyphenDicts.en_US
     networkmanagerapplet
-    luciole
     kdePackages.kio-extras
     kdePackages.breeze
     kdePackages.breeze-icons
@@ -363,7 +378,7 @@ lib.mkIf cfg.enable {
     satty
     swappy
     wf-recorder
-  ] ++ lib.optional cfg.desktop.musicVisualizer pkgs.cava
+  ] ++ apps.packages ++ lib.optional cfg.desktop.musicVisualizer pkgs.cava
     ++ lib.optional config.hardware.sane.enable pkgs.kdePackages.skanpage;
   environment.etc."oninix/brand-icons.json" = lib.mkIf cfg.desktop.monoIcons {
     source = "${share}/share/oninix/brand-icons.json";

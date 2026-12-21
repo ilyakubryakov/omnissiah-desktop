@@ -1,3 +1,4 @@
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -25,7 +26,13 @@ KEEP_S = 48 * 3600
 SAMPLE_EVERY_S = 300
 JOIN_GAP_S = 900
 BATTERY_PROFILE = 'power-saver'
+LOW_BATTERY_PROFILE = 'power-saver'
+LOW_BATTERY_PCT = 20
+LOW_BATTERY_HYSTERESIS_PCT = 25
 CALL_PROFILE = 'balanced'
+BATTERY_PROFILE_CHOICES = ('balanced', 'power-saver', 'keep')
+AC_PROFILE_CHOICES = ('restore', 'balanced', 'power-saver', 'performance')
+WIFI_POLICIES = ('battery', 'compatible', 'system')
 FIRST_BATTERY_BRIGHTNESS = 50
 ENV = {**os.environ, 'LC_ALL': 'C'}
 
@@ -53,6 +60,10 @@ class Paths:
     @property
     def prefs(self):
         return self.state / 'power-policy.json'
+
+    @property
+    def user_prefs(self):
+        return self.state / 'power-policy-prefs.json'
 
     @property
     def live(self):
@@ -136,6 +147,7 @@ def read_upower():
             'time_to_empty_s': _positive(p.get('TimeToEmpty')),
             'time_to_full_s': _positive(p.get('TimeToFull')),
             'on_battery': bool(root.get('OnBattery')),
+            'sampled_at': p.get('UpdateTime'),
             'source': 'upower',
         }
     return None
@@ -169,11 +181,12 @@ def read_sysfs(paths):
     energy = _num(battery / 'energy_now')
     full = _num(battery / 'energy_full')
     design = _num(battery / 'energy_full_design')
-    if energy is None and volts:
+    design_volts = _num(battery / 'voltage_min_design') or volts
+    if energy is None and design_volts:
         charge = _num(battery / 'charge_now')
-        energy = charge * volts if charge is not None else None
-        full = (_num(battery / 'charge_full') or 0) * volts or None
-        design = (_num(battery / 'charge_full_design') or 0) * volts or None
+        energy = charge * design_volts if charge is not None else None
+        full = (_num(battery / 'charge_full') or 0) * design_volts or None
+        design = (_num(battery / 'charge_full_design') or 0) * design_volts or None
     rate = _num(battery / 'power_now')
     if rate is None and volts:
         current = _num(battery / 'current_now')
@@ -352,8 +365,32 @@ def history(samples, now, hours=24):
             'screen_on_24h_s': sum(b['screen_on_s'] for b in buckets),
             'used_24h_pct': round(sum(b['used_pct'] for b in buckets), 1)}
 
+HW_SLEEP = 'power/suspend_stats/total_hw_sleep'
+LPIT_SLEEP = 'devices/system/cpu/cpuidle/low_power_idle_system_residency_us'
+PMC_INTERVAL = 2 ** 32 / 1e6
+
+def counter_limit(paths):
+    root = paths.sysfs.parent.parent
+    limit = _num(root / 'power/suspend_stats/max_hw_sleep')
+    if (root / 'bus/platform/drivers/intel_pmc_core').is_dir():
+        return min(limit, PMC_INTERVAL) if limit and limit > 0 else PMC_INTERVAL
+    return limit if limit and limit > 0 else None
+
+def sleep_counter(paths):
+    root = paths.sysfs.parent.parent
+    if '[s2idle]' not in (_read(root / 'power/mem_sleep') or '').split():
+        return None
+    values = {}
+    for path in (HW_SLEEP, LPIT_SLEEP):
+        seconds = _num(root / path)
+        if seconds is not None and seconds >= 0:
+            values[path] = seconds
+    return values or None
+
 def sleep_begin(paths, battery, now):
     write_json(paths.sleep_pending, {'start': int(now), 'energy_wh': battery.get('energy_wh'),
+                                     'counter': sleep_counter(paths),
+                                     'suspends': _num(paths.sysfs.parent.parent / 'power/suspend_stats/success', 1),
                                      'percent': battery.get('percent'), 'ac': not battery.get('on_battery')})
 
 def sleep_end(paths, battery, now):
@@ -368,6 +405,26 @@ def sleep_end(paths, battery, now):
     record = {'start': start['start'], 'end': int(now), 'hours': round(hours, 3),
               'used_wh': None, 'used_pct': None, 'wh_per_h': None, 'pct_per_h': None,
               'ac': bool(start.get('ac')) or not battery.get('on_battery')}
+    before, after = start.get('counter'), sleep_counter(paths)
+    if isinstance(before, dict) and after and hours >= 0.05:
+        limit = counter_limit(paths)
+        stationary = None
+        for source, value in after.items():
+            if source == HW_SLEEP and limit and hours * 3600 >= limit:
+                continue
+            if not isinstance(before.get(source), (int, float)):
+                continue
+            seconds = value - before[source]
+            if seconds == 0 and value > 0:
+                stationary = source
+            if 0 < seconds <= hours * 3600:
+                record['s0ix_pct'] = round(seconds / (hours * 36), 1)
+                record['s0ix_source'] = source
+                break
+        completed = _num(paths.sysfs.parent.parent / 'power/suspend_stats/success', 1)
+        if ('s0ix_pct' not in record and stationary and completed is not None
+                and start.get('suspends') is not None and completed > start['suspends']):
+            record.update(s0ix_pct=0.0, s0ix_source=stationary)
     if start.get('energy_wh') is not None and battery.get('energy_wh') is not None:
         record['used_wh'] = round(start['energy_wh'] - battery['energy_wh'], 2)
     if start.get('percent') is not None and battery.get('percent') is not None:
@@ -391,12 +448,29 @@ def _trim_lines(path, keep):
     if len(lines) > keep:
         atomic_write(path, '\n'.join(lines[-keep:]) + '\n', parent_mode=None)
 
+def standby_hours(record, battery):
+    if not record or record.get('ac') or record.get('hours', 0) < 0.25:
+        return None
+    if (record.get('used_wh') or 0) < 0 or (record.get('used_pct') or 0) < 0:
+        return None
+    for value, drain in (('energy_wh', 'wh_per_h'), ('percent', 'pct_per_h')):
+        if (battery.get(value) or 0) > 0 and (record.get(drain) or 0) > 0:
+            return round(battery[value] / record[drain], 1)
+    return None
+
 def sleep_report(paths, last=10):
     records = []
+    limit = counter_limit(paths)
     try:
         for line in paths.sleep_log.read_text().splitlines():
             try:
-                records.append(json.loads(line))
+                record = json.loads(line)
+                if isinstance(record, dict) and isinstance(record.get('hours'), (int, float)):
+                    if (record.get('s0ix_source') == HW_SLEEP and limit
+                            and record['hours'] * 3600 >= limit):
+                        record.pop('s0ix_pct', None)
+                        record.pop('s0ix_source', None)
+                    records.append(record)
             except ValueError:
                 pass
     except OSError:
@@ -421,33 +495,76 @@ class Policy:
     def __init__(self, paths, act=None, now=time.time):
         self.paths, self.act, self.now = paths, act or Actuators(), now
         self.prefs = read_json(paths.prefs, {})
+        self.user_prefs = read_json(paths.user_prefs, {})
+        self._last_saved = json.dumps(self.prefs, sort_keys=True, separators=(',', ':')) if paths.prefs.exists() else None
+
+    def reload_prefs(self):
+        self.user_prefs = read_json(self.paths.user_prefs, {})
 
     def save(self):
+        serialized = json.dumps(self.prefs, sort_keys=True, separators=(',', ':'))
+        if serialized == self._last_saved:
+            return
         write_json(self.paths.prefs, self.prefs)
+        self._last_saved = serialized
 
-    def wanted_profile(self, mode):
-        return CALL_PROFILE if mode == 'call' else BATTERY_PROFILE
+    def battery_profile_pref(self):
+        val = self.user_prefs.get('battery_profile_pref', self.prefs.get('battery_profile_pref', BATTERY_PROFILE))
+        return val if val in BATTERY_PROFILE_CHOICES else BATTERY_PROFILE
 
-    def reconcile(self, on_battery, mode, reason='event'):
+    def blur_off_pref(self):
+        return bool(self.user_prefs.get('battery_blur_off', self.prefs.get('battery_blur_off', True)))
+
+    def ac_profile_pref(self):
+        choice = self.user_prefs.get('ac_profile_pref')
+        return choice if choice in AC_PROFILE_CHOICES else 'restore'
+
+    def wanted_profile(self, mode, percent=None):
+        if mode == 'call':
+            return CALL_PROFILE
+        if percent is not None:
+            if percent <= LOW_BATTERY_PCT:
+                self.prefs['low_battery'] = True
+            elif percent > LOW_BATTERY_HYSTERESIS_PCT:
+                self.prefs['low_battery'] = False
+        if self.prefs.get('low_battery'):
+            return LOW_BATTERY_PROFILE
+        pref = self.battery_profile_pref()
+        if pref == 'keep':
+            return None
+        return pref
+
+    def reconcile(self, on_battery, mode, reason='event', percent=None):
         p = self.prefs
         if on_battery != p.get('on_battery'):
             if on_battery:
-                self._enter_battery(mode)
+                self._enter_battery(mode, percent=percent)
             elif p.get('on_battery') is not None:
                 self._leave_battery()
             p['on_battery'] = on_battery
             p['since'] = int(self.now())
             p['manual'] = False
+            if not on_battery:
+                p['low_battery'] = False
         elif on_battery:
-            if reason == 'start' and p.get('blur_ac'):
-                self.act.set_blur(False)
+            want_blur_off = self.blur_off_pref()
+            if reason in ('start', 'policy', 'preferences'):
+                if want_blur_off and p.get('blur_ac'):
+                    self.act.set_blur(False)
+                elif not want_blur_off and _wanted_ac_blur(p.get('blur_ac', False), paths=self.paths,
+                                                           before=p.get('blur_conf_ac', None)):
+                    self.act.set_blur(True)
             current = self.act.get_profile()
-            if current and p.get('set_profile') and current != p['set_profile']:
+            if reason != 'policy' and current and p.get('set_profile') and current != p['set_profile']:
                 p['manual'] = True
+            if reason == 'policy':
+                p['manual'] = False
             if not p.get('manual'):
-                want = self.wanted_profile(mode)
-                if current not in (None, want) and self.act.set_profile(want):
+                want = self.wanted_profile(mode, percent=percent)
+                if want is not None and current not in (None, want) and self.act.set_profile(want):
                     p['set_profile'] = want
+                elif want is None:
+                    p.pop('set_profile', None)
         self.save()
         return self.live(mode)
 
@@ -459,7 +576,7 @@ class Policy:
             self.save()
         return self.live(mode, current)
 
-    def _enter_battery(self, mode):
+    def _enter_battery(self, mode, percent=None):
         p = self.prefs
         profile = self.act.get_profile()
         if profile:
@@ -472,15 +589,17 @@ class Policy:
                 target = min(level, FIRST_BATTERY_BRIGHTNESS)
             if target != level:
                 self.act.set_brightness(target)
-        want = self.wanted_profile(mode)
-        if profile != want and self.act.set_profile(want):
+        want = self.wanted_profile(mode, percent=percent)
+        if want is None:
+            p.pop('set_profile', None)
+        elif profile != want and self.act.set_profile(want):
             p['set_profile'] = want
         elif profile == want:
             p['set_profile'] = want
         blur = self.act.get_blur()
         p['blur_ac'] = bool(blur)
         p['blur_conf_ac'] = _desktop_blur_pref(self.paths)
-        if blur:
+        if blur and self.blur_off_pref():
             self.act.set_blur(False)
 
     def _leave_battery(self):
@@ -490,8 +609,11 @@ class Policy:
             p['battery_brightness'] = level
         if p.get('ac_brightness') is not None and p['ac_brightness'] != level:
             self.act.set_brightness(p['ac_brightness'])
-        if p.get('ac_profile') and self.act.get_profile() != p['ac_profile']:
-            self.act.set_profile(p['ac_profile'])
+        target = self.ac_profile_pref()
+        if target == 'restore':
+            target = p.get('ac_profile')
+        if target and self.act.get_profile() != target:
+            self.act.set_profile(target)
         p.pop('set_profile', None)
         if _wanted_ac_blur(p.pop('blur_ac', False), paths=self.paths, before=p.pop('blur_conf_ac', None)):
             self.act.set_blur(True)
@@ -501,7 +623,77 @@ class Policy:
         on_battery = bool(p.get('on_battery'))
         return {'on_battery': on_battery, 'since': p.get('since'), 'mode': mode, 'call': mode == 'call',
                 'policy_active': on_battery, 'manual_profile': bool(p.get('manual')),
+                'low_battery': bool(p.get('low_battery')) and on_battery,
+                'battery_profile_pref': self.battery_profile_pref(),
+                'ac_profile_pref': self.ac_profile_pref(),
+                'blur_off': self.blur_off_pref(),
                 'profile': profile if profile is not None else self.act.get_profile()}
+
+def policy_prefs(paths):
+    user = read_json(paths.user_prefs, {})
+    legacy = read_json(paths.prefs, {})
+    bp = user.get('battery_profile_pref', legacy.get('battery_profile_pref', BATTERY_PROFILE))
+    if bp not in BATTERY_PROFILE_CHOICES:
+        bp = BATTERY_PROFILE
+    blur_off = bool(user.get('battery_blur_off', legacy.get('battery_blur_off', True)))
+    ac = user.get('ac_profile_pref')
+    wifi = user.get('wifi_policy')
+    return {
+        'battery_profile': bp,
+        'ac_profile': ac if ac in AC_PROFILE_CHOICES else 'restore',
+        'wifi_policy': wifi if wifi in WIFI_POLICIES else 'battery',
+        'blur_off': blur_off,
+        'travel': isinstance(user.get('travel_restore'), dict),
+        'low_battery_pct': LOW_BATTERY_PCT,
+    }
+
+def set_policy_pref(paths, key, value):
+    from oninix_files import file_lock
+    with file_lock(paths.user_prefs):
+        return _change_policy_pref(paths, key, value)
+
+def _change_policy_pref(paths, key, value):
+    current = policy_prefs(paths)
+    prefs = read_json(paths.user_prefs, {})
+    prefs.setdefault('battery_profile_pref', current['battery_profile'])
+    prefs.setdefault('battery_blur_off', current['blur_off'])
+    if key == 'travel':
+        if value not in ('on', 'off'):
+            raise ValueError('Travel must be on or off')
+        if value == 'on' and not current['travel']:
+            prefs['travel_restore'] = {'profile': current['battery_profile'],
+                                       'blur': current['blur_off']}
+            prefs.update(battery_profile_pref='power-saver', battery_blur_off=True)
+        elif value == 'off' and current['travel']:
+            saved = prefs.pop('travel_restore')
+            if current['battery_profile'] == 'power-saver' and saved.get('profile') in BATTERY_PROFILE_CHOICES:
+                prefs['battery_profile_pref'] = saved['profile']
+            if current['blur_off'] and isinstance(saved.get('blur'), bool):
+                prefs['battery_blur_off'] = saved['blur']
+    elif key == 'battery-profile':
+        if value not in BATTERY_PROFILE_CHOICES:
+            raise ValueError(f'battery-profile must be one of {", ".join(BATTERY_PROFILE_CHOICES)}')
+        if current['travel']:
+            prefs['travel_restore'].pop('profile', None)
+        prefs['battery_profile_pref'] = value
+    elif key == 'ac-profile':
+        if value not in AC_PROFILE_CHOICES:
+            raise ValueError('Unknown AC profile')
+        prefs['ac_profile_pref'] = value
+    elif key == 'wifi-policy':
+        if value not in WIFI_POLICIES:
+            raise ValueError('Unknown Wi-Fi power policy')
+        prefs['wifi_policy'] = value
+    elif key == 'blur-off':
+        if value not in ('on', 'off', 'true', 'false', '1', '0'):
+            raise ValueError('blur-off must be on or off')
+        if current['travel']:
+            prefs['travel_restore'].pop('blur', None)
+        prefs['battery_blur_off'] = value in ('on', 'true', '1')
+    else:
+        raise ValueError(f'Unknown policy key: {key}')
+    write_json(paths.user_prefs, prefs)
+    return policy_prefs(paths)
 
 def _desktop_blur_pref(paths=None):
     state = paths.state.parent if paths is not None else Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state')
@@ -534,22 +726,72 @@ def _wanted_ac_blur(saved_blur_ac, paths=None, before=None):
 
 def audio_streams_running():
     out = run(['pw-dump'], 5)
-    capture = playback = False
     try:
-        objects = json.loads(out) if out else []
-    except ValueError:
-        objects = []
-    for o in objects:
-        info = (o.get('info') if isinstance(o, dict) else None) or {}
-        props = info.get('props') or {}
-        if info.get('state') != 'running':
+        objects = json.loads(out)
+    except (ValueError, TypeError):
+        return None, None
+    if not isinstance(objects, list):
+        return None, None
+    clients = {}
+    for obj in objects:
+        if isinstance(obj, dict) and obj.get('type') == 'PipeWire:Interface:Client':
+            info = obj.get('info')
+            props = info.get('props') if isinstance(info, dict) else None
+            if isinstance(props, dict) and isinstance(obj.get('id'), int):
+                clients[str(obj['id'])] = props.get('application.process.binary')
+    capture = playback = seen = incomplete = False
+    for obj in objects:
+        info = obj.get('info') if isinstance(obj, dict) else None
+        if not isinstance(info, dict):
+            if isinstance(obj, dict) and obj.get('type') == 'PipeWire:Interface:Node':
+                incomplete = True
             continue
-        kind = props.get('media.class', '')
+        props = info.get('props')
+        if obj.get('type') == 'PipeWire:Interface:Core' and obj.get('id') == 0 and isinstance(props, dict):
+            seen = True
+        if not isinstance(props, dict) or not isinstance(info.get('state'), str):
+            if obj.get('type') == 'PipeWire:Interface:Node':
+                incomplete = True
+            continue
+        kind = props.get('media.class')
+        if not isinstance(kind, str):
+            continue
+        seen = True
+        if info['state'] != 'running':
+            continue
         if kind.startswith('Stream/Input/'):
+            if kind == 'Stream/Input/Audio':
+                binary = props.get('application.process.binary') or clients.get(str(props.get('client.id')))
+                app = str(binary or '').split('/')[-1].lower().lstrip('.').removesuffix('-wrapped')
+                if (props.get('node.name') in ('oninix-riff', 'capture.mic_denoised')
+                        or app in ('cava', 'pavucontrol')):
+                    continue
             capture = True
         elif kind.startswith('Stream/Output/Audio'):
             playback = True
+    if incomplete or not seen:
+        return capture or None, playback or None
     return capture, playback
+
+def recent_capture(paths):
+    data = read_json(paths.runtime_base / 'oninix-desktop/capture-mic.json', {})
+    if not isinstance(data, dict) or not (data.get('mic') is True or data.get('camera') is True):
+        return False
+    try:
+        return 0 <= time.time() - float(data.get('ts', 0)) <= 90
+    except (ValueError, TypeError):
+        return False
+
+def screen_recording(paths):
+    lock = paths.runtime_base / 'oninix-screenrecord.pid.lock'
+    try:
+        with lock.open('rb') as stream:
+            fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return False
 
 def suspend_blockers(paths, on_battery, mode, streams):
     reasons = []
@@ -557,7 +799,11 @@ def suspend_blockers(paths, on_battery, mode, streams):
         reasons.append('on AC')
     if mode in ('call', 'game', 'music'):
         reasons.append(f'{mode} mode')
+    if screen_recording(paths):
+        reasons.append('screen recording')
     capture, playback = streams
+    if capture is None or playback is None:
+        reasons.append('audio status unavailable')
     if capture:
         reasons.append('microphone in use')
     if playback:

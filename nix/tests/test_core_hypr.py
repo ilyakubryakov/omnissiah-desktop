@@ -23,6 +23,15 @@ class LockTests(unittest.TestCase):
             'ONINIX_MUSIC_VISUALIZER': '0',
         }
 
+        self.tool('systemd-run', 'exit 1')
+
+    def test_lock_runs_outside_idle_unit(self):
+        self.tool('systemd-run', 'echo "$@"')
+        self.tool('hyprlock', 'exit 47')
+        line = subprocess.check_output(['sh', HYPR / 'scripts/lock.sh'], env=self.env, text=True)
+        self.assertIn('--property=PartOf=graphical-session.target', line)
+        self.assertTrue(line.strip().endswith('/lock.sh --worker'))
+
     def tool(self, name, content):
         path = self.temp / name
         path.write_text(f'#!/bin/sh\nset -eu\n{content}\n')
@@ -38,8 +47,19 @@ class LockTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.tool(reader, 'cat >/dev/null; printf "%s" "--wait"')
                 out = subprocess.check_output(['sh', HYPR / 'scripts/capture.sh', mode], env=self.env, text=True)
-                self.assertEqual(out.splitlines(), ['-a', 'Capture', '--', title, '--wait'])
+                self.assertEqual(out.splitlines(), ['-a', 'Capture', '--', title])
                 self.assertEqual((self.temp / 'clipboard').read_text(), '--wait')
+
+    def test_omasnap_modes_route_without_touching_the_desktop(self):
+        self.tool('omasnap', 'echo "$*|$ONINIX_SHOT_SAVE|$ONINIX_SHOT_POINTER|$ONINIX_SHOT_BACKDROP|$OMASNAP_SCREENSHOT_DIR"')
+        self.tool('systemctl', 'exit 3')
+        config = self.temp / 'state/oninix/capture.conf'
+        config.parent.mkdir(parents=True)
+        config.write_text('pointer=yes\nbackdrop=yes\n')
+        for mode, args in [('region', ''), ('screen', '--capture-fullscreen'), ('instant', '--capture-fullscreen --copy')]:
+            env = dict(self.env, ONINIX_CAPTURE_BACKEND='omasnap')
+            out = subprocess.check_output(['sh', HYPR / 'scripts/shot.sh', mode, 'save'], env=env, text=True)
+            self.assertEqual(out.strip(), f'{args}|1|1|1|{self.temp}/Pictures/Screenshots')
 
     def test_capture_colour_opens_picker_overlay_before_hyprpicker(self):
         log = self.temp / 'calls'
@@ -65,7 +85,7 @@ class LockTests(unittest.TestCase):
         self.tool('wl-copy', f'cat > "{clip}"')
         self.tool('oninix-desktop', 'exit 0')
         self.tool('oninix-shell', f'printf "%s\\n" "$@" > "{ipc}"')
-        env = dict(self.env, XDG_RUNTIME_DIR=str(runtime))
+        env = dict(self.env, XDG_RUNTIME_DIR=str(runtime), ONINIX_CAPTURE_BACKEND='grim')
         subprocess.run(['sh', HYPR / 'scripts/shot.sh', 'region'], env=env, check=True)
         self.assertEqual(clip.read_bytes(), b'SHOT_BYTES')
         args = ipc.read_text().split('\n')
@@ -93,6 +113,7 @@ class LockTests(unittest.TestCase):
             self.assertEqual('oninix-battery idle' in config, power == '1')
 
     def test_lock_marker_and_generated_configuration(self):
+        self.tool('hyprctl', 'echo false')
         self.tool('oninix-theme', 'exit 1')
         self.tool('hyprlock', '''
 test "$(cat "$XDG_RUNTIME_DIR/oninix-desktop/locked")" = 1
@@ -109,6 +130,7 @@ exit 3
         self.assertFalse(list(self.temp.glob('oninix-hyprlock.*.*')))
 
     def test_duplicate_lock_request_returns_without_starting_hyprlock(self):
+        self.tool('pidof', 'exit 0')
         self.tool('hyprlock', 'exit 47')
         lock = self.temp / 'oninix-hyprlock.lock'
         result = subprocess.run(
@@ -117,6 +139,36 @@ exit 3
         )
         self.assertEqual(result.returncode, 0)
         self.assertFalse((self.temp / 'oninix-desktop/locked').exists())
+
+    def test_lost_lock_restarts_and_does_not_clear_a_locked_marker(self):
+        self.tool('hyprctl', 'echo true')
+        self.tool('oninix-theme', 'exit 1')
+        self.tool('sleep', 'exit 0')
+        self.tool('hyprlock', 'echo tried >> "$HOME/attempts"; exit 3')
+        done = subprocess.run(['sh', HYPR / 'scripts/lock.sh'], env=self.env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 3, done.stderr)
+        self.assertEqual((self.temp / 'attempts').read_text().splitlines(), ['tried'] * 3)
+        self.assertEqual((self.temp / 'oninix-desktop/locked').read_text(), '1')
+
+    def test_idle_ignores_hidden_inhibitors_but_respects_visible_fullscreen_and_game_mode(self):
+        self.tool('systemctl', 'exit 3')
+        self.tool('systemd-inhibit', 'echo "[]"')
+        self.tool('hyprctl', 'case "$*" in *monitors*) cat "$HOME/monitors" ;; *) cat "$HOME/clients" ;; esac')
+        (self.temp / 'monitors').write_text('[{"activeWorkspace":{"id":1}}]')
+        def check(expected):
+            result = subprocess.run(['python3', HYPR / 'scripts/idle-lock-guard'], env=self.env)
+            self.assertEqual(result.returncode, expected)
+        self.assertNotIn('idle_inhibit = "fullscreen"', (HYPR / 'rules.lua').read_text())
+        for ws, fullscreen, inhibit, expected in [
+            (1, 1, False, 0), (1, 2, False, 1), (1, 0, True, 1),
+            (2, 2, True, 0), (2, 0, True, 0)
+        ]:
+            (self.temp / 'clients').write_text(json.dumps([
+                {'workspace': {'id': ws}, 'fullscreen': fullscreen, 'inhibitingIdle': inhibit}]))
+            check(expected)
+        (self.temp / 'oninix-desktop').mkdir()
+        (self.temp / 'oninix-desktop/mode.json').write_text('{"name":"game"}')
+        check(1)
 
     def test_spectrum_uses_only_valid_ranges_and_is_blank_in_silence(self):
         loader = importlib.machinery.SourceFileLoader('lock_viz', str(HYPR / 'scripts/lock-viz'))

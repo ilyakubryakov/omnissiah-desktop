@@ -1,0 +1,124 @@
+diff --git a/src/main.cpp b/src/main.cpp
+index 743f64d..62b5a5d 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -88,4 +88,6 @@ int main(int argc, char *argv[]) {
+         backend.openUrl(QUrl::fromUserInput(args.at(1), QDir::currentPath(), QUrl::AssumeLocalFile));
+
+-    return app.exec();
++    const int result = app.exec();
++    pages->shutdown();
++    return result;
+ }
+diff --git a/src/pageprovider.cpp b/src/pageprovider.cpp
+index 0ef6b29..b43b740 100644
+--- a/src/pageprovider.cpp
++++ b/src/pageprovider.cpp
+@@ -33,5 +33,5 @@ private:
+             QMutexLocker lock(&m_source->mutex);
+             // A request for a document that has since been replaced isn't worth rendering.
+-            if (m_generation != m_source->generation)
++            if (m_source->stopping || m_generation != m_source->generation)
+                 return;
+             path = m_source->path;
+@@ -72,4 +72,12 @@ PageProvider::~PageProvider() {
+ }
+
++void PageProvider::shutdown() {
++    {
++        QMutexLocker lock(&m_source->mutex);
++        m_source->stopping = true;
++    }
++    m_pool.waitForDone();
++}
++
+ void PageProvider::setDocument(const QString &path, int generation) {
+     QMutexLocker lock(&m_source->mutex);
+@@ -81,5 +90,10 @@ QQuickImageResponse *PageProvider::requestImageResponse(const QString &id, const
+     const QStringList parts = id.split(QLatin1Char('/'));
+     auto *response = new PageResponse(m_source, parts.value(0).toInt(), parts.value(1).toInt(), parts.value(2).toInt());
+-    m_pool.start(response);
++    QMutexLocker lock(&m_source->mutex);
++    if (m_source->stopping) {
++        QMetaObject::invokeMethod(response, &QQuickImageResponse::finished, Qt::QueuedConnection);
++    } else {
++        m_pool.start(response);
++    }
+     return response;
+ }
+diff --git a/src/pageprovider.h b/src/pageprovider.h
+index 07a326d..df3a6ab 100644
+--- a/src/pageprovider.h
++++ b/src/pageprovider.h
+@@ -14,4 +14,5 @@ struct RenderSource {
+     QString path;
+     int generation = 0;
++    bool stopping = false;
+ };
+
+@@ -23,4 +24,5 @@ public:
+     PageProvider();
+     ~PageProvider() override;
++    void shutdown();
+
+     void setDocument(const QString &path, int generation);
+@@ -30,4 +32,5 @@ private:
+     std::shared_ptr<RenderSource> m_source;
+     QThreadPool m_pool;
++    friend class SignedTests;
+ };
+
+diff --git a/tests/signed_tests.cpp b/tests/signed_tests.cpp
+index b43583a..92f34cd 100644
+--- a/tests/signed_tests.cpp
++++ b/tests/signed_tests.cpp
+@@ -7,4 +7,5 @@
+ #include <QSet>
+ #include <QImageWriter>
++#include <QSemaphore>
+ #include <QSettings>
+ #include <QPainter>
+@@ -23,4 +24,5 @@
+ #include "backend.h"
+ #include "items.h"
++#include "pageprovider.h"
+ #include "signatures.h"
+ #include "signer.h"
+@@ -339,4 +341,37 @@ private slots:
+     }
+
++    void shutdownWithOutstandingPageRequests() {
++        QTemporaryDir dir;
++        QVERIFY(dir.isValid());
++        const auto path = dir.filePath("pages.pdf");
++        writeBasePdf(path, 3);
++        PageProvider provider;
++        provider.setDocument(path, 1);
++        std::unique_ptr<QQuickImageResponse> first(provider.requestImageResponse("1/0/100", {}));
++        QVERIFY(provider.m_pool.waitForDone(10000));
++        std::unique_ptr<QQuickTextureFactory> rendered(first->textureFactory());
++        QVERIFY(rendered && !rendered->textureSize().isEmpty());
++
++        QSemaphore gate;
++        provider.m_pool.start([&gate] { gate.acquire(); });
++        std::vector<std::unique_ptr<QQuickImageResponse>> pending;
++        std::vector<std::unique_ptr<QSignalSpy>> signalsReceived;
++        for (int i = 0; i < 16; ++i) {
++            pending.emplace_back(provider.requestImageResponse(QString("1/%1/1200").arg(i % 3), {}));
++            signalsReceived.push_back(std::make_unique<QSignalSpy>(pending.back().get(), &QQuickImageResponse::finished));
++        }
++        gate.release();
++        provider.shutdown();
++        for (const auto &spy : signalsReceived)
++            QCOMPARE(spy->count(), 1);
++
++        std::unique_ptr<QQuickImageResponse> late(provider.requestImageResponse("1/0/100", {}));
++        QSignalSpy finished(late.get(), &QQuickImageResponse::finished);
++        provider.shutdown();
++        QTRY_COMPARE(finished.count(), 1);
++        std::unique_ptr<QQuickTextureFactory> texture(late->textureFactory());
++        QVERIFY(!texture || texture->textureSize().isEmpty());
++    }
++
+     void keyringStartsEmptyAndUnwritten() {
+         QVERIFY(Signer::certificates().isEmpty());

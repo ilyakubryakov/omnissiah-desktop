@@ -1,6 +1,8 @@
 from contextlib import contextmanager
 import fcntl
+import hashlib
 import json
+import math
 import os
 import shutil
 import socket
@@ -14,6 +16,7 @@ BACKLIGHT = Path('/sys/class/backlight')
 NET = Path('/sys/class/net')
 EPP = Path('/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference')
 FRAMEWORK_TOOL = Path('/run/current-system/sw/bin/framework_tool')
+DMI_VENDOR = Path('/sys/class/dmi/id/sys_vendor')
 HELPER = ['/run/wrappers/bin/pkexec', '/run/current-system/sw/bin/oninix-charge-helper']
 STATE_DIR = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'oninix'
 
@@ -126,6 +129,21 @@ def _threshold_file():
             return bat / 'charge_control_end_threshold'
     return None
 
+def _dell_control():
+    return (_read(DMI_VENDOR) or '').lower().startswith('dell') and any(
+        (bat / 'charge_types').exists() for bat in _batteries())
+
+def _exchange_policy(before, after, dry_run=None):
+    return _helper(['dell-policy', json.dumps(before), json.dumps(after)], dry_run)
+
+def _dell_snapshot(info):
+    path = _threshold_file()
+    serial = _read(path.parent / 'serial_number') if path else None
+    if not serial or serial.lower() in ('unknown', 'none') or not serial.strip('0'):
+        raise ChargeError('Cannot identify the battery for a one-time charge')
+    identity = hashlib.sha256((path.parent.name + ':' + serial).encode()).hexdigest()
+    return {'battery': identity, 'mode': info.get('mode'), 'start': info.get('start'), 'end': info.get('value')}
+
 def detect():
     base = _hp_tree()
     if base is not None:
@@ -170,11 +188,29 @@ def read():
         if state.get('hp_needs_reboot'):
             info['reason'] = info['reason'] or 'Battery Health Manager changes apply after a restart'
     elif info['kind'] == 'threshold':
-        value = _int(_threshold_file()) if info['backend'] == 'sysfs' else _framework_limit()
+        path = _threshold_file() if info['backend'] == 'sysfs' else None
+        value = (_int(path) if path else None) if info['backend'] == 'sysfs' else _framework_limit()
         info['value'] = value
         info['limit'] = value
         info['limited'] = value is not None and value < THRESHOLD_MAX
+        if info['backend'] == 'sysfs' and _dell_control():
+            types = (_read(path.parent / 'charge_types') or '') if path else ''
+            info['mode'] = types.partition('[')[2].partition(']')[0] or None
+            info['start'] = _int(path.parent / 'charge_control_start_threshold') if path else None
+            info['limited'] = info['limited'] and '[Custom]' in types
+            if not info['limited']:
+                info['limit'] = None
+            saved = state.get('saved_limit') or {}
+            applied = saved.get('applied') or {}
+            if (info['mode'], info['start'], value) == (applied.get('mode'), applied.get('start'), applied.get('end')):
+                info['restore_mode'] = (saved.get('original') or {}).get('mode')
         info['once'] = value is not None
+        if 'mode' in info:
+            info['once'] = value is not None and (info['mode'] in ('Adaptive', 'Long Life')
+                                                  or info['mode'] == 'Custom' and value < THRESHOLD_MAX)
+            if not info['mode'] or info['start'] is None:
+                info['once'] = False
+                info['reason'] = 'Cannot read the complete Dell charging policy'
         if value is None:
             info['reason'] = info['reason'] or 'The current charge limit cannot be read'
     return info
@@ -237,6 +273,46 @@ def set_limit(on, dry_run=None):
     if not info['supported']:
         raise ChargeError(info['reason'])
     with _locked():
+        if info['backend'] == 'sysfs' and _dell_control():
+            preview = _dry(dry_run)
+            state = _load_state()
+            if state.get('top_up'):
+                raise ChargeError('Cancel the one-time charge first')
+            current = _dell_snapshot(read()) if preview else _helper(['get-dell-policy'])['policy']
+            saved = state.get('saved_limit')
+            if saved and saved.get('applied') != current:
+                state.pop('saved_limit')
+                if not preview:
+                    _save_state(state)
+                if not on:
+                    raise ChargeError('Battery or charging policy changed. Review the current limit.')
+                saved = None
+            if not on and saved:
+                target = saved['original']
+            else:
+                end = _limit_value(info['kind'], on)
+                target = dict(current, mode='Custom', start=end - 5, end=end)
+                if not preview and on and not saved and current != target:
+                    state['saved_limit'] = {'original': current, 'applied': target}
+                    _save_state(state)
+            try:
+                result = _exchange_policy(current, target, dry_run)
+            except BaseException:
+                if not preview and on and not saved and 'saved_limit' in state:
+                    try:
+                        unchanged = _dell_snapshot(read()) == current
+                    except ChargeError:
+                        unchanged = False
+                    if unchanged:
+                        state.pop('saved_limit')
+                        _save_state(state)
+                raise
+            if preview:
+                return result
+            if not on and saved:
+                state.pop('saved_limit')
+                _save_state(state)
+            return dict(result, value=target['end'], kind='threshold', backend='sysfs')
         result = set(info['kind'], _limit_value(info['kind'], on), dry_run)
         if not _dry(dry_run):
             _drop_top_up()
@@ -260,20 +336,40 @@ def _top_up_start(now, dry_run):
     restore = info['value']
     if restore is None:
         raise ChargeError('The current charge limit cannot be read')
-    if restore == _full_value(info['kind']):
+    if restore == _full_value(info['kind']) and info.get('mode') not in ('Adaptive', 'Long Life'):
         raise ChargeError('Charging to 100% already')
     now = time.time() if now is None else now
     full = _full_value(info['kind'])
+    dell = info['backend'] == 'sysfs' and _dell_control()
+    if dell:
+        original = _dell_snapshot(info) if _dry(dry_run) else _helper(['get-dell-policy'])['policy']
+        if (original['mode'], original['start'], original['end']) != (info.get('mode'), info.get('start'), restore):
+            raise ChargeError('Battery limit changed while preparing the one-time charge')
+        target = dict(original, mode='Custom', start=95, end=100)
     if _dry(dry_run):
-        return set(info['kind'], full, dry_run)
+        return _exchange_policy(original, target, dry_run) if dell else set(info['kind'], full, dry_run)
     state = _load_state()
     state['top_up'] = {'kind': info['kind'], 'restore': restore, 'wrote': full, 'started': now,
                        'deadline': now + TOP_UP_HOURS * 3600, 'ac_seen': bool(battery().get('ac'))}
+    if dell:
+        state['top_up'].update(original=original, applied=target)
     _save_state(state)
     try:
-        result = set(info['kind'], full)
+        if dell:
+            result = _exchange_policy(original, target)
+            state['top_up']['applied'] = result['policy']
+            _save_state(state)
+        else:
+            result = set(info['kind'], full)
     except BaseException:
-        if _current_value(info['kind']) != full:
+        if dell:
+            try:
+                current = _dell_snapshot(read())
+            except ChargeError:
+                current = None
+            if current == original:
+                _drop_top_up()
+        elif _current_value(info['kind']) != full:
             _drop_top_up()
         raise
     if result.get('pending_reboot'):
@@ -307,6 +403,24 @@ def _top_up_cancel(reason, dry_run):
     top = state.get('top_up')
     if not top:
         return {'ok': True, 'restored': None}
+    if top.get('original') or (top['kind'] == 'threshold' and _dell_control()):
+        if not top.get('original') or not top.get('applied'):
+            if not _dry(dry_run):
+                _drop_top_up()
+            return {'ok': False, 'restored': None, 'reason': 'unknown',
+                    'error': 'Previous Dell policy was not recorded. Set the limit manually.'}
+        if _dry(dry_run):
+            return _exchange_policy(top['applied'], top['original'], dry_run)
+        try:
+            current_policy = _helper(['get-dell-policy'])['policy']
+            if current_policy != top['applied']:
+                _drop_top_up()
+                return {'ok': True, 'restored': None, 'reason': 'changed'}
+            _exchange_policy(current_policy, top['original'])
+        except ChargeError as error:
+            return {'ok': False, 'error': str(error), 'top_up': top}
+        _drop_top_up()
+        return {'ok': True, 'restored': top['restore'], 'reason': reason}
     wrote = top.get('wrote', _full_value(top['kind']))
     current = _current_value(top['kind'])
     if current is None:
@@ -371,8 +485,27 @@ def wifi_powersave_state():
             states[name] = out.rsplit(':', 1)[1].strip() == 'on'
     return states
 
-def wifi_powersave(on, dry_run=None):
-    return _helper(['wifi-powersave', 'on' if on else 'off'], dry_run)
+def wifi_auto_context(interface):
+    device = NET / interface / 'device'
+    vendor, product = _read(device / 'vendor'), _read(device / 'device')
+
+    def field(name, *args):
+        return subprocess.check_output(['nmcli', '-g', name, *args], env={**os.environ, 'LC_ALL': 'C'},
+                                       stderr=subprocess.DEVNULL, text=True, timeout=2).strip()
+    try:
+        uuid = field('GENERAL.CON-UUID', 'device', 'show', interface)
+        if not uuid or uuid == '--':
+            return None
+        preference = field('802-11-wireless.powersave', 'connection', 'show', 'uuid', uuid)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if preference != 'default' and preference.split(' ', 1)[0] != '0':
+        return None
+    tag = hashlib.sha256(f'{interface}/{vendor}/{product}/{uuid}'.encode()).hexdigest()
+    return {'tag': tag, 'be211': vendor == '0x8086' and product == '0xe440'}
+
+def wifi_powersave(on, dry_run=None, interface=None):
+    return _helper(['wifi-powersave', 'on' if on else 'off'] + ([interface] if interface else []), dry_run)
 
 AC_TYPES = ('Mains', 'USB', 'USB_C', 'USB_PD')
 
@@ -404,9 +537,10 @@ def battery():
     bat = bats[0]
     volts = _int(bat / 'voltage_now')
     energy, full, design = (_int(bat / f) for f in ('energy_now', 'energy_full', 'energy_full_design'))
-    if energy is None and volts:
+    design_volts = _int(bat / 'voltage_min_design') or volts
+    if energy is None and design_volts:
         charge, cfull, cdesign = (_int(bat / f) for f in ('charge_now', 'charge_full', 'charge_full_design'))
-        energy, full, design = ((c * volts // 1_000_000) if c is not None else None for c in (charge, cfull, cdesign))
+        energy, full, design = ((c * design_volts // 1_000_000) if c is not None else None for c in (charge, cfull, cdesign))
     power = _int(bat / 'power_now')
     if power is None:
         current = _int(bat / 'current_now')
@@ -445,7 +579,7 @@ def context():
             'wifi_powersave': wifi_powersave_state()}
 
 def measure(minutes=10, scenario='', note='', interval=15, sleep=time.sleep, clock=time.time, out=None):
-    if minutes <= 0:
+    if not math.isfinite(minutes) or minutes <= 0 or not math.isfinite(interval) or interval <= 0:
         raise ChargeError('Minutes must be positive')
     first = battery()
     if not first:
@@ -456,12 +590,17 @@ def measure(minutes=10, scenario='', note='', interval=15, sleep=time.sleep, clo
     start = clock()
     samples = [first]
     partial = False
+    invalid = None
     try:
         while clock() - start < minutes * 60:
             sleep(min(interval, max(0.0, minutes * 60 - (clock() - start))))
             sample = battery()
-            if sample.get('ac'):
-                raise ChargeError('AC connected during the measurement')
+            if not sample or sample.get('name') != first.get('name'):
+                invalid = 'Battery changed or unavailable'
+                break
+            if sample.get('ac') or sample.get('status') in ('Charging', 'Full', 'Not charging'):
+                invalid = 'AC connected during the measurement'
+                break
             samples.append(sample)
     except KeyboardInterrupt:
         partial = True
@@ -470,14 +609,15 @@ def measure(minutes=10, scenario='', note='', interval=15, sleep=time.sleep, clo
     elapsed = clock() - start
     last = samples[-1]
     watts = None
-    if first.get('energy_wh') is not None and last.get('energy_wh') is not None and elapsed > 0:
+    if not invalid and first.get('energy_wh') is not None and last.get('energy_wh') is not None and elapsed > 0:
         drop = first['energy_wh'] - last['energy_wh']
         if drop > 0:
             watts = round(drop * 3600 / elapsed, 2)
     reported = [s['power_w'] for s in samples if s.get('power_w')]
     record = {'ts': int(start), 'host': socket.gethostname(), 'minutes': round(elapsed / 60, 1),
               'scenario': scenario, 'note': note, 'watts': watts,
-              'watts_reported': round(sum(reported) / len(reported), 2) if reported else None,
+              'watts_reported': round(sum(reported) / len(reported), 2) if reported and not invalid else None,
+              'valid': not invalid and not partial and watts is not None, 'error': invalid,
               'samples': len(samples), 'start_percent': first.get('percent'), 'end_percent': last.get('percent'),
               'start_wh': first.get('energy_wh'), 'end_wh': last.get('energy_wh'), 'partial': partial}
     record.update(ctx)
@@ -485,4 +625,6 @@ def measure(minutes=10, scenario='', note='', interval=15, sleep=time.sleep, clo
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('a') as handle:
         handle.write(json.dumps(record, sort_keys=True) + '\n')
+    if invalid:
+        raise ChargeError(invalid)
     return record

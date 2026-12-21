@@ -53,6 +53,44 @@ function isStack(item) {
     return Array.isArray(item.members)
 }
 
+function members(view, keys) {
+    const seen = new Set(), rows = []
+    for (const key of keys) {
+        const ids = view.stacks.find(s => s.id === key)?.members || [key]
+        for (const id of ids) {
+            const item = view.items.find(i => i.id === id)
+            if (!item) return []
+            if (!seen.has(id)) rows.push(item)
+            seen.add(id)
+        }
+    }
+    return rows
+}
+
+function canCompare(rows) {
+    return rows.length === 2 && rows.every(i => i.kind === "image" && !i.remote && !i.sensitive
+        && !!i.uri && i.thumb !== "")
+}
+
+function canPrint(rows) {
+    return rows.length > 0 && rows.every(i => !i.remote && (i.kind === "image" || i.mime === "application/pdf"))
+}
+
+function groups(view) {
+    const result = [{id: "", name: "All"}]
+    for (const [id, name] of [["phone", "Android"]])
+        if (view.items.some(i => i.origin === id)) result.push({id, name})
+    for (const label of new Set(view.items.map(i => i.collection).filter(Boolean)))
+        result.push({id: "collection:" + label, name: label})
+    return result
+}
+
+function groupItems(view, group) {
+    if (!group) return tiles(view)
+    return view.items.filter(i => group.startsWith("collection:")
+        ? i.collection === group.slice(11) : i.origin === group)
+}
+
 function handedTile(item, view, ids) {
     if (!Array.isArray(ids)) return null
     if (!isStack(item)) {
@@ -72,8 +110,16 @@ function dragFormats(item) {
 }
 
 function thumbnailUrl(item) {
+    if (!item || item.thumb === "") return ""
     const source = item.thumb || item.uri || ""
     return source.startsWith("/") ? "file://" + source.split("/").map(encodeURIComponent).join("/") : source
+}
+
+function dragThumbnailUrl(item, thumbsDir) {
+    if (!item || !thumbsDir || typeof item.thumb !== "string" || !item.thumb) return ""
+    const prefix = thumbsDir.endsWith("/") ? thumbsDir : thumbsDir + "/"
+    if (!item.thumb.startsWith(prefix)) return ""
+    return thumbnailUrl(item)
 }
 
 function dropFormat(formats, urls, hasText) {
@@ -117,7 +163,7 @@ function base64Bytes(bytes) {
 function confirmation(reasons, action) {
     const clauses = []
     if (reasons.includes("sensitive")) clauses.push("This looks sensitive.")
-    const question = action === "pin" ? "Keep it on disk anyway?"
+    const question = action === "pin" || action === "collect" ? "Keep it on disk anyway?"
         : action === "save" ? "Save it anyway?" : "Continue anyway?"
     return clauses.concat([question]).join(" ")
 }
@@ -134,5 +180,5 @@ function nearCapacity(capacity) {
 
 if (typeof module !== "undefined") module.exports = {
     parseObject, snapshot, filterTiles, formatBytes, tiles, isStack, handedTile, dragFormats, thumbnailUrl, dropFormat, supportsImageFormat, imageDropError,
-    base64Bytes, confirmation, expiring, nearCapacity
+    base64Bytes, confirmation, expiring, nearCapacity, members, canCompare, canPrint, groups, groupItems, dragThumbnailUrl
 }

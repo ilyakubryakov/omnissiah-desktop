@@ -32,10 +32,20 @@ local requested = nil
 local desired = nil
 local request_id = 0
 
+local function typing_keyboard(d)
+    if d.type ~= "keyboard" or d.active_layout_index == nil then return false end
+    local name = tostring(d.name or ""):lower()
+    for _, excluded in ipairs({ "power-button", "sleep-button", "video-bus", "hotkeys",
+        "consumer-control", "system-control", "virtual-keyboard", "headset", "wmi-" }) do
+        if name:find(excluded, 1, true) then return false end
+    end
+    return true
+end
+
 local function main_keyboard()
     local first = nil
     for _, d in ipairs(hl.get_devices()) do
-        if d.type == "keyboard" and d.active_layout_index ~= nil then
+        if typing_keyboard(d) then
             if d.main then return d end
             first = first or d
         end
@@ -65,14 +75,56 @@ run_switch = function(index)
     requested = index
     request_id = request_id + 1
     local id = request_id
-    local command = [[timeout 2s hyprctl --batch 'switchxkblayout all %d; eval require("kblayout").switch_finished(%d)']]
-    hl.exec_cmd(command:format(index, id))
+    local main = main_keyboard()
+    if not main then
+        requested, desired = nil, nil
+        return
+    end
+    local commands, mixed, main_selected = {}, false, false
+    for _, d in ipairs(hl.get_devices()) do
+        if typing_keyboard(d) then
+            if d.layout ~= main.layout then mixed = true
+            elseif type(d.name) == "string" and d.name ~= "all"
+                and d.name:match("^[%w_.+:%-()]+$") then
+                if d.name == main.name then main_selected = true end
+                commands[#commands + 1] = ("switchxkblayout %s %d"):format(d.name, index)
+            end
+        end
+    end
+    if not mixed then commands = { ("switchxkblayout all %d"):format(index) } end
+    if #commands == 0 or (mixed and not main_selected) then
+        requested, desired = nil, nil
+        if hl.notification then
+            hl.notification.create({ text = "Keyboard layout unavailable for this device", timeout = 1800 })
+        end
+        return
+    end
+    commands[#commands + 1] = ('eval require("kblayout").switch_finished(%d)'):format(id)
+    hl.exec_cmd("timeout 2s hyprctl --batch '" .. table.concat(commands, "; ") .. "'")
     hl.timer(function() M.switch_finished(id) end, { type = "oneshot", timeout = 2200 })
 end
 
 local function request(index)
     desired = index
     if requested == nil then run_switch(index) end
+end
+
+function M.cycle()
+    local kb = main_keyboard()
+    if not kb then return end
+    local _, commas = tostring(kb.layout or ""):gsub(",", "")
+    local w = hl.get_active_window()
+    local index = ((current(kb) or 0) + 1) % (commas + 1)
+    if w and M.policy(w.class) == "en" then
+        local english_index = M.english_index(kb.layout)
+        for _, d in ipairs(hl.get_devices()) do
+            if typing_keyboard(d) and d.layout == kb.layout and current(d) ~= current(kb) then
+                index = english_index
+                break
+            end
+        end
+    end
+    request(index)
 end
 
 function M.target(class, address, english_index, memory)

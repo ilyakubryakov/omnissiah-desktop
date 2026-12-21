@@ -9,13 +9,14 @@ Rectangle {
     property string label: ""
     property string detail: ""
     property bool current: false
+    property bool highlighted: false
     property bool header: false
     signal clicked()
 
     Layout.fillWidth: true
     Layout.topMargin: header ? Shared.DesktopStyle.px(6) : 0
     implicitHeight: header ? Shared.DesktopStyle.px(20) : Shared.DesktopStyle.controlHeightSmall
-    color: !header && hover.containsMouse ? Colors.selection : "transparent"
+    color: !header && (highlighted || hover.containsMouse) ? Colors.selection : "transparent"
 
     RowLayout {
         anchors { fill: parent; leftMargin: Shared.DesktopStyle.space2; rightMargin: Shared.DesktopStyle.space2 }
@@ -32,6 +33,7 @@ Rectangle {
         Text {
             Layout.fillWidth: true
             elide: Text.ElideRight
+            textFormat: Text.PlainText
             text: row.label
             color: row.header ? Colors.dim : (row.current ? Colors.bright : Colors.foreground)
             font.family: Colors.textFont

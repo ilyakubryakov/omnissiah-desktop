@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import configparser
+import contextlib
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -16,10 +18,16 @@ STATE = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state'))
 OVERLAY = STATE / 'oninix/monitors.conf'
 REVERT = STATE / 'oninix/monitors.revert.json'
 PROFILE = STATE / 'theme/displays.conf'
+PROFILES_FILE = STATE / 'oninix/monitor-profiles.json'
+PREFS_FILE = STATE / 'oninix/displays-prefs.conf'
 REVERT_SECONDS = 20
 REVERT_UNIT = 'oninix-display-revert'
+PANEL_PREFIXES = ('eDP', 'LVDS')
 APPLIANCES = {'tv'}
-OVERLAY_KEYS = {'output', 'mode', 'position', 'scale', 'transform', 'vrr', 'hdr', 'sdrbrightness', 'mirror', 'disabled'}
+OVERLAY_KEYS = {'output', 'mode', 'position', 'scale', 'transform', 'vrr', 'cm', 'hdr', 'sdrbrightness', 'sdrsaturation', 'mirror', 'disabled'}
+COLOR_MODES = ('auto', 'srgb', 'edid', 'wide')
+SCALE_CHOICES = (1.0, 1.25, 4 / 3, 1.5, 1.6, 5 / 3, 1.75, 2.0, 2.25, 2.5, 3.0)
+PRESETS = ('extend-right', 'extend-left', 'extend-above', 'mirror', 'external-only', 'laptop-only')
 
 def roles(path=None):
     config = configparser.ConfigParser(interpolation=None)
@@ -62,11 +70,22 @@ def monitor_key(monitor, live):
         return 'desc:' + desc
     return monitor['name']
 
+def ready_desktop(m):
+    return (not m.get('disabled') and m.get('mirrorOf') in (None, '', 'none')
+            and (m.get('width') or 0) > 0 and (m.get('height') or 0) > 0
+            and (m.get('scale') or 0) > 0)
+
+def panel_output(config, live):
+    if os.environ.get('ONINIX_LAPTOP') != '1':
+        return None
+    if 'main' in config and config['main'].get('output'):
+        return config['main']['output']
+    return next((m['name'] for m in live if m['name'].startswith(PANEL_PREFIXES)), None)
+
 def primary_output(config, live, saved=None):
-    saved = saved or overlay()
-    appliances = {config[role].get('output') for role in APPLIANCES if role in config}
-    names = [m['name'] for m in live if not m.get('disabled') and
-             m.get('mirrorOf') in (None, '', 'none') and m['name'] not in appliances]
+    saved = saved if saved is not None else overlay()
+    blocked = {config[s].get('output') for s in APPLIANCES if s in config}
+    names = {m['name'] for m in live if ready_desktop(m) and m['name'] not in blocked}
     found = None
     if saved.has_section('primary'):
         key = saved['primary'].get('display', '')
@@ -77,8 +96,9 @@ def primary_output(config, live, saved=None):
             candidate = matching[0] if len(matching) == 1 else saved['primary'].get('output')
             if candidate in matching and candidate in names:
                 found = candidate
-    if os.environ.get('ONINIX_LAPTOP') == '1' and 'main' in config:
-        outside = sorted(name for name in names if name != config['main'].get('output'))
+    panel = panel_output(config, live)
+    if panel:
+        outside = sorted(names - {panel})
         if outside:
             return found if found in outside else outside[0]
     if found:
@@ -86,7 +106,7 @@ def primary_output(config, live, saved=None):
     for role in ('main', 'vm'):
         if role in config and config[role].get('output') in names:
             return config[role]['output']
-    return next(iter(names), None)
+    return next((m['name'] for m in live if m['name'] in names), None)
 
 def tv_rule(config, active):
     tv = config['tv']
@@ -134,26 +154,134 @@ def profile(name):
         apply(tv_rule(config, active))
     write_atomic(PROFILE, 'profile=' + name + '\n')
 
-def hdr_capable(name):
+@contextlib.contextmanager
+def display_lock():
+    lock_path = STATE / 'oninix/display.lock'
+    lock_path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    with open(lock_path, 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+def _cta_has_hdr(data, start, end):
+    i = start
+    while i < end:
+        tag, length = data[i] >> 5, data[i] & 31
+        if i + 1 + length > end:
+            break
+        if tag == 7 and length >= 3 and data[i + 1] == 6 and (data[i + 2] & 0x04):
+            return True
+        i += length + 1
+    return False
+
+def _cta_has_bt2020(data, start, end):
+    i = start
+    while i < end:
+        tag, length = data[i] >> 5, data[i] & 31
+        if i + 1 + length > end:
+            break
+        if tag == 7 and length >= 3 and data[i + 1] == 5 and (data[i + 2] & 0xE0):
+            return True
+        i += length + 1
+    return False
+
+def hdr_capable_edid(edid):
+    if len(edid) < 128:
+        return None
+    for start in range(128, len(edid) - 127, 128):
+        block = edid[start:start + 128]
+        if block[0] == 0x02:
+            if _cta_has_hdr(block, 4, min(block[2], 127)):
+                return True
+        elif block[0] == 0x70 and (block[1] >> 4) >= 2:
+            i, end = 5, min(5 + block[2], 126)
+            while i + 2 < end:
+                dtag, dlen = block[i], block[i + 2]
+                if dtag == 0 and dlen == 0:
+                    break
+                if i + 3 + dlen > end:
+                    break
+                payload = block[i + 3:i + 3 + dlen]
+                if dtag == 0x26 and dlen >= 9:
+                    extra = payload[8]
+                    if dlen < 9 + extra:
+                        i += 3 + dlen
+                        continue
+                    if payload[6] & 0x40:
+                        return True
+                    for j in range(extra):
+                        if (payload[9 + j] & 0x0F) == 8:
+                            return True
+                elif dtag == 0x81:
+                    if _cta_has_hdr(payload, 0, dlen):
+                        return True
+                i += 3 + dlen
+    return False
+
+def wide_capable_edid(edid):
+    if len(edid) < 128:
+        return None
+    for start in range(128, len(edid) - 127, 128):
+        block = edid[start:start + 128]
+        if block[0] == 0x02:
+            if _cta_has_bt2020(block, 4, min(block[2], 127)):
+                return True
+        elif block[0] == 0x70 and (block[1] >> 4) >= 2:
+            i, end = 5, min(5 + block[2], 126)
+            while i + 2 < end:
+                dtag, dlen = block[i], block[i + 2]
+                if dtag == 0 and dlen == 0:
+                    break
+                if i + 3 + dlen > end:
+                    break
+                payload = block[i + 3:i + 3 + dlen]
+                if dtag == 0x26 and dlen >= 9:
+                    extra = payload[8]
+                    if dlen < 9 + extra:
+                        i += 3 + dlen
+                        continue
+                    if payload[6] & 0x60:
+                        return True
+                    for j in range(extra):
+                        if (payload[9 + j] >> 4) == 6:
+                            return True
+                elif dtag == 0x81:
+                    if _cta_has_bt2020(payload, 0, dlen):
+                        return True
+                i += 3 + dlen
+    return False
+
+def _read_edid(name):
     for path in Path('/sys/class/drm').glob(f'card*-{name}/edid'):
         try:
-            edid = path.read_bytes()
+            return path.read_bytes()
         except OSError:
             return None
-        if len(edid) < 128:
-            return None
-        for start in range(128, len(edid) - 127, 128):
-            block = edid[start:start + 128]
-            if block[0] != 0x02:
-                continue
-            i, end = 4, min(block[2], 127)
-            while i < end:
-                tag, length = block[i] >> 5, block[i] & 31
-                if tag == 7 and length >= 1 and block[i + 1] == 6:
-                    return True
-                i += length + 1
-        return False
     return None
+
+def hdr_capable(name):
+    if str(name).startswith(PANEL_PREFIXES):
+        return False
+    edid = _read_edid(name)
+    return None if edid is None else hdr_capable_edid(edid)
+
+def wide_capable(name):
+    edid = _read_edid(name)
+    return None if edid is None else wide_capable_edid(edid)
+
+def color_mode_of(monitor, saved_entry=None):
+    preset = str(monitor.get('colorManagementPreset') or '').lower()
+    saved_cm = str((saved_entry or {}).get('cm') or '').lower()
+    if preset == 'hdredid':
+        return 'edid'
+    if preset == 'hdr':
+        return saved_cm if saved_cm in COLOR_MODES else 'srgb'
+    if saved_cm == 'auto':
+        return 'auto'
+    if preset in COLOR_MODES:
+        return preset
+    if saved_cm in COLOR_MODES:
+        return saved_cm
+    return 'srgb'
 
 def group_modes(available):
     modes = {}
@@ -173,6 +301,290 @@ def pending_seconds():
     except (OSError, ValueError, KeyError):
         return None
 
+def read_prefs():
+    prefs = {'clamshell': True, 'workspaces': 'main'}
+    try:
+        for line in PREFS_FILE.read_text().splitlines():
+            line = line.strip()
+            if '=' not in line or line.startswith('#'):
+                continue
+            key, val = line.split('=', 1)
+            key, val = key.strip(), val.strip().lower()
+            if key == 'clamshell' and val in {'true', 'false', '1', '0', 'on', 'off'}:
+                prefs['clamshell'] = val in {'true', '1', 'on'}
+            elif key == 'workspaces' and val in {'main', 'split'}:
+                prefs['workspaces'] = val
+    except OSError:
+        pass
+    return prefs
+
+def write_prefs(prefs):
+    text = (
+        f"clamshell={'true' if prefs.get('clamshell', True) else 'false'}\n"
+        f"workspaces={prefs.get('workspaces', 'main')}\n"
+    )
+    write_atomic(PREFS_FILE, text)
+
+def set_pref(key, value):
+    prefs = read_prefs()
+    val = str(value).strip().lower()
+    if key == 'clamshell':
+        if val not in {'true', 'false', '1', '0', 'on', 'off'}:
+            raise ValueError('clamshell must be true or false')
+        prefs['clamshell'] = val in {'true', '1', 'on'}
+    elif key == 'workspaces':
+        if val not in {'main', 'split'}:
+            raise ValueError('workspaces must be main or split')
+        prefs['workspaces'] = val
+    else:
+        raise ValueError(f'Unknown display preference: {key}')
+    write_prefs(prefs)
+    oninix_hypr.run('reload', check=False, stdout=subprocess.DEVNULL)
+    return prefs
+
+def combo_signature(live, role_of):
+    keys = sorted(
+        monitor_key(m, live)
+        for m in live
+        if role_of.get(m['name']) not in APPLIANCES
+    )
+    return ' | '.join(keys)
+
+def load_profiles():
+    try:
+        doc = json.loads(PROFILES_FILE.read_text())
+        if isinstance(doc, dict) and isinstance(doc.get('combos'), dict):
+            return doc
+    except (OSError, ValueError):
+        pass
+    return {'version': 1, 'combos': {}}
+
+def save_profiles(doc):
+    write_atomic(PROFILES_FILE, json.dumps(doc, ensure_ascii=False, indent=2) + '\n')
+
+def _lid_closed():
+    if os.environ.get('ONINIX_LAPTOP') != '1':
+        return False
+    for path in sorted(Path('/proc/acpi/button/lid').glob('*/state')):
+        try:
+            if 'closed' in path.read_text().lower():
+                return True
+        except OSError:
+            continue
+    return False
+
+def current_combo_entries(live, role_of, saved=None, config=None):
+    saved = saved if saved is not None else overlay()
+    config = config if config is not None else roles()
+    panel = panel_output(config, live)
+    clamshell_active = _lid_closed() and any(
+        ready_desktop(m) and m['name'] != panel and role_of.get(m['name']) not in APPLIANCES
+        for m in live
+    )
+    entries = {}
+    for m in live:
+        if role_of.get(m['name']) in APPLIANCES:
+            continue
+        key = monitor_key(m, live)
+        if saved.has_section(key):
+            entry = {k: v for k, v in saved[key].items() if k in OVERLAY_KEYS and v != ''}
+        else:
+            role = role_of.get(m['name'])
+            role_cfg = config[role] if (role and role in config) else {}
+            mirror = next((monitor_key(o, live) for o in live if o['name'] == m.get('mirrorOf')), '')
+            is_clamshell_panel = bool(clamshell_active and m['name'] == panel and m.get('disabled'))
+            effective_disabled = False if is_clamshell_panel else bool(m.get('disabled'))
+            w, h, r = best_mode_for(m) if (m.get('width', 0) <= 0 or m.get('height', 0) <= 0) else (
+                m['width'], m['height'], round(m['refreshRate'], 2))
+            scale_val = float(m.get('scale') or 0)
+            if is_clamshell_panel or scale_val <= 0 or not valid_scale(w, h, scale_val):
+                scale_val = best_scale_for(w, h, scale_val if scale_val > 0 else None)
+            pos_str = f"{m['x']}x{m['y']}"
+            if is_clamshell_panel:
+                right_edge = 0
+                for other in live:
+                    if other['name'] == m['name'] or other.get('disabled') or role_of.get(other['name']) in APPLIANCES:
+                        continue
+                    ow = other['height'] if (other.get('transform', 0) % 2) else other['width']
+                    os_val = max(0.25, float(other.get('scale') or 1))
+                    right_edge = max(right_edge, int(other.get('x', 0)) + round(ow / os_val))
+                pos_str = f"{right_edge}x0"
+            entry = {
+                'output': m['name'],
+                'mode': f"{w}x{h}@{r:g}",
+                'position': pos_str,
+                'scale': f"{scale_val:.6f}".rstrip('0').rstrip('.'),
+                'transform': str(m.get('transform', 0) % 4),
+                'vrr': str(role_cfg.get('vrr', 1 if m.get('vrr') else 0)),
+                'cm': color_mode_of(m, role_cfg),
+                'hdr': 'true' if m.get('colorManagementPreset') in ('hdr', 'hdredid') else 'false',
+                'sdrbrightness': f"{round(float(m.get('sdrBrightness', 1)), 2):g}",
+                'sdrsaturation': f"{round(float(m.get('sdrSaturation', 1)), 2):g}",
+                'disabled': 'true' if effective_disabled else 'false',
+            }
+            if mirror:
+                entry['mirror'] = mirror
+        entries[key] = entry
+    return entries
+
+def save_current_profile(name=None, live=None, config=None):
+    with display_lock():
+        if REVERT.exists():
+            raise ValueError('Confirm or revert pending display changes before saving a profile')
+        config = config or roles()
+        live = live if live is not None else monitors(everything=True)
+        role_of = {config[s]['output']: s for s in config.sections() if 'output' in config[s]}
+        combo = combo_signature(live, role_of)
+        if not combo:
+            raise ValueError('No desktop displays connected')
+        saved = overlay()
+        entries = current_combo_entries(live, role_of, saved, config)
+        primary = primary_output(config, [m for m in live if not m.get('disabled')], saved)
+        primary_key = next((monitor_key(m, live) for m in live if m['name'] == primary), '')
+        doc = load_profiles()
+        existing = doc['combos'].get(combo) or {}
+        clean_name = existing.get('name', '')
+        if name is not None:
+            clean_name = re.sub(r'[\x00-\x1f]', '', str(name)).strip()[:48]
+        if not clean_name:
+            labels = [
+                (m.get('model') or m['name']).strip()
+                for m in live
+                if role_of.get(m['name']) not in APPLIANCES
+            ]
+            clean_name = ' + '.join(labels[:3])[:48]
+        doc['combos'][combo] = {
+            'name': clean_name,
+            'primary': primary_key,
+            'displays': entries,
+            'updated': round(time.time(), 1),
+        }
+        save_profiles(doc)
+        return {'combo': combo, 'name': clean_name}
+
+def delete_profile(combo_id):
+    doc = load_profiles()
+    if combo_id in doc['combos']:
+        del doc['combos'][combo_id]
+        save_profiles(doc)
+        return True
+    return False
+
+def auto_profile(reload_hypr=False):
+    if os.environ.get('ONINIX_LAPTOP') != '1':
+        return {'applied': False, 'reason': 'oninix-managed'}
+    with display_lock():
+        if REVERT.exists():
+            return {'applied': False, 'reason': 'pending-revert'}
+        config = roles()
+        live = monitors(everything=True)
+        role_of = {config[s]['output']: s for s in config.sections() if 'output' in config[s]}
+        combo = combo_signature(live, role_of)
+        prof = load_profiles()['combos'].get(combo)
+        if not prof or not isinstance(prof.get('displays'), dict):
+            return {'applied': False, 'combo': combo}
+        by_key = {monitor_key(m, live): m for m in live}
+        if not all(k in by_key for k in prof['displays']):
+            return {'applied': False, 'combo': combo}
+        if any(not m.get('disabled') and (not m.get('width') or not m.get('height')) for m in live):
+            return {'applied': False, 'reason': 'waiting-for-modes'}
+        old_primary = primary_output(config, [m for m in live if not m.get('disabled')])
+        saved = overlay()
+        old_text = OVERLAY.read_text() if OVERLAY.exists() else ''
+        for key, entry in prof['displays'].items():
+            if not saved.has_section(key):
+                saved.add_section(key)
+            saved[key].clear()
+            merged = {k: str(v) for k, v in entry.items() if k in OVERLAY_KEYS and str(v) != ''}
+            merged['output'] = by_key[key]['name']
+            saved[key].update(merged)
+        primary_key = prof.get('primary') or ''
+        if primary_key in by_key:
+            if saved.has_section('primary'):
+                saved.remove_section('primary')
+            saved.add_section('primary')
+            saved['primary'].update({'display': primary_key, 'output': by_key[primary_key]['name']})
+        new_text = render(saved)
+        if new_text == old_text:
+            return {'applied': False, 'combo': combo, 'unchanged': True}
+        write_atomic(OVERLAY, new_text)
+        if reload_hypr:
+            oninix_hypr.run('reload', check=True, stdout=subprocess.DEVNULL)
+        if primary_key in by_key:
+            move_workspaces(old_primary, by_key[primary_key]['name'])
+        return {'applied': True, 'combo': combo, 'name': prof.get('name', '')}
+
+def audio_sinks():
+    try:
+        out = subprocess.check_output(['wpctl', 'status'], text=True, stderr=subprocess.DEVNULL, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    sinks = []
+    in_audio = False
+    in_sinks = False
+    for raw in out.splitlines():
+        if raw and not raw[0].isspace() and raw[0] not in '│├└─':
+            in_audio = raw.strip().startswith('Audio')
+            in_sinks = False
+            continue
+        if not in_audio:
+            continue
+        if 'Sinks:' in raw:
+            in_sinks = True
+            continue
+        if in_sinks and ('Sources:' in raw or 'Filters:' in raw or 'Streams:' in raw or 'Endpoints:' in raw):
+            in_sinks = False
+            continue
+        if not in_sinks:
+            continue
+        match = re.match(r'^[\s│|]*(\*)?\s*(\d+)\.\s+(.+?)(?:\s+\[vol:[^\]]+\])?\s*$', raw)
+        if not match:
+            continue
+        active = bool(match.group(1))
+        sink_id = int(match.group(2))
+        name = match.group(3).strip()
+        lower = name.lower()
+        is_display = ('hdmi' in lower or 'displayport' in lower or 'digital stereo (hdmi' in lower)
+        sinks.append({'id': sink_id, 'name': name, 'active': active, 'isDisplay': is_display})
+    return sinks
+
+def set_audio_sink(sink_id):
+    sid = str(sink_id).strip()
+    if not sid.isdigit():
+        raise ValueError('Audio sink id must be a positive integer')
+    subprocess.run(['wpctl', 'set-default', sid], check=True, timeout=5,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+
+def color_fields_for(m, entry, role_entry):
+    if m.get('disabled'):
+        saved_cm = str(entry.get('cm') or role_entry.get('cm') or 'srgb').lower()
+        cm_val = saved_cm if saved_cm in COLOR_MODES else 'srgb'
+        hdr_val = str(entry.get('hdr', 'false')).lower() == 'true' and hdr_capable(m['name']) is not False
+        try:
+            sdr_val = round(float(entry.get('sdrbrightness', role_entry.get('sdrbrightness', 1))), 2)
+        except ValueError:
+            sdr_val = 1.0
+        try:
+            sat_val = round(float(entry.get('sdrsaturation', role_entry.get('sdrsaturation', 1))), 2)
+        except ValueError:
+            sat_val = 1.0
+        return cm_val, hdr_val, sdr_val, sat_val
+    return (
+        color_mode_of(m, entry),
+        m.get('colorManagementPreset') in ('hdr', 'hdredid'),
+        round(float(m.get('sdrBrightness', 1)), 2),
+        round(float(m.get('sdrSaturation', 1)), 2),
+    )
+
+def panel_ppi(monitor, modes):
+    w, h = monitor.get('physicalWidth'), monitor.get('physicalHeight')
+    if not modes or not all(isinstance(n, (int, float)) and 0 < n <= 5000 for n in (w, h)):
+        return None
+    px, py = 25.4 * modes[0]['width'] / w, 25.4 * modes[0]['height'] / h
+    if max(px, py) > min(px, py) * 1.1 or not 50 <= (px + py) / 2 <= 600:
+        return None
+    return round((px + py) / 2)
+
 def data():
     config = roles()
     saved = overlay()
@@ -184,21 +596,44 @@ def data():
     for m in live:
         key = monitor_key(m, live)
         entry = saved[key] if saved.has_section(key) else {}
+        role_name = role_of.get(m['name'])
+        role_entry = config[role_name] if role_name and config.has_section(role_name) else {}
+        cm_val, hdr_val, sdr_val, sat_val = color_fields_for(m, entry, role_entry)
         mirror = next((monitor_key(o, live) for o in live if o['name'] == m.get('mirrorOf')), '')
+        modes = group_modes(m.get('availableModes', []))
+        width, height, refresh = m['width'], m['height'], round(m['refreshRate'], 2)
+        scale = m.get('scale') or 1
+        if m.get('disabled') and (width <= 0 or height <= 0 or refresh <= 0):
+            width, height, refresh = best_mode_for(m)
+            scale = best_scale_for(width, height, entry.get('scale') or role_entry.get('scale'))
         displays.append({
             'key': key, 'name': m['name'], 'description': m.get('description') or m['name'],
             'make': m.get('make') or '', 'model': m.get('model') or '',
             'role': role_of.get(m['name'], ''), 'enabled': not m.get('disabled'),
             'primary': m['name'] == primary, 'x': m['x'], 'y': m['y'],
-            'width': m['width'], 'height': m['height'], 'refresh': round(m['refreshRate'], 2),
-            'scale': m['scale'], 'transform': m['transform'] % 4,
+            'width': width, 'height': height, 'refresh': refresh,
+            'scale': scale, 'transform': m['transform'] % 4,
             'vrr': int(entry.get('vrr', 1 if m.get('vrr') else 0)),
-            'hdr': m.get('colorManagementPreset') in ('hdr', 'hdredid'),
-            'hdrCapable': hdr_capable(m['name']), 'sdrBrightness': m.get('sdrBrightness', 1),
-            'mirror': mirror, 'saved': bool(entry), 'modes': group_modes(m.get('availableModes', [])),
+            'cm': cm_val,
+            'hdr': hdr_val,
+            'hdrCapable': hdr_capable(m['name']),
+            'hdrBlockReason': 'edp' if str(m['name']).startswith(PANEL_PREFIXES) else '',
+            'wideCapable': wide_capable(m['name']),
+            'sdrBrightness': sdr_val,
+            'sdrSaturation': sat_val,
+            'mirror': mirror, 'saved': bool(entry), 'modes': modes, 'ppi': panel_ppi(m, modes),
         })
+    combo = combo_signature(live, role_of)
+    doc = load_profiles()
+    profiles = [
+        {'combo': cid, 'name': info.get('name') or cid, 'active': cid == combo,
+         'displays': len(info.get('displays') or {}), 'updated': info.get('updated', 0)}
+        for cid, info in sorted(doc['combos'].items(), key=lambda item: item[1].get('updated', 0), reverse=True)
+    ]
     return {'displays': displays, 'pending': pending_seconds(), 'tv': tv,
-            'profile': PROFILE.read_text().strip().removeprefix('profile=') if PROFILE.exists() else 'desk'}
+            'profile': PROFILE.read_text().strip().removeprefix('profile=') if PROFILE.exists() else 'desk',
+            'prefs': read_prefs(), 'currentCombo': combo, 'profiles': profiles,
+            'audioSinks': audio_sinks()}
 
 def valid_scale(width, height, scale):
     return 0.5 <= scale <= 4 and abs(scale * 120 - round(scale * 120)) < 0.01 \
@@ -214,21 +649,35 @@ def checked(request, live):
         if not m:
             raise ValueError('A display was unplugged; reopen the tab')
         enabled = bool(item.get('enabled', True))
+        if enabled and not m.get('disabled') and (not m.get('width') or not m.get('height')):
+            raise ValueError(f'{m["name"]}: waiting for the display to report its mode')
         match = re.fullmatch(r'(\d+)x(\d+)@([\d.]+)', str(item.get('mode', '')))
         if not match:
             raise ValueError(f'{m["name"]}: bad mode')
         w, h, rate = int(match[1]), int(match[2]), float(match[3])
-        if not any(mode['width'] == w and mode['height'] == h and any(abs(r - rate) < 0.02 for r in mode['rates'])
-                   for mode in group_modes(m.get('availableModes', []))):
+        offered = group_modes(m.get('availableModes', []))
+        if offered and not any(mode['width'] == w and mode['height'] == h and any(abs(r - rate) < 0.02 for r in mode['rates'])
+                               for mode in offered):
+            raise ValueError(f'{m["name"]}: {w}x{h}@{rate:g} is not offered by the display')
+        if not offered and (w <= 0 or h <= 0 or rate <= 0):
             raise ValueError(f'{m["name"]}: {w}x{h}@{rate:g} is not offered by the display')
         scale = round(float(item.get('scale', 1)), 6)
         if not valid_scale(w, h, scale):
             raise ValueError(f'{m["name"]}: scale {scale:g} does not divide {w}x{h} evenly')
         transform = int(item.get('transform', 0))
         vrr = int(item.get('vrr', 0))
+        raw_hdr = item.get('hdr', False)
+        if not isinstance(raw_hdr, bool):
+            raise ValueError(f'{m["name"]}: HDR must be a boolean')
+        if raw_hdr and hdr_capable(m['name']) is False:
+            raise ValueError(f'{m["name"]}: HDR is not supported by this display')
+        cm = str(item.get('cm') or 'srgb').lower()
+        if cm == 'wide' and wide_capable(m['name']) is False:
+            raise ValueError(f'{m["name"]}: wide gamut (BT.2020) is not supported by this display')
         sdr = round(float(item.get('sdrbrightness', 1)), 2)
-        if transform not in range(4) or vrr not in range(3) or not 0.5 <= sdr <= 2:
-            raise ValueError(f'{m["name"]}: rotation, VRR or SDR brightness out of range')
+        sat = round(float(item.get('sdrsaturation', 1)), 2)
+        if transform not in range(4) or vrr not in range(3) or cm not in COLOR_MODES or not 0.5 <= sdr <= 2 or not 0.5 <= sat <= 1.5:
+            raise ValueError(f'{m["name"]}: rotation, VRR, color profile, SDR brightness or saturation out of range')
         pos = re.fullmatch(r'(-?\d+)x(-?\d+)', str(item.get('position', '')))
         if not pos:
             raise ValueError(f'{m["name"]}: bad position')
@@ -237,7 +686,8 @@ def checked(request, live):
             raise ValueError(f'{m["name"]}: cannot mirror that display')
         out[item['key']] = {'output': m['name'], 'mode': f'{w}x{h}@{rate:g}', 'position': f'{pos[1]}x{pos[2]}',
                             'scale': f'{scale:.6f}'.rstrip('0').rstrip('.'), 'transform': str(transform), 'vrr': str(vrr),
-                            'hdr': 'true' if item.get('hdr') else 'false', 'sdrbrightness': f'{sdr:g}',
+                            'cm': cm, 'hdr': 'true' if raw_hdr else 'false',
+                            'sdrbrightness': f'{sdr:g}', 'sdrsaturation': f'{sat:g}',
                             'mirror': mirror, 'disabled': 'false' if enabled else 'true'}
         if enabled and not mirror:
             lw, lh = (h, w) if transform % 2 else (w, h)
@@ -271,21 +721,22 @@ def schedule_revert():
                     *env, str(Path(__file__).resolve()), 'revert'], check=True)
 
 def commit(text, before, tv_on=None, primary=None):
-    state = json.loads(REVERT.read_text()) if REVERT.exists() else {**before, 'primary': primary}
-    state['deadline'] = time.time() + REVERT_SECONDS
-    write_atomic(REVERT, json.dumps(state))
-    try:
-        if tv_on is not None:
-            profile('extended' if tv_on else 'desk')
-        write_atomic(OVERLAY, text)
-        oninix_hypr.run('reload', check=True, stdout=subprocess.DEVNULL)
-        schedule_revert()
-    except BaseException:
+    with display_lock():
+        state = json.loads(REVERT.read_text()) if REVERT.exists() else {**before, 'primary': primary}
+        state['deadline'] = time.time() + REVERT_SECONDS
+        write_atomic(REVERT, json.dumps(state))
         try:
-            revert()
-        except Exception:
-            pass
-        raise
+            if tv_on is not None:
+                profile('extended' if tv_on else 'desk')
+            write_atomic(OVERLAY, text)
+            oninix_hypr.run('reload', check=True, stdout=subprocess.DEVNULL)
+            schedule_revert()
+        except BaseException:
+            try:
+                _revert_unlocked()
+            except Exception:
+                pass
+            raise
 
 def render(saved):
     lines = ['# Control Center display settings for this machine. Overrides monitors.conf.']
@@ -297,15 +748,17 @@ def render(saved):
 def move_workspaces(old, new):
     if not old or not new or old == new:
         return
+    max_ws = 5 if read_prefs().get('workspaces') == 'split' else 10
     hypr_eval('local m = hl.get_monitor(' + lua_string(new) + ') if m then for _, ws in ipairs(hl.get_workspaces()) do '
-              'local n = tonumber(ws.name) if not ws.special and n and n >= 1 and n <= 10 and ws.monitor and ws.monitor.name == '
+              f'local n = tonumber(ws.name) if not ws.special and n and n >= 1 and n <= {max_ws} and ws.monitor and ws.monitor.name == '
               + lua_string(old) + ' then hl.dispatch(hl.dsp.workspace.move({ workspace = ws, monitor = m })) end end end')
 
 def gather_workspaces(output):
     if not output:
         return
+    max_ws = 5 if read_prefs().get('workspaces') == 'split' else 10
     hypr_eval('local m = hl.get_monitor(' + lua_string(output) + ') if m then for _, ws in ipairs(hl.get_workspaces()) do '
-              'local n = tonumber(ws.name) if not ws.special and n and n >= 1 and n <= 10 and ws.monitor and ws.monitor.name ~= '
+              f'local n = tonumber(ws.name) if not ws.special and n and n >= 1 and n <= {max_ws} and ws.monitor and ws.monitor.name ~= '
               + lua_string(output) + ' then hl.dispatch(hl.dsp.workspace.move({ workspace = ws, monitor = m })) end end end')
 
 def fit_control_station():
@@ -348,11 +801,183 @@ def forget(key):
     commit(render(saved), before, primary=old_primary)
     fit_control_station()
 
+def best_mode_for(monitor):
+    modes = group_modes(monitor.get('availableModes', []))
+    if not modes:
+        w, h, r = int(monitor.get('width', 0)), int(monitor.get('height', 0)), round(float(monitor.get('refreshRate', 0)), 2)
+        if w > 0 and h > 0 and r > 0:
+            return w, h, r
+        for cfg in (overlay(), roles()):
+            for sec in cfg.sections():
+                if cfg[sec].get('output') == monitor.get('name'):
+                    m_mode = re.fullmatch(r'(\d+)x(\d+)@([\d.]+)', cfg[sec].get('mode', '').strip())
+                    if m_mode:
+                        return int(m_mode[1]), int(m_mode[2]), round(float(m_mode[3]), 2)
+        return 1920, 1080, 60.0
+    cur_w, cur_h = int(monitor.get('width', 0)), int(monitor.get('height', 0))
+    cur_r = round(float(monitor.get('refreshRate', 0)), 2)
+    if not monitor.get('disabled'):
+        for mode in modes:
+            if mode['width'] == cur_w and mode['height'] == cur_h:
+                rate = next((r for r in mode['rates'] if abs(r - cur_r) < 0.02), mode['rates'][0])
+                return cur_w, cur_h, rate
+    top = modes[0]
+    return top['width'], top['height'], top['rates'][0]
+
+def best_scale_for(width, height, current=None):
+    if current and valid_scale(width, height, float(current)):
+        return float(current)
+    target = 2.0 if width >= 3200 else 1.25 if width >= 2560 else 1.0
+    valid = [s for s in SCALE_CHOICES if valid_scale(width, height, s)]
+    if not valid:
+        return 1.0
+    return min(valid, key=lambda s: abs(s - target))
+
+def best_shared_mode(mon_a, mon_b):
+    modes_a = {(m['width'], m['height']): m['rates'] for m in group_modes(mon_a.get('availableModes', []))}
+    modes_b = {(m['width'], m['height']): m['rates'] for m in group_modes(mon_b.get('availableModes', []))}
+    common = sorted(set(modes_a) & set(modes_b), key=lambda wh: wh[0] * wh[1], reverse=True)
+    if not common:
+        return None
+    w, h = common[0]
+    return w, h, modes_a[(w, h)][0], modes_b[(w, h)][0]
+
+def apply_preset(preset):
+    if preset not in PRESETS:
+        raise ValueError(f'Unknown display preset: {preset}')
+    live = monitors(everything=True)
+    config = roles()
+    role_of = {config[s]['output']: s for s in config.sections() if 'output' in config[s]}
+    desktops = [m for m in live if role_of.get(m['name']) not in APPLIANCES]
+    if not desktops:
+        raise ValueError('No desktop displays connected')
+    internal_out = panel_output(config, desktops)
+    internal = next((m for m in desktops if m['name'] == internal_out), None)
+    if internal is None:
+        internal = next((m for m in desktops if m['name'].startswith(PANEL_PREFIXES)), desktops[0])
+    externals = sorted((m for m in desktops if m['name'] != internal['name']), key=lambda m: m['name'])
+    if preset != 'laptop-only' and any((not m.get('width') or not m.get('height'))
+                                       and not m.get('availableModes') for m in externals):
+        raise ValueError('Waiting for the external display to report its modes')
+    if not externals and preset != 'laptop-only':
+        raise ValueError('Connect an external display to use this layout')
+
+    saved = overlay()
+
+    def base_item(m, enabled=True, x=0, y=0, mirror='', mode_override=None):
+        key = monitor_key(m, live)
+        entry = saved[key] if saved.has_section(key) else {}
+        role_name = role_of.get(m['name'])
+        role_entry = config[role_name] if role_name and config.has_section(role_name) else {}
+        if mode_override:
+            w, h, rate = mode_override
+        else:
+            w, h, rate = best_mode_for(m)
+        preferred_scale = None
+        if not m.get('disabled'):
+            preferred_scale = float(m.get('scale', 1))
+        else:
+            for src in (entry, role_entry):
+                raw_scale = src.get('scale')
+                if raw_scale:
+                    try:
+                        cand = float(raw_scale)
+                        if valid_scale(w, h, cand):
+                            preferred_scale = cand
+                            break
+                    except ValueError:
+                        pass
+        scale = best_scale_for(w, h, preferred_scale)
+        transform = int(m.get('transform', 0)) % 4
+        cm_val, hdr_val, sdr_val, sat_val = color_fields_for(m, entry, role_entry)
+        return {
+            'key': key, 'enabled': enabled, 'mode': f'{w}x{h}@{rate:g}',
+            'position': f'{int(x)}x{int(y)}', 'scale': scale, 'transform': transform,
+            'vrr': int(entry.get('vrr', 1 if m.get('vrr') else 0)),
+            'cm': cm_val,
+            'hdr': hdr_val,
+            'sdrbrightness': sdr_val,
+            'sdrsaturation': sat_val,
+            'mirror': mirror,
+        }, (round((h if transform % 2 else w) / scale), round((w if transform % 2 else h) / scale))
+
+    items = []
+
+    int_key = monitor_key(internal, live)
+    ext_primary_key = monitor_key(externals[0], live) if externals else int_key
+    prefer_external_primary = os.environ.get('ONINIX_LAPTOP') == '1' and bool(externals)
+
+    if preset == 'laptop-only':
+        item, _ = base_item(internal, enabled=True, x=0, y=0)
+        items.append(item)
+        for ext in externals:
+            item, _ = base_item(ext, enabled=False, x=0, y=0)
+            items.append(item)
+        primary_key = int_key
+    elif preset == 'external-only':
+        item, _ = base_item(internal, enabled=False, x=0, y=0)
+        items.append(item)
+        cursor_x = 0
+        for ext in externals:
+            item, (lw, _lh) = base_item(ext, enabled=True, x=cursor_x, y=0)
+            items.append(item)
+            cursor_x += lw
+        primary_key = ext_primary_key
+    elif preset == 'extend-right':
+        item, (ilw, _ilh) = base_item(internal, enabled=True, x=0, y=0)
+        items.append(item)
+        cursor_x = ilw
+        for ext in externals:
+            item, (lw, _lh) = base_item(ext, enabled=True, x=cursor_x, y=0)
+            items.append(item)
+            cursor_x += lw
+        primary_key = ext_primary_key if prefer_external_primary else int_key
+    elif preset == 'extend-left':
+        cursor_x = 0
+        for ext in externals:
+            item, (lw, _lh) = base_item(ext, enabled=True, x=cursor_x, y=0)
+            items.append(item)
+            cursor_x += lw
+        item, _ = base_item(internal, enabled=True, x=cursor_x, y=0)
+        items.append(item)
+        primary_key = ext_primary_key if prefer_external_primary else int_key
+    elif preset == 'extend-above':
+        ext_items = []
+        cursor_x, max_eh = 0, 0
+        for ext in externals:
+            item, (lw, lh) = base_item(ext, enabled=True, x=cursor_x, y=0)
+            ext_items.append((item, lw, lh))
+            cursor_x += lw
+            max_eh = max(max_eh, lh)
+        int_item, (ilw, _ilh) = base_item(internal, enabled=True, x=0, y=max_eh)
+        int_x = max(0, round((cursor_x - ilw) / 2))
+        int_item['position'] = f'{int_x}x{max_eh}'
+        for item, _lw, _lh in ext_items:
+            items.append(item)
+        items.append(int_item)
+        primary_key = ext_primary_key if prefer_external_primary else int_key
+    elif preset == 'mirror':
+        shared = best_shared_mode(internal, externals[0])
+        int_override = (shared[0], shared[1], shared[2]) if shared else None
+        int_item, _ = base_item(internal, enabled=True, x=0, y=0, mode_override=int_override)
+        items.append(int_item)
+        for i, ext in enumerate(externals):
+            ext_override = (shared[0], shared[1], shared[3]) if (shared and i == 0) else None
+            item, _ = base_item(ext, enabled=True, x=0, y=0, mirror=int_key, mode_override=ext_override)
+            items.append(item)
+        primary_key = int_key
+
+    apply_layout({'primary': primary_key, 'displays': items})
+
 def confirm():
     subprocess.run(['systemctl', '--user', 'stop', REVERT_UNIT + '.timer'], stderr=subprocess.DEVNULL)
     REVERT.unlink(missing_ok=True)
+    try:
+        save_current_profile()
+    except Exception:
+        pass
 
-def revert():
+def _revert_unlocked():
     subprocess.run(['systemctl', '--user', 'stop', REVERT_UNIT + '.timer'], stderr=subprocess.DEVNULL)
     try:
         before = json.loads(REVERT.read_text())
@@ -365,14 +990,128 @@ def revert():
     gather_workspaces(before.get('primary'))
     fit_control_station()
 
+def revert():
+    with display_lock():
+        _revert_unlocked()
+
+EDGE_MODEL = 'XENEON EDGE'
+def _ddc_detect_unlocked():
+    try:
+        raw = subprocess.check_output(['ddcutil', 'detect', '--terse'], text=True, stderr=subprocess.DEVNULL, timeout=8)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    found = []
+    cur = None
+    for line in raw.splitlines():
+        if line.startswith('Display '):
+            if cur and cur.get('bus'):
+                found.append(cur)
+            cur = {'bus': '', 'model': '', 'brightness': None, 'isEdge': False}
+        elif cur is not None:
+            m_bus = re.search(r'/dev/i2c-(\d+)', line)
+            if m_bus:
+                cur['bus'] = m_bus.group(1)
+            elif 'Monitor:' in line:
+                parts = line.split('Monitor:', 1)[1].strip().split(':')
+                model = parts[1].strip() if len(parts) > 1 and parts[1].strip() else parts[0].strip()
+                cur['model'] = model or f"Bus {cur['bus']}"
+                cur['isEdge'] = model.upper() == EDGE_MODEL
+    if cur and cur.get('bus'):
+        found.append(cur)
+    return found
+
+def ddc_list():
+    import fcntl
+    if os.environ.get('ONINIX_LAPTOP') != '1':
+        return {'monitors': []}
+    lock_path = STATE / 'oninix/ddc.lock'
+    lock_path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    with open(lock_path, 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        found = _ddc_detect_unlocked()
+        result = []
+        for item in found:
+            if item['isEdge']:
+                continue
+            try:
+                vcp = subprocess.check_output(
+                    ['ddcutil', '--bus', item['bus'], 'getvcp', '10', '--terse'],
+                    text=True, stderr=subprocess.DEVNULL, timeout=5,
+                )
+                m_val = re.search(r'VCP\s+10\s+C\s+(\d+)\s+(\d+)', vcp)
+                if m_val:
+                    cur_v, max_v = int(m_val.group(1)), max(1, int(m_val.group(2)))
+                    item['brightness'] = max(0, min(100, round(cur_v * 100 / max_v)))
+                    item['max'] = max_v
+                    result.append(item)
+            except (OSError, subprocess.SubprocessError):
+                continue
+        return {'monitors': result}
+
+def ddc_set(bus, level):
+    import fcntl
+    if os.environ.get('ONINIX_LAPTOP') != '1':
+        raise ValueError('External DDC brightness is laptop-only')
+    bus_str = str(bus).strip()
+    if not bus_str.isdigit():
+        raise ValueError('DDC bus must be a numeric i2c bus index')
+    pct = max(0, min(100, int(level)))
+    lock_path = STATE / 'oninix/ddc.lock'
+    lock_path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    with open(lock_path, 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        detected = _ddc_detect_unlocked()
+        if not detected:
+            raise RuntimeError('Could not verify external DDC monitors')
+        match = next((d for d in detected if d.get('bus') == bus_str), None)
+        if match is None:
+            raise RuntimeError(f'DDC bus {bus_str} is no longer connected')
+        if match.get('isEdge'):
+            raise ValueError('Refusing to write DDC brightness to Xeneon Edge')
+        try:
+            vcp = subprocess.check_output(
+                ['ddcutil', '--bus', bus_str, 'getvcp', '10', '--terse'],
+                text=True, stderr=subprocess.DEVNULL, timeout=5,
+            )
+            m_val = re.search(r'VCP\s+10\s+C\s+(\d+)\s+(\d+)', vcp)
+            if not m_val:
+                raise RuntimeError('Could not read monitor DDC brightness range')
+            max_v = max(1, int(m_val.group(2)))
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(f'Could not read monitor DDC brightness range: {exc}') from None
+        raw_val = max(0, min(max_v, round(pct * max_v / 100)))
+        subprocess.run(['ddcutil', '--bus', bus_str, '--noverify', 'setvcp', '10', str(raw_val)],
+                       check=True, timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    return {'bus': bus_str, 'brightness': pct}
+
 def main():
     args = sys.argv[1:]
+    json_cmds = {'data', 'apply', 'forget', 'confirm', 'revert', 'preset', 'set-pref',
+                 'save-profile', 'delete-profile', 'auto-profile', 'set-audio', 'ddc-list', 'ddc-set'}
     try:
         if args == ['data']:
             print(json.dumps(data()))
         elif args == ['apply']:
             apply_layout(json.load(sys.stdin))
             print('{}')
+        elif len(args) == 2 and args[0] == 'preset':
+            apply_preset(args[1])
+            print('{}')
+        elif len(args) == 3 and args[0] == 'set-pref':
+            print(json.dumps({'prefs': set_pref(args[1], args[2])}))
+        elif len(args) in (1, 2) and args[0] == 'save-profile':
+            print(json.dumps(save_current_profile(args[1] if len(args) == 2 else None)))
+        elif len(args) == 2 and args[0] == 'delete-profile':
+            print(json.dumps({'deleted': delete_profile(args[1])}))
+        elif args and args[0] == 'auto-profile':
+            print(json.dumps(auto_profile(reload_hypr='--reload' in args[1:])))
+        elif len(args) == 2 and args[0] == 'set-audio':
+            set_audio_sink(args[1])
+            print('{}')
+        elif args == ['ddc-list']:
+            print(json.dumps(ddc_list()))
+        elif len(args) == 3 and args[0] == 'ddc-set':
+            print(json.dumps(ddc_set(args[1], args[2])))
         elif len(args) == 2 and args[0] == 'forget':
             forget(args[1])
             print('{}')
@@ -405,10 +1144,12 @@ def main():
             finally:
                 dpms('enable')
         else:
-            raise SystemExit('Usage: oninix-display data | apply < JSON | forget KEY | confirm | revert | '
+            raise SystemExit('Usage: oninix-display data | apply < JSON | preset MODE | set-pref KEY VAL | '
+                             'save-profile [NAME] | delete-profile COMBO | auto-profile [--reload] | '
+                             'set-audio SINK_ID | ddc-list | ddc-set BUS LEVEL | forget KEY | confirm | revert | '
                              'profile desk|extended | toggle-tv | wake-main | output ROLE')
     except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError) as error:
-        if args and args[0] in {'data', 'apply', 'forget', 'confirm', 'revert'}:
+        if args and args[0] in json_cmds:
             print(json.dumps({'error': str(error)}))
             sys.exit(1)
         raise

@@ -25,6 +25,8 @@ NIGHT_KELVIN = 4000
 NIGHT_SETTINGS = STATE_DIR / "nightlight.json"
 
 THEMES = Path(__file__).resolve().parents[1] / "themes"
+sys.path.insert(0, str(THEMES))
+import studio_palettes
 LIGHT = "kanagawa-lotus"
 DARK = "omnissiah"
 
@@ -43,8 +45,10 @@ def palette_mode(name):
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
         return None
     try:
+        if name.startswith('studio-'):
+            return studio_palettes.load(name)[1]['mode']
         return tomllib.loads((THEMES / name / "colors.toml").read_text())["mode"]
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError, RecursionError):
         return None
 
 def load():
@@ -63,9 +67,14 @@ def load():
     return cfg
 
 def save(cfg):
-    CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    body = "\n".join(f"{k}={v}" for k, v in sorted(cfg.items()))
-    CONFIG.write_text("# Written by theme-schedule / the panel applet.\n" + body + "\n")
+    with studio_palettes.apply_lock(STATE_DIR):
+        for variant in ("light", "dark"):
+            palette = cfg[f"{variant}_palette"]
+            if palette.startswith("studio-") and palette_mode(palette) != variant:
+                sys.exit("Local palette changed. Refresh and try again.")
+        CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        body = "\n".join(f"{k}={v}" for k, v in sorted(cfg.items()))
+        CONFIG.write_text("# Written by theme-schedule / the panel applet.\n" + body + "\n")
 
 def parse_hm(text, fallback):
     try:
@@ -135,9 +144,17 @@ def next_transition(cfg, now):
 
 def current_variant():
     try:
-        return CURRENT.read_text().strip()
+        name = CURRENT.read_text().strip()
     except OSError:
         return ""
+    if match := studio_palettes.ID.fullmatch(name):
+        base = studio_palettes.BASE[match.group(1)]
+        try:
+            if (STATE_DIR/'current').readlink().parts[-3:] == ('themes', base, 'out'):
+                return base
+        except OSError:
+            pass
+    return name
 
 def read_override(cfg, now):
     try:
@@ -233,9 +250,16 @@ def status(cfg, now):
     }
 
 def main():
+    args = sys.argv[1:]
+    if args and args[0] in ('--help', '-h'):
+        print("Usage: oninix-theme-schedule --status | --set manual|fixed|sun | --palette light|dark NAME | --toggle | --nightlight [on|off|toggle]")
+        return
+    commands = {'--status', '--nightlight', '--nightlight-override', '--nightlight-clear',
+                '--set', '--palette', '--time', '--offset', '--light', '--dark', '--toggle'}
+    if args and args[0] not in commands:
+        sys.exit(f"unknown command: {args[0]}")
     cfg = load()
     now = dt.datetime.now().astimezone()
-    args = sys.argv[1:]
 
     if args and args[0] == "--status":
         print(json.dumps(status(cfg, now), indent=1))
@@ -274,8 +298,8 @@ def main():
         return
 
     if args and args[0] == "--set":
-        if len(args) < 2 or args[1] not in ("manual", "fixed", "sun"):
-            sys.exit("usage: theme-schedule --set manual|fixed|sun")
+        if len(args) != 2 or args[1] not in ("manual", "fixed", "sun"):
+            sys.exit("usage: oninix-theme-schedule --set manual|fixed|sun")
         cfg["mode"] = args[1]
         save(cfg)
         OVERRIDE.unlink(missing_ok=True)
@@ -298,8 +322,8 @@ def main():
         return
 
     if args and args[0] == "--time":
-        if len(args) < 3 or args[1] not in ("light", "dark"):
-            sys.exit("usage: theme-schedule --time light|dark HH:MM")
+        if len(args) != 3 or args[1] not in ("light", "dark"):
+            sys.exit("usage: oninix-theme-schedule --time light|dark HH:MM")
         if parse_hm(args[2], None) is None:
             sys.exit(f"not a time: {args[2]}")
         cfg[f"{args[1]}_at"] = args[2]
@@ -312,10 +336,12 @@ def main():
         return
 
     if args and args[0] == "--offset":
+        if len(args) != 2:
+            sys.exit("usage: oninix-theme-schedule --offset MINUTES")
         try:
             cfg["offset_min"] = str(int(args[1]))
         except (IndexError, ValueError):
-            sys.exit("usage: theme-schedule --offset MINUTES")
+            sys.exit("usage: oninix-theme-schedule --offset MINUTES")
         save(cfg)
         OVERRIDE.unlink(missing_ok=True)
         want = scheduled_variant(cfg, now)

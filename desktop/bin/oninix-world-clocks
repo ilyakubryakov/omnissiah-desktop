@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+import argparse
+from datetime import datetime, timezone
+import json
+import re
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--catalog', action='store_true')
+    parser.add_argument('--at', type=int)
+    parser.add_argument('zones', nargs='*')
+    args = parser.parse_args()
+    if args.catalog:
+        print(json.dumps(sorted(z for z in available_timezones()
+                                if '/' in z and not z.startswith(('posix/', 'right/', 'Etc/')))))
+        return
+    now = datetime.now(timezone.utc) if args.at is None else datetime.fromtimestamp(args.at, timezone.utc)
+    result = {}
+    for zone in args.zones[:32]:
+        if not re.fullmatch(r'[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+){0,3}', zone) or len(zone) > 128:
+            continue
+        try:
+            result[zone] = now.astimezone(ZoneInfo(zone)).strftime('%H:%M')
+        except (ValueError, ZoneInfoNotFoundError):
+            continue
+    print(json.dumps(result))
+
+if __name__ == '__main__':
+    main()

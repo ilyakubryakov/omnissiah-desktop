@@ -1,6 +1,19 @@
 {
   "releases": [
     {
+      "version": "0.5",
+      "date": "2026-12-21",
+      "notes": [
+        "Install OniNix from a graphical wizard. Review the disk, partitions and Plan ID before confirming. The terminal installer is still available.",
+        "Choose a layout at first sign-in and learn the shortcuts. Reopen Welcome to OniNix from the launcher.",
+        "Folio replaces Luciole for file browsing and file dialogs. Open it with Super+E.",
+        "Print copies the focused screen to the clipboard and Shelf. Annotate screenshots with Omasnap. Use Ctrl+Shift+Print for scrolling capture.",
+        "Open the command palette with Super+K. Create colors in Palette Studio and export them for Telegram and Slack.",
+        "Add world clocks, compare items on the Shelf, manage display profiles and import VPN configurations.",
+        "Updated NixOS base, Proton GE and Claude Code."
+      ]
+    },
+    {
       "version": "0.4.2",
       "date": "2026-12-16",
       "notes": [

@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Io
 import "../shared" as Shared
 
 ColumnLayout {
@@ -11,6 +12,12 @@ ColumnLayout {
     readonly property var appearance: DesktopData.appearance
     property string section: "themes"
     property string themeTab: "palette"
+    property string removingPalette: ""
+    readonly property var pendingPalette: removingPalette
+        ? appearance.palettes.find(p => p.local && p.id === removingPalette) : null
+    onVisibleChanged: if (!visible) removingPalette = ""
+    onThemeTabChanged: removingPalette = ""
+    onSectionChanged: removingPalette = ""
     property string panelTab: "layout"
     property bool advancedMetrics: false
     property string wallpaperVariant: ""
@@ -32,11 +39,20 @@ ColumnLayout {
     readonly property int sliderWidth: Shared.DesktopStyle.px(300)
     readonly property int wideGridWidth: Shared.DesktopStyle.px(560)
     readonly property int paletteTileWidth: Shared.DesktopStyle.px(168)
+    property string chatPaletteFeedback: ""
     function title(id) {
         return ({"tesla-day":"Tesla Day", "tesla-night":"Tesla Night", "graphite":"Graphite", "omnissiah":"Omnissiah", "kanagawa-lotus":"Lotus", "kanagawa-dragon":"Dragon"})[id] || id.split("-").map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(" ")
     }
     function act(args) { DesktopData.act("appearance", args) }
+    function copyChatPalette(format) {
+        if (chatPaletteCopy.running) return
+        chatPaletteFeedback = ""
+        chatPaletteCopy.format = format
+        chatPaletteCopy.running = true
+    }
     readonly property var targetTabs: ({
+        "Palette": ["themeTab", "palette"], "Palette Studio": ["themeTab", "palette"],
+        "Telegram": ["themeTab", "palette"], "Slack": ["themeTab", "palette"],
         "Schedule": ["themeTab", "schedule"], "Day palette": ["themeTab", "schedule"],
         "Wallpaper": ["themeTab", "wallpaper"], "Open wallpaper gallery": ["themeTab", "wallpaper"],
         "Dim & blur behind windows": ["themeTab", "wallpaper"],
@@ -44,16 +60,18 @@ ColumnLayout {
         "Panel size": ["panelTab", "look"], "Panel opacity": ["panelTab", "look"], "Rounded corners": ["panelTab", "look"],
         "Panel shape": ["panelTab", "look"], "Group colors": ["panelTab", "look"], "Button accents": ["panelTab", "look"],
         "Dock visibility": ["panelTab", "layout"], "Dock icons": ["panelTab", "layout"], "Dock magnification": ["panelTab", "layout"],
-        "Position": ["panelTab", "layout"],
+        "Dock corner radius": ["panelTab", "layout"], "Position": ["panelTab", "layout"],
         "Deskbar": ["panelTab", "layout"], "Deskbar replicants": ["panelTab", "look"],
         "Window tab double-click": ["panelTab", "layout"],
         "Plasma panel": ["panelTab", "layout"], "Application launcher": ["panelTab", "layout"],
         "Task Manager style": ["panelTab", "layout"], "Inline System Tray": ["panelTab", "look"],
         "Peek at Desktop button": ["panelTab", "layout"],
-        "Top bar style": ["panelTab", "look"], "Frosted glass popups": ["panelTab", "look"],
+        "Top bar style": ["panelTab", "look"], "Top bar corner radius": ["panelTab", "look"], "Clock position": ["panelTab", "look"], "Frosted glass popups": ["panelTab", "look"],
         "Compositor effects": ["panelTab", "windows"], "Hyprland effects": ["panelTab", "windows"],
         "Windows & motion": ["panelTab", "windows"], "Panel corners": ["panelTab", "windows"],
         "App window corners": ["panelTab", "windows"], "Between tiled windows": ["panelTab", "windows"],
+        "Terminal opacity": ["panelTab", "windows"], "Terminal blur": ["panelTab", "windows"],
+        "Compositor blur strength": ["panelTab", "windows"],
         "UI font": ["panelTab", "text"], "Font size (pt)": ["panelTab", "text"], "UI metrics": ["panelTab", "text"],
         "Spacing unit": ["panelTab", "text"], "Focus ring width": ["panelTab", "text"],
         "Desktop cards": ["panelTab", "cards"], "Show Today card": ["panelTab", "cards"], "Show agent office": ["panelTab", "cards"], "Show music visualizer": ["panelTab", "cards"]
@@ -83,7 +101,7 @@ ColumnLayout {
     SettingsGroup {
         visible: root.section === "themes" && root.themeTab === "palette"
         title: "Palette"
-        footer: "Applies to the panels, terminals, GTK/Qt apps and Chrome. Day / night switching is on the Schedule tab."
+        footer: "Applies to panels, terminals, GTK/Qt apps and Chrome. Set day and night colors in Schedule. To delete a local palette, switch away from it and remove it from Schedule and Saved looks first."
         SettingsRow {
             stacked: true
             GridLayout {
@@ -96,6 +114,9 @@ ColumnLayout {
                         id: paletteCard
                         required property var modelData
                         readonly property bool active: root.appearance.schedule.palette === modelData.id
+                        readonly property bool confirming: !!root.pendingPalette && root.removingPalette === modelData.id && !active
+                        readonly property bool scheduled: [root.appearance.schedule.light_palette,
+                                                           root.appearance.schedule.dark_palette].includes(modelData.id)
                         readonly property var dots: [
                             modelData.surface || modelData.background,
                             modelData.foreground,
@@ -114,12 +135,25 @@ ColumnLayout {
                         activeFocusOnTab: true
                         enabled: !DesktopData.busy
                         opacity: enabled ? 1 : Shared.DesktopStyle.disabledOpacity
-                        function choose() { root.act(["palette", modelData.id]) }
+                        function choose() {
+                            if (confirming || !enabled) return
+                            root.removingPalette = ""
+                            root.act(["palette", modelData.id])
+                        }
                         Accessible.role: Accessible.Button
-                        Accessible.name: root.title(modelData.id)
+                        Accessible.name: modelData.title || root.title(modelData.id)
                         Accessible.onPressAction: choose()
-                        Keys.onReturnPressed: choose()
-                        Keys.onSpacePressed: choose()
+                        function cancelRemoval() {
+                            root.removingPalette = ""
+                            deleteButton.forceActiveFocus()
+                        }
+                        Keys.onReturnPressed: if (activeFocus) choose()
+                        Keys.onSpacePressed: if (activeFocus) choose()
+                        Keys.onEscapePressed: event => {
+                            event.accepted = confirming
+                            if (confirming) cancelRemoval()
+                        }
+                        MouseArea { id: paletteMouse; enabled: !paletteCard.confirming; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: paletteCard.choose() }
                         Column {
                             id: swatch
                             anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: Shared.DesktopStyle.space3 }
@@ -139,12 +173,13 @@ ColumnLayout {
                                     }
                                 }
                             }
-                            Text { width: parent.width; wrapMode: Text.Wrap; text: root.title(paletteCard.modelData.id); color: paletteCard.modelData.foreground; font.family: Colors.textFont; font.pixelSize: Shared.DesktopStyle.fontSize }
+                            Text { width: parent.width; wrapMode: Text.Wrap; textFormat: Text.PlainText; text: paletteCard.modelData.title || root.title(paletteCard.modelData.id); color: paletteCard.modelData.foreground; font.family: Colors.textFont; font.pixelSize: Shared.DesktopStyle.fontSize }
                             RowLayout {
+                                visible: !paletteCard.confirming
                                 width: parent.width
                                 spacing: Shared.DesktopStyle.space1
                                 Text {
-                                    text: paletteCard.modelData.mode === "light" ? "Light" : "Dark"
+                                    text: (paletteCard.modelData.mode === "light" ? "Light" : "Dark") + (paletteCard.modelData.local ? " · Local" : "")
                                     color: paletteCard.modelData.muted || paletteCard.modelData.foreground
                                     font.family: Colors.textFont
                                     font.pixelSize: Shared.DesktopStyle.px(11)
@@ -158,12 +193,103 @@ ColumnLayout {
                                     font.weight: Font.DemiBold
                                     font.pixelSize: Shared.DesktopStyle.px(11)
                                 }
+                                UiButton {
+                                    id: deleteButton
+                                    visible: !!paletteCard.modelData.local && !paletteCard.active
+                                    text: "Delete"
+                                    size: "small"
+                                    enabled: !ShellPrefs.busy
+                                    Accessible.name: "Delete " + (paletteCard.modelData.title || root.title(paletteCard.modelData.id))
+                                    onClicked: {
+                                        root.removingPalette = paletteCard.modelData.id
+                                        cancelButton.forceActiveFocus()
+                                    }
+                                }
+                            }
+                            ColumnLayout {
+                                visible: paletteCard.confirming
+                                width: parent.width
+                                spacing: Shared.DesktopStyle.space1
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    text: paletteCard.scheduled ? "Choose another palette in Schedule first."
+                                        : "Delete this palette? Undo is cleared if it uses these colors."
+                                    color: paletteCard.modelData.foreground
+                                    font.family: Colors.textFont
+                                    font.pixelSize: Shared.DesktopStyle.textSmall
+                                }
+                                UiButton {
+                                    id: cancelButton
+                                    Layout.fillWidth: true
+                                    text: "Cancel"
+                                    size: "small"
+                                    onClicked: paletteCard.cancelRemoval()
+                                }
+                                UiButton {
+                                    visible: !paletteCard.scheduled
+                                    Layout.fillWidth: true
+                                    text: "Move to Trash"
+                                    size: "small"
+                                    danger: true
+                                    enabled: paletteCard.confirming && !ShellPrefs.busy
+                                    onClicked: {
+                                        root.act(["palette-delete", paletteCard.modelData.id])
+                                        root.removingPalette = ""
+                                    }
+                                }
                             }
                         }
-                        MouseArea { id: paletteMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: paletteCard.choose() }
                     }
                 }
             }
+        }
+    }
+
+    Process {
+        id: chatPaletteCopy
+        property string format: ""
+        command: ["oninix-theme", format, "--copy"]
+        onExited: (code, status) => {
+            if (code !== 0 || status !== 0) root.chatPaletteFeedback = "Could not copy the active palette."
+            else root.chatPaletteFeedback = format === "telegram-palette" ? "Telegram theme path copied." : "Slack colors copied."
+        }
+    }
+
+    SettingsGroup {
+        visible: root.section === "themes" && root.themeTab === "palette"
+        title: "Messaging apps"
+        footer: root.chatPaletteFeedback
+        SettingsRow {
+            title: "Telegram"
+            subtitle: "Set Chat Settings → Auto-night mode to Off. In Settings, type loadcolors, open the copied path, then select Keep Changes."
+            UiButton {
+                text: "Copy Telegram theme path"
+                enabled: !chatPaletteCopy.running && !DesktopData.busy
+                onClicked: root.copyChatPalette("telegram-palette")
+            }
+        }
+        SettingsRow {
+            title: "Slack"
+            subtitle: "Paste these colors in Slack Preferences → Appearance → Custom theme → Import theme. Importing changes your colors for the active Slack workspace on all devices."
+            UiButton {
+                text: "Copy Slack colors"
+                enabled: !chatPaletteCopy.running && !DesktopData.busy
+                onClicked: root.copyChatPalette("slack-colors")
+            }
+        }
+    }
+
+    PaletteStudio {
+        visible: root.section === "themes" && root.themeTab === "palette"
+        wallpaperPath: root.wallpaper.current || root.selectedWallpaper
+        palettes: root.appearance.palettes
+        preferredMode: root.activeVariant
+        actionBusy: DesktopData.busy
+        onUseNearest: themeId => root.act(["palette", themeId])
+        onThemeSaved: (themeId, applyNow) => {
+            DesktopData.readAppearance()
+            if (applyNow) root.act(["palette", themeId])
         }
     }
 
@@ -192,7 +318,7 @@ ColumnLayout {
                 title: modelData === "light" ? "Day palette" : "Night palette"
                 SettingCombo {
                     Layout.preferredWidth: Shared.DesktopStyle.px(220)
-                    model: scheduleChoice.choices.map(p => root.title(p.id))
+                    model: scheduleChoice.choices.map(p => p.title ? p.title + " · Local" : root.title(p.id))
                     currentIndex: scheduleChoice.choices.findIndex(p => p.id === root.appearance.schedule[scheduleChoice.modelData + "_palette"])
                     enabled: !DesktopData.busy
                     Accessible.name: scheduleChoice.title
@@ -575,6 +701,41 @@ ColumnLayout {
                     enabled: !DesktopData.busy
                     onChosen: id => root.act(["desktop", setting.modelData.key, id])
                 }
+            }
+        }
+    }
+
+    SettingsGroup {
+        visible: root.section === "panels" && root.panelTab === "windows"
+        title: "Terminal"
+        footer: "Terminal opacity applies live to kitty windows launched with dynamic opacity enabled (restart older kitty windows once). Terminal blur = Off removes blur only behind terminals. Compositor blur strength tunes Hyprland blur across windows and panels (overrides Omarchy Soft/Frosted radius when not Default; Haiku and Glass blur = Off stay crisp; on laptop battery, check Power -> Turn off blur on battery)."
+        SettingsRow {
+            title: "Terminal opacity"
+            SettingSlider {
+                Layout.preferredWidth: root.sliderWidth; from: 50; to: 100; stepSize: 5
+                value: Number(root.desktop.terminal_opacity || 85)
+                format: v => Math.round(v) + "%"
+                enabled: !DesktopData.busy
+                onCommitted: v => root.act(["desktop", "terminal_opacity", String(Math.round(v / 5) * 5)])
+            }
+        }
+        SettingsRow {
+            title: "Terminal blur"
+            subtitle: "Disable blur only behind terminals while keeping panel blur intact"
+            UiSwitch {
+                name: "Terminal blur"
+                checked: root.desktop.terminal_blur !== "off"
+                enabled: !DesktopData.busy
+                onToggled: on => root.act(["desktop", "terminal_blur", on ? "on" : "off"])
+            }
+        }
+        SettingsRow {
+            title: "Compositor blur strength"
+            Segmented {
+                model: [{id: "default", title: "Default"}, {id: "soft", title: "Soft"}, {id: "glass", title: "Glass"}, {id: "strong", title: "Strong"}]
+                current: root.desktop.blur_strength || "default"
+                enabled: !DesktopData.busy
+                onChosen: id => root.act(["desktop", "blur_strength", id])
             }
         }
     }

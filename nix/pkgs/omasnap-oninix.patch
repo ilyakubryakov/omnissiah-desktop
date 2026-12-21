@@ -1,0 +1,182 @@
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -281,4 +281,6 @@
+   }
+   const bool editingImage = clipboardInput || !filePath.isEmpty();
++  if (editingImage)
++    qunsetenv("ONINIX_SHOT_BACKDROP");
+   if (editingImage && quickOutputMode != QuickOutputMode::None) {
+     qCritical()
+--- a/src/recent-snaps.cpp
++++ b/src/recent-snaps.cpp
+@@ -76,8 +76,8 @@
+   if (root.isEmpty()) {
+     const QString state =
+-        QStandardPaths::writableLocation(QStandardPaths::StateLocation);
++        QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+     if (state.isEmpty())
+       return {};
+-    root = QDir(state).filePath(QStringLiteral("recent"));
++    root = QDir(state).filePath(QStringLiteral("oninix-omasnap-recent"));
+   }
+   // Working documents hold whole-monitor pixels, so the shelf is as private
+--- a/src/capture.hpp
++++ b/src/capture.hpp
+@@ -322,4 +322,5 @@
+ [[nodiscard]] bool copyPngFileToClipboard(const QString &path, QString &error);
+ [[nodiscard]] bool copyImageToClipboard(const QImage &image, QString &error);
++void oninixShelf(const QString &path);
+ [[nodiscard]] bool quickOutput(QImage image, QuickOutputMode mode,
+                                QString &error, const QSize &logicalSize = {});
+--- a/src/capture.cpp
++++ b/src/capture.cpp
+@@ -1779,4 +1779,19 @@
+ }
+
++void oninixShelf(const QString &path) {
++  if (!qEnvironmentVariable("ONINIX_SHELF_OUTPUT").isEmpty() ||
++      qEnvironmentVariableIntValue("ONINIX_CLIP_EDIT") == 1)
++    return;
++  QProcess shelf;
++  shelf.setProgram(QStringLiteral("oninix-shelf"));
++  shelf.setArguments({QStringLiteral("add"), QStringLiteral("--quiet"),
++                      QStringLiteral("--origin"), QStringLiteral("screenshot"),
++                      QStringLiteral("--data"), QStringLiteral("image/png")});
++  shelf.setStandardInputFile(path);
++  shelf.setStandardOutputFile(QProcess::nullDevice());
++  if (!shelf.startDetached())
++    qWarning("Could not send screenshot to the shelf");
++}
++
+ bool quickOutput(QImage image, QuickOutputMode mode, QString &error,
+                  const QSize &logicalSize) {
+@@ -1793,15 +1810,9 @@
+   if (!recordRecentSnap(image, log, image, recentError))
+     qWarning().noquote() << recentError;
+-  if (mode == QuickOutputMode::Copy) {
+-    if (!copyImageToClipboard(image, error))
+-      return false;
+-    sendCaptureNotification(QStringLiteral("Screenshot copied to clipboard"));
+-    return true;
+-  }
+   const QString path = temporarySnapshotPath();
+   if (path.isEmpty() || !saveTemporarySnapshot(image, path, error))
+     return false;
+
+-  if (mode == QuickOutputMode::Both) {
++  if (mode == QuickOutputMode::Both || mode == QuickOutputMode::Copy) {
+     if (!copyPngFileToClipboard(path, error)) {
+       QFile::remove(path);
+@@ -1809,7 +1820,14 @@
+     }
+   }
++  if (mode == QuickOutputMode::Copy) {
++    oninixShelf(path);
++    QFile::remove(path);
++    sendCaptureNotification(QStringLiteral("Screenshot copied to clipboard"));
++    return true;
++  }
+   const QString saved = moveSnapshotToScreenshots(path, error);
+   if (saved.isEmpty())
+     return false;
++  oninixShelf(saved);
+   sendCaptureNotification(mode == QuickOutputMode::Save
+                               ? QStringLiteral("Screenshot saved")
+@@ -2081,4 +2099,6 @@
+   }
+   const QString program = QCoreApplication::applicationFilePath();
++  if (copy)
++    oninixShelf(path);
+   const QStringList arguments{lifetime == PinLifetime::Timed
+                                   ? QStringLiteral("--preview") : QStringLiteral("--pin"), path};
+--- a/src/editor.cpp
++++ b/src/editor.cpp
+@@ -850,5 +850,6 @@
+     // undoable operation. Arbitrary custom images load on the worker pool;
+     // built-in styles are available immediately.
+-    const BackgroundStyle defaultStyle = backgroundConfig_.defaultStyle;
++    const BackgroundStyle defaultStyle = qEnvironmentVariableIntValue("ONINIX_SHOT_BACKDROP") == 1
++        ? BackgroundStyle::Aurora : backgroundConfig_.defaultStyle;
+     if (defaultStyle == BackgroundStyle::Custom) {
+       configuredCustomDefaultPending_ =
+@@ -4238,4 +4239,21 @@
+                                        background, imageShadow,
+                                        canvasBoundary, backdrop);
++    const QString shelfTarget = qEnvironmentVariable("ONINIX_SHELF_OUTPUT");
++    if (!shelfTarget.isEmpty()) {
++      pendingClipboardCopy.waitForFinished();
++      if (qEnvironmentVariableIntValue("ONINIX_SHELF_PRIVATE") == 1)
++        result.mode = OutputMode::Save;
++      if (savePngFile(image, shelfTarget, result.error) && result.mode != OutputMode::Save) {
++        QString clipboardError;
++        if (!copyImageToClipboard(image, clipboardError)) {
++          result.mode = OutputMode::Save;
++          qWarning("Edited image saved to the shelf, clipboard unavailable");
++        }
++      }
++      if (result.error.isEmpty())
++        cleanWorkingDocument();
++      completion.addResult(result);
++      return;
++    }
+     const auto retainAfterOutput = qScopeGuard([&] {
+       startupTimingMark("capture output ready");
+@@ -4255,5 +4275,7 @@
+     });
+     const bool autosave = mode == OutputMode::CopyAndPreview &&
+-                          loadOutputConfig(defaultConfigPath()).autosave;
++        (qEnvironmentVariableIsSet("ONINIX_SHOT_SAVE")
++             ? qEnvironmentVariableIntValue("ONINIX_SHOT_SAVE") == 1
++             : loadOutputConfig(defaultConfigPath()).autosave);
+     if (mode == OutputMode::CopyAndPreview && !autosave) {
+       pendingClipboardCopy.waitForFinished();
+@@ -4287,4 +4309,5 @@
+         return;
+       }
++      oninixShelf(result.saved);
+       // Under --notify, the toast is the completion UI for every saved
+       // capture; otherwise a fresh or edited capture keeps its timed preview.
+@@ -4311,4 +4334,5 @@
+       }
+     } else {
++      oninixShelf(exportPath);
+       QFile::remove(exportPath);
+     }
+--- a/src/editor-save-as.cpp
++++ b/src/editor-save-as.cpp
+@@ -67,4 +67,9 @@
+       phase_ != Phase::Edit || selection_.isEmpty())
+     return;
++
++  if (!qEnvironmentVariable("ONINIX_SHELF_OUTPUT").isEmpty()) {
++    finish(OutputMode::Save);
++    return;
++  }
+   busy_ = true;
+   saveAsActive_ = true;
+@@ -204,4 +209,5 @@
+     const bool saved = savePngFile(image, path, error);
+     if (saved) {
++      oninixShelf(path);
+       // Without --notify, the saved file keeps its timed preview.
+       bool announced = true;
+--- a/src/surface-capture.cpp
++++ b/src/surface-capture.cpp
+@@ -511,8 +511,8 @@
+  *  stitched, and a painted cursor would become a moving artefact. */
+ static bool openCaptureSession(CaptureState &state, QString &error,
+-                               const QString &stoppedError) {
++                               const QString &stoppedError, bool pointer = false) {
+   StartupTimingScope timing("open capture session + constraints");
+   state.session = ext_image_copy_capture_manager_v1_create_session(
+-      state.captureManager, state.source, 0);
++      state.captureManager, state.source, pointer ? EXT_IMAGE_COPY_CAPTURE_MANAGER_V1_OPTIONS_PAINT_CURSORS : 0);
+   ext_image_copy_capture_session_v1_add_listener(state.session,
+                                                  &kSessionListener, &state);
+@@ -531,5 +531,5 @@
+                           const QString &decodeError,
+                           const QString &transformError) {
+-  if (!openCaptureSession(state, error, stoppedError))
++  if (!openCaptureSession(state, error, stoppedError, qEnvironmentVariableIntValue("ONINIX_SHOT_POINTER") == 1))
+     return false;
+   if (!captureFrame(state, error, 2000)) {

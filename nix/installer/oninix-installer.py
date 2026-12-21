@@ -849,9 +849,8 @@ def strip_swap(hardware):
 def settings(answers, plan=None):
     features = '\n'.join(f'      {key} = {"true" if key in answers["features"] else "false"};' for key, _ in FEATURES)
     boot = ''
-    header = ''
+    header = '{ config, lib, ... }:\n'
     if plan:
-        header = '{ lib, ... }:\n'
         mount = plan['boot']['efi_mount']
         boot = f'''
   boot.loader.grub.mirroredBoots = lib.mkForce [
@@ -882,6 +881,7 @@ def settings(answers, plan=None):
     agents.instructions.enable = {"true" if "ai" in answers["features"] else "false"};
   }};
 
+  environment.etc."oninix/welcome".text = config.oninix.user.name;
   networking.hostName = {nix_string(answers["hostname"])};
   time.timeZone = {nix_string(answers["timezone"])};
   services.xserver.xkb.layout = {nix_string(answers["layout"])};
@@ -2008,7 +2008,7 @@ def run_bootloader(sess):
 
 def retry_message(sess):
     return (f'The system is installed and the disk is formatted. Only the boot loader step failed. Nothing was '
-            f'torn down: the target stays mounted at {sess.target}. Retry the boot loader, or unmount it and later run '
+            f'torn down: the target stays mounted at {sess.target}. For a later repair, unmount the target and run '
             f'`oninix-installer --repair-boot {sess.root_uuid}` (for an encrypted install unlock the volume manually '
             'first and give the UUID of the btrfs inside). No reformatting is needed.')
 
@@ -2079,7 +2079,10 @@ def make_target():
 def work_directory():
     return tempfile.TemporaryDirectory(dir='/run', prefix='oninix-install-')
 
-def execute(plan, answers, retry_network=True):
+class PreflightExit(SystemExit):
+    pass
+
+def before_install(plan, answers, retry_network):
     if not plan['root_confirmed']:
         raise SystemExit('Formatting was not confirmed. Nothing was changed.')
     wait_for_network(retry_network)
@@ -2095,6 +2098,12 @@ def execute(plan, answers, retry_network=True):
     if editors:
         raise SystemExit('A partition editor is still running (' + ', '.join(editors) + '). Close it first. '
                          'Nothing was changed.')
+
+def execute(plan, answers, retry_network=True):
+    try:
+        before_install(plan, answers, retry_network)
+    except SystemExit as error:
+        raise PreflightExit(error.code) from error
     def guard(skip):
         try:
             inventory = read_inventory()
@@ -2102,7 +2111,7 @@ def execute(plan, answers, retry_network=True):
             if build_plan(answers, inventory)['digest'] != plan['digest']:
                 raise PlanError('The plan no longer holds on the current disks, so nothing was written.')
         except PlanError as error:
-            raise SystemExit(str(error))
+            raise PreflightExit(str(error)) from error
     sess = Session(make_target(), plan['encrypt'])
     keep = False
     try:
@@ -2118,6 +2127,8 @@ def execute(plan, answers, retry_network=True):
         if sess.destructive and not isinstance(error, KeyboardInterrupt):
             raise DestructiveStageFailed(f'The disk was already changed: {error} (stopped while {sess.stage}). '
                                          f'{state_description(sess)}')
+        if not sess.destructive and isinstance(error, PlanError):
+            raise PreflightExit(str(error)) from error
         print('Installation stopped after disk changes may have started.', file=sys.stderr)
         raise
     finally:
@@ -2383,11 +2394,11 @@ def backend_plan(path):
         emit_json({'error': str(error)}, 2)
     emit_json(plan)
 
-def backend_apply(path, digest):
+def backend_apply(path, digest, supplied=None):
     try:
         if not re.fullmatch(r'[0-9a-f]{64}', digest or ''):
             raise PlanError('--plan-digest must be the 64-hex Plan ID printed by --plan.')
-        answers = load_answers(path, secrets_wanted=False)
+        answers = supplied if supplied is not None else load_answers(path, secrets_wanted=False)
         inventory = read_inventory()
         if not inventory['uefi']:
             raise PlanError('OniNix needs a UEFI boot.')
@@ -2401,15 +2412,21 @@ def backend_apply(path, digest):
             wait_for_network(False)
         except SystemExit as error:
             raise PlanError(str(error.code))
-        load_secrets(answers)
+        if supplied is None:
+            load_secrets(answers)
     except PlanError as error:
-        print(f'result: error {error}', flush=True)
+        if supplied is not None:
+            print('oninix: ' + json.dumps({'error': str(error), 'preflight': True}), flush=True)
+        else:
+            print(f'result: error {error}', flush=True)
         raise SystemExit(2)
     progress('Plan accepted: ' + '; '.join(action['text'] for action in plan['actions']))
     try:
         execute(plan, answers, retry_network=False)
     except SystemExit as error:
-        if error.code not in (None, 0):
+        if supplied is not None and isinstance(error, PreflightExit):
+            print('oninix: ' + json.dumps({'error': str(error), 'preflight': True}), flush=True)
+        elif error.code not in (None, 0):
             print(f'result: error {error.code}', flush=True)
         raise
     except BootloaderFailed as error:
@@ -2429,6 +2446,84 @@ def backend_apply(path, digest):
         raise SystemExit(1)
     print('result: ok', flush=True)
 
+def gui_inventory(inv):
+    if not inv['uefi']:
+        raise PlanError('Restart the live image in UEFI mode.')
+    if inv.get('live_state') == 'boot_unresolved':
+        raise PlanError('Cannot identify the boot disk. Restart using Copy to RAM.')
+    try:
+        wired = bool(static_wired_profiles())
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        wired = False
+    def exclusions(whole):
+        return [f"{d['path']} ({d['model']}): " + ', '.join(problems)
+                for d in inv['disks'] if not d['live']
+                and (problems := disk_problems(d, whole=whole, inventory=inv))]
+    def candidate(disk, part=None):
+        target = part or disk
+        return {'path': target['path'], 'disk': disk['path'], 'serial': disk['serial'],
+                'label': choice_label(disk, part) if part else target_description(disk)}
+    return {
+        'whole': [candidate(d) for d in inv['disks'] if eligible_disk(d, inv)],
+        'roots': [candidate(d, p) for d, p in root_candidates(inv)],
+        'efi': [candidate(d, p) for d, p in esp_candidates(inv)],
+        'excluded': exclusions(True), 'prepared_excluded': exclusions(False), 'uncertain': inv['live_uncertain'],
+        'gpu': inv['gpu'], 'gpus': GPUS, 'laptop': inv['laptop'], 'layouts': LAYOUTS,
+        'zones': sorted(known_timezones() | {'UTC'}), 'features': FEATURES,
+        'wired': wired,
+    }
+
+def gui_answers(payload, applying):
+    allowed = ANSWER_KEYS - {'password_file', 'luks_file', 'virt'}
+    if not isinstance(payload, dict) or set(payload) - allowed:
+        raise PlanError('Invalid installer form.')
+    answers = dict(payload, virt=detect_virt(), wired_profiles=[])
+    validate_answers(answers)
+    if answers.get('keep_static_ethernet'):
+        answers['wired_profiles'] = static_wired_profiles()
+    if applying and answers.get('mode') == 'prepared' and not answers.get('confirm_format_root'):
+        raise PlanError('Confirm formatting the root partition.')
+    return answers
+
+def gui_request(action, request):
+    if action == 'inventory':
+        return gui_inventory(full_inventory())
+    applying = action == 'apply'
+    answers = gui_answers(request['answers'], applying)
+    if not applying:
+        inventory = read_inventory()
+        if not inventory['uefi']:
+            raise PlanError('OniNix needs a UEFI boot.')
+        plan = build_plan(answers, inventory)
+        lines = []
+        for step in plan['actions']:
+            lines.append(step['text'])
+            lines.extend('    ' + item for item in step.get('destroys', []))
+        lines.extend(item['text'] for item in plan['untouched'])
+        lines.extend(plan['warnings'] + plan['notes'])
+        return {'digest': plan['digest'], 'description': plan['description'], 'lines': lines}
+    digest = request['digest']
+    if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
+        raise PlanError('Review the plan again.')
+    for field in (['password', 'luks'] if answers['encrypt'] else ['password']):
+        value = request.get(field)
+        validate_secret(value, 'Password' if field == 'password' else 'Disk passphrase')
+        answers[field] = value
+    backend_apply(None, digest, supplied=answers)
+    return {'installed': True}
+
+def gui_main(action):
+    try:
+        request = json.loads(sys.stdin.buffer.read(65537))
+        if not isinstance(request, dict):
+            raise PlanError('Invalid installer request.')
+        result = gui_request(action, request)
+    except (ValueError, KeyError, TypeError, UnicodeError):
+        result = {'error': 'Invalid installer request. Check the fields and try again.'}
+    except (PlanError, OSError, subprocess.CalledProcessError) as error:
+        result = {'error': str(error), 'preflight': True}
+    print('oninix: ' + json.dumps(result), flush=True)
+
 USAGE = ('Usage: oninix-installer [--inventory | --plan ANSWERS.json | '
          '--apply ANSWERS.json --plan-digest PLAN_ID | --repair-boot ROOT_UUID]')
 
@@ -2444,14 +2539,20 @@ def main():
         raise SystemExit('Run the packaged oninix-installer to install OniNix.')
     apply = len(args) == 4 and args[0] == '--apply' and args[2] == '--plan-digest'
     repair = len(args) == 2 and args[0] == '--repair-boot'
-    if args and not apply and not repair:
+    gui = len(args) == 2 and args[0] == '--gui' and args[1] in ('inventory', 'plan', 'apply')
+    if args and not apply and not repair and not gui:
         raise SystemExit(USAGE)
     with open('/run/oninix-installer.lock', 'a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            if gui:
+                print('oninix: ' + json.dumps({'error': 'An OniNix installer is already running.', 'preflight': True}), flush=True)
+                return
             raise SystemExit('An OniNix installer is already running.')
-        if apply:
+        if gui:
+            gui_main(args[1])
+        elif apply:
             backend_apply(args[1], args[3])
         elif repair:
             repair_boot(args[1])

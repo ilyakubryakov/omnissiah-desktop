@@ -17,18 +17,39 @@ import sys
 import oninix_hypr
 import oninix_shell as shell
 
-STATE_HOME = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state')))
+STATE_HOME = Path(os.environ.get('XDG_STATE_HOME') or str(Path.home() / '.local/state'))
 ONINIX_STATE = STATE_HOME / 'oninix'
 LAPTOP = os.environ.get('ONINIX_LAPTOP') == '1'
 TIMEZONE_SERVICE = 'automatic-timezoned.service'
 USER_AUTOSTART = Path.home() / '.config/autostart'
-INPUT_DEFAULTS = {'layouts': 'us,ru', 'repeat_rate': '25', 'repeat_delay': '600', 'mouse_speed': '0',
-                  'mouse_natural': 'no', 'scroll': '0.7', 'natural': 'yes', 'tap': 'yes'}
-INPUT_VALUES = {'layouts': r'[a-z]{2,3}(,[a-z]{2,3}){0,3}', 'repeat_rate': r'[1-7]\d|80', 'repeat_delay': r'[1-9]\d{2}|1000',
-                'mouse_speed': r'-?(0(\.\d{1,2})?|1(\.0{1,2})?)', 'mouse_natural': 'yes|no',
-                'scroll': r'(0\.(\d[1-9]|[1-9]\d?)|1(\.\d{1,2})?|2(\.0{1,2})?)',
-                'natural': 'yes|no', 'tap': 'yes|no'}
-IDLE_DEFAULTS = {'lock': 5, 'screen': 6, 'suspend': 0} if LAPTOP else {'lock': 20, 'screen': 0, 'suspend': 0}
+INPUT_DEFAULTS = {
+    'layouts': 'us,ru', 'repeat_rate': '25', 'repeat_delay': '600',
+    'mouse_speed': '0', 'mouse_natural': 'no',
+    'touchpad_speed': '-0.15', 'touchpad_accel': 'adaptive',
+    'scroll': '0.85', 'natural': 'yes', 'tap': 'yes',
+    'tap_drag': 'yes', 'disable_while_typing': 'yes', 'clickfinger': 'yes',
+    'gesture_horizontal': 'workspace', 'gesture_up': 'expose', 'gesture_down': 'launchpad',
+    'swipe_distance': '240', 'swipe_cancel': '0.25',
+    'swipe_invert': 'yes', 'swipe_create_new': 'yes',
+}
+INPUT_VALUES = {
+    'layouts': r'[a-z]{2,3}(,[a-z]{2,3}){0,3}', 'repeat_rate': r'[1-7]\d|80', 'repeat_delay': r'[1-9]\d{2}|1000',
+    'mouse_speed': r'-?(0(\.\d{1,2})?|1(\.0{1,2})?)', 'mouse_natural': 'yes|no',
+    'touchpad_speed': r'-?(0(\.\d{1,2})?|1(\.0{1,2})?)', 'touchpad_accel': 'adaptive|flat',
+    'scroll': r'(0\.(\d[1-9]|[1-9]\d?)|1(\.\d{1,2})?|2(\.0{1,2})?)',
+    'natural': 'yes|no', 'tap': 'yes|no',
+    'tap_drag': 'yes|no', 'disable_while_typing': 'yes|no', 'clickfinger': 'yes|no',
+    'gesture_horizontal': 'workspace|off',
+    'gesture_up': 'expose|launchpad|launcher|off',
+    'gesture_down': 'expose|launchpad|launcher|off',
+    'swipe_distance': r'1[2-9]\d|[2-4]\d{2}|500',
+    'swipe_cancel': r'0\.(1\d?|2\d?|3\d?|4\d?|50?)',
+    'swipe_invert': 'yes|no', 'swipe_create_new': 'yes|no',
+}
+IDLE_DEFAULTS = (
+    {'lock': 5, 'screen': 6, 'suspend': 0, 'battery_screen': 3, 'battery_suspend': 15}
+    if LAPTOP else {'lock': 20, 'screen': 0, 'suspend': 0}
+)
 DEFAULT_APPS = [
     ('browser', 'Web browser', ['x-scheme-handler/http', 'x-scheme-handler/https', 'text/html']),
     ('mail', 'Email', ['x-scheme-handler/mailto']),
@@ -177,6 +198,13 @@ def battery_health():
         return {'cycles': read('cycle_count'), 'health': round(full * 100 / design) if full and design else None,
                 'limit': read('charge_control_end_threshold')}
     return None
+
+def battery_policy():
+    if not LAPTOP:
+        return None
+    import oninix_power as sp
+    paths = sp.Paths(state=STATE_HOME)
+    return {**sp.policy_prefs(paths), 'sleep': sp.sleep_report(paths)['summary']}
 
 def printers():
     if not shutil.which('lpstat'):
@@ -332,6 +360,20 @@ def capture_set(key, value):
     if key in {'key', 'key_save'}:
         run(['hyprctl', 'reload'])
 
+def _workspace_key(ws):
+    if not isinstance(ws, dict):
+        return None
+    ws_id = ws.get('id')
+    if isinstance(ws_id, int) and not isinstance(ws_id, bool) and ws_id != 0:
+        return ('id', ws_id)
+    addr = ws.get('address')
+    if isinstance(addr, str) and addr:
+        return ('address', addr)
+    name = ws.get('name')
+    if isinstance(name, str) and name:
+        return ('name', name)
+    return None
+
 def idle_inhibitors_status():
     items, seen, failed = [], set(), []
     try:
@@ -357,11 +399,31 @@ def idle_inhibitors_status():
     except (subprocess.SubprocessError, ValueError, OSError):
         failed.append('systemd-inhibit')
     try:
+        monitors = json.loads(run(oninix_hypr.argv('monitors', '-j'), timeout=4))
         clients = json.loads(run(oninix_hypr.argv('clients', '-j'), timeout=4))
-        if not isinstance(clients, list):
-            raise ValueError('Invalid client list')
+        if not isinstance(clients, list) or not isinstance(monitors, list):
+            raise ValueError('Invalid monitor or client list')
+        visible = set()
+        for mon in monitors:
+            if not isinstance(mon, dict) or mon.get('disabled'):
+                continue
+            for field in ('activeWorkspace', 'specialWorkspace'):
+                key = _workspace_key(mon.get(field))
+                if key is not None:
+                    visible.add(key)
+
+
         for client in clients:
-            if not isinstance(client, dict) or client.get('inhibitingIdle') is not True:
+            if not isinstance(client, dict):
+                continue
+            if not client.get('mapped', True) or client.get('hidden', False):
+                continue
+            fs = client.get('fullscreen')
+            fullscreen = fs is True or (isinstance(fs, int) and fs & 2)
+            if not (fullscreen or client.get('inhibitingIdle')):
+                continue
+            key = _workspace_key(client.get('workspace'))
+            if key is None or key not in visible:
                 continue
             who = str(client.get('class') or client.get('title') or 'Window')[:80]
             title = str(client.get('title') or '')[:120]
@@ -385,10 +447,12 @@ def settings():
     sections = {
         'input': lambda: {**INPUT_DEFAULTS, **{k: v for k, v in read_conf('input').items()
                                                if k in INPUT_VALUES and re.fullmatch(INPUT_VALUES[k], v)}},
-        'touchpad': lambda: any('touchpad' in m['name'] for m in json.loads(run(['hyprctl', 'devices', '-j']))['mice']),
+        'touchpad': lambda: any('touchpad' in m['name'].lower() or 'trackpad' in m['name'].lower()
+                                for m in json.loads(run(oninix_hypr.argv('devices', '-j')))['mice']),
         'idle': lambda: {**IDLE_DEFAULTS, **{k: int(v) for k, v in read_conf('idle').items()
                                              if k in IDLE_DEFAULTS and v.isdigit()}},
         'battery': battery_health,
+        'batteryPolicy': battery_policy,
         'printers': printers,
         'scanners': scanners,
         'timezone': timezone,
@@ -437,19 +501,78 @@ def restart_idle():
     unit = 'oninix-idle.service' if os.environ.get('ONINIX_LAYER') == '1' else 'hypridle.service'
     run(['systemctl', '--user', 'restart', unit])
 
-def set_input(key, value):
-    paths = {'layouts': 'kb_layout', 'repeat_rate': 'repeat_rate', 'repeat_delay': 'repeat_delay',
-             'mouse_speed': 'sensitivity', 'mouse_natural': 'natural_scroll', 'scroll': 'touchpad.scroll_factor',
-             'natural': 'touchpad.natural_scroll', 'tap': 'touchpad.tap_to_click'}
-    def expression(v):
-        val = json.dumps(v) if key == 'layouts' else ('true' if v == 'yes' else 'false') if key in {
-            'mouse_natural', 'natural', 'tap'} else str(round(float(v))) if key in {
-            'repeat_rate', 'repeat_delay'} else str(float(v))
-        parts = paths[key].split('.')
+def input_eval_expression(key, value, merged):
+    input_paths = {
+        'layouts': 'kb_layout', 'repeat_rate': 'repeat_rate', 'repeat_delay': 'repeat_delay',
+        'mouse_speed': 'sensitivity', 'mouse_natural': 'natural_scroll',
+        'scroll': 'touchpad.scroll_factor', 'natural': 'touchpad.natural_scroll',
+        'tap': 'touchpad.tap_to_click', 'tap_drag': 'touchpad.tap_and_drag',
+        'disable_while_typing': 'touchpad.disable_while_typing',
+        'clickfinger': 'touchpad.clickfinger_behavior',
+    }
+    gesture_paths = {
+        'swipe_distance': 'workspace_swipe_distance',
+        'swipe_cancel': 'workspace_swipe_cancel_ratio',
+        'swipe_invert': 'workspace_swipe_invert',
+        'swipe_create_new': 'workspace_swipe_create_new',
+    }
+    if key in input_paths:
+        val = json.dumps(value) if key == 'layouts' else ('true' if value == 'yes' else 'false') if key in {
+            'mouse_natural', 'natural', 'tap', 'tap_drag', 'disable_while_typing', 'clickfinger'
+        } else str(round(float(value))) if key in {'repeat_rate', 'repeat_delay'} else str(float(value))
+        parts = input_paths[key].split('.')
         body = parts[-1] + ' = ' + val
         if len(parts) == 2:
             body = parts[0] + ' = {' + body + '}'
         return 'hl.config({ input = {' + body + '} })'
+    if key in gesture_paths:
+        val = ('true' if value == 'yes' else 'false') if key in {'swipe_invert', 'swipe_create_new'} else (
+            str(round(float(value))) if key == 'swipe_distance' else str(float(value))
+        )
+        return 'hl.config({ gestures = {' + gesture_paths[key] + ' = ' + val + '} })'
+    if key in {'touchpad_speed', 'touchpad_accel'}:
+        speed = float(merged.get('touchpad_speed', INPUT_DEFAULTS['touchpad_speed']))
+        accel = merged.get('touchpad_accel', INPUT_DEFAULTS['touchpad_accel'])
+        return (
+            f'if _G.oninix_apply_touchpad then _G.oninix_apply_touchpad({speed}, {json.dumps(accel)}) '
+            'else for _, d in ipairs(hl.get_devices()) do '
+            'local n = (d.name or ""):lower(); '
+            'if d.type == "pointer" and (n:find("touchpad", 1, true) or n:find("trackpad", 1, true)) then '
+            f'hl.device({{ name = d.name, sensitivity = {speed}, accel_profile = {json.dumps(accel)} }}) '
+            'end end end'
+        )
+    if key == 'gesture_horizontal':
+        fallback = (
+            'pcall(hl.gesture, { fingers = 3, direction = "horizontal", action = "unset" }); '
+            + ('hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })' if value == 'workspace' else '')
+        )
+        return (
+            f'if _G.oninix_apply_gesture then _G.oninix_apply_gesture("horizontal", {json.dumps(value)}) '
+            f'else {fallback} end'
+        )
+    if key in {'gesture_up', 'gesture_down'}:
+        direction = 'up' if key == 'gesture_up' else 'down'
+        if value == 'off':
+            return (
+                f'if _G.oninix_apply_gesture then _G.oninix_apply_gesture({json.dumps(direction)}, "off") '
+                f'else pcall(hl.gesture, {{ fingers = 3, direction = {json.dumps(direction)}, action = "unset" }}) end'
+            )
+        lua_cmd = (
+            '"oninix-shell ipc call expose gestureUp"'
+            if value == 'expose' else
+            '"oninix-shell ipc call expose gestureDown"'
+            if value == 'launchpad' else
+            '"oninix-launcher"'
+        )
+        return (
+            f'if _G.oninix_apply_gesture then _G.oninix_apply_gesture({json.dumps(direction)}, {json.dumps(value)}) '
+            f'else pcall(hl.gesture, {{ fingers = 3, direction = {json.dumps(direction)}, action = "unset" }}); '
+            f'hl.gesture({{ fingers = 3, direction = {json.dumps(direction)}, '
+            f'action = function() hl.exec_cmd({lua_cmd}) end }}) end'
+        )
+    raise ValueError('Unsupported input key')
+
+def set_input(key, value):
     ONINIX_STATE.mkdir(parents=True, exist_ok=True)
     with (ONINIX_STATE / 'input.lock').open('w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -457,13 +580,16 @@ def set_input(key, value):
         previous = old.get(key, INPUT_DEFAULTS[key])
         if previous == value:
             return
-        result = run(['hyprctl', 'eval', expression(value)]).decode().strip()
+        updated = {**old, key: value}
+        merged_new = {**INPUT_DEFAULTS, **updated}
+        merged_old = {**INPUT_DEFAULTS, **old, key: previous}
+        result = run(oninix_hypr.argv('eval', input_eval_expression(key, value, merged_new))).decode().strip()
         if result != 'ok':
             raise RuntimeError('Hyprland could not apply the input setting')
         try:
-            write_conf('input', {**old, key: value})
+            write_conf('input', updated)
         except Exception:
-            run(['hyprctl', 'eval', expression(previous)])
+            run(oninix_hypr.argv('eval', input_eval_expression(key, previous, merged_old)))
             raise
 
 def settings_action(command, args):

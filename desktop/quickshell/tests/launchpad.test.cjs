@@ -156,3 +156,53 @@ assert.match(launchpad, /if \(!key \|\| t\.where === "cancel"/);
 const dim = Number(launchpad.match(/color: Colors\.shadow\s+opacity: ([\d.]+)/)[1]);
 assert.ok(dim > 0 && dim < 0.6);
 console.log('Launchpad: card size, centred resize, columns, icon tint ramps and shared constants passed');
+
+{
+    const index = pad.applicationIndex({
+        one: { id: 'dev.code', name: 'Visual Studio Code', categories: ['Development'], keywords: ['Редактор'] },
+        two: { id: 'code', name: 'Editor' },
+        three: { id: 'code-insiders', name: 'Code Preview' },
+        four: { id: 'kit', name: 'Kit' },
+        five: { id: 'km', name: 'Kit Maker' },
+        six: { id: 'duplicate', name: 'Editor' }
+    });
+    for (const q of ['vsc', 'Редактор studio', 'development VISUAL', 'visual development', 'dev.code'])
+        assert.deepEqual(plain(pad.search(index, q)), ['app:dev.code'], q);
+    assert.deepEqual(plain(pad.search(index, 'kit')), ['app:kit', 'app:km']);
+    assert.deepEqual(plain(pad.search(index, 'editor')), ['app:code', 'app:duplicate']);
+    assert.deepEqual(plain(pad.search(index, 'code')), ['app:code', 'app:code-insiders', 'app:dev.code']);
+    assert.deepEqual(plain(pad.search(index, '  ')), []);
+    assert.deepEqual(plain(pad.search(index, 'studio nonexistent')), []);
+    const input = load('PanelInput.js');
+    assert.deepEqual(plain(input.wheel(80, 40)), { step: 1, remainder: 0 });
+    assert.deepEqual(plain(input.wheel(80, -40)), { step: 0, remainder: -40 });
+    assert.deepEqual(plain(input.wheel(0, -480)), { step: -1, remainder: 0 });
+    let r = 0;
+    assert.deepEqual([40, 40, 40].map(v => { const m = input.wheel(r, v); r = m.remainder; return m.step }), [0, 0, 1]);
+    const desks = [-3, 1, 4, 10, 11, 12].map(id => ({id}));
+    assert.equal(input.adjacent(desks, 1, -1), null);
+    assert.equal(input.adjacent(desks, 4, 1), 10);
+    assert.equal(input.adjacent(desks, 10, 1), null);
+    assert.equal(input.adjacent(desks, 11, -1), null);
+    assert.equal(input.adjacent(desks, 1, 0), null);
+    assert.equal(input.nextEnabled([], -1, 1), -1);
+    assert.equal(input.nextEnabled([{enabled:false}, null], 0, -1), -1);
+    assert.equal(input.nextEnabled([{enabled:false}, {}, null, {}], 1, -1), 3);
+    assert.equal(input.nextEnabled([{enabled:false}, {}, null, {}], 3, 1), 1);
+    assert.deepEqual(plain(input.currentFirst(desks, 4, 'test')).map(row => row.id), [4, -3, 1, 10, 11, 12]);
+    assert.equal(input.typingKeyboard('bluetooth-headset-consumer-control'), false);
+    assert.equal(input.typingKeyboard('at-translated-set-2-keyboard'), true);
+    const calls = [];
+    const player = { canGoPrevious: true, canGoNext: false, previous() {calls.push('prev')}, next() {calls.push('next')} };
+    input.track(null, 1); input.track(player, 1); input.track(player, -1);
+    player.canGoNext = true; input.track(player, -1);
+    assert.deepEqual(calls, ['prev', 'next']);
+}
+
+{
+    const input = load('PanelInput.js');
+    assert.deepEqual(plain(input.panelStrip(400, 300, 1600, 900, 40, false)), {x: 0, y: 37, width: 400, height: 10});
+    assert.deepEqual(plain(input.panelStrip(400, 300, 1600, 900, 40, true)), {x: 0, y: 253, width: 400, height: 10});
+    assert.deepEqual(plain(input.panelStrip(400, 300, 1200, 1200, 40, true)), {x: 50, y: 290, width: 300, height: 10});
+    assert.equal(input.panelStrip(0, 0, 100, 100, 10, true), null);
+}

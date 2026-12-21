@@ -776,7 +776,7 @@ class Confirmations(unittest.TestCase):
         with patch.object(m, 'wait_for_network'), patch.object(m, 'read_inventory', return_value=inventory(disk())), \
                 patch.object(m, 'delete_secrets'), patch.object(m, 'release_target'), \
                 patch.object(m, 'make_target', return_value=Path('/nonexistent-target')), patch.object(m, 'work_directory', return_value=FakeWork()), patch.object(m, 'install_to', side_effect=early):
-            with self.assertRaises(m.PlanError):
+            with self.assertRaisesRegex(m.PreflightExit, "before any write"):
                 m.execute(plan, answers)
 
 class InstallRecord(unittest.TestCase):
@@ -1267,7 +1267,7 @@ class BootloaderRecovery(unittest.TestCase):
 
     def test_other_failures_release_the_target(self):
         error, release = self.execute(lambda *a: (_ for _ in ()).throw(m.PlanError('no')))
-        self.assertIsInstance(error, m.PlanError)
+        self.assertIsInstance(error, m.PreflightExit)
         release.assert_called_once()
 
     def test_run_bootloader_wraps_failures(self):
@@ -1913,7 +1913,7 @@ class IntegrationFixes(unittest.TestCase):
                 patch.object(m, 'release_target'), patch.object(m, 'close_session'), \
                 patch.object(m, 'make_target', return_value=Path('/nonexistent-target')), patch.object(m, 'work_directory', return_value=FakeWork()), \
                 patch.object(m, 'install_to', side_effect=fake_install):
-            with self.assertRaises(SystemExit) as caught:
+            with self.assertRaises(m.PreflightExit) as caught:
                 m.execute(plan, answers)
         self.assertIn('running installer', str(caught.exception))
 
@@ -2069,6 +2069,101 @@ class IntegrationFixes(unittest.TestCase):
             (etc / 'flake.nix').write_text('{}\n')
             self.assertFalse(m.write_applied(root, etc))
             self.assertFalse((root / 'var/lib/oninix/applied.json').exists())
+
+class GraphicalInstaller(unittest.TestCase):
+    def setUp(self):
+        for name, result in [('known_timezones', {'UTC'}), ('detect_virt', 'kvm'),
+                             ('static_wired_profiles', []), ('read_inventory', inventory(windows_disk()))]:
+            self.enterContext(patch.object(m, name, return_value=result))
+        self.answers = dict(Validation.GOOD, user='tester')
+        self.execute = self.enterContext(patch.object(m, 'execute'))
+        self.enterContext(patch.object(m, 'wait_for_network'))
+
+    def request(self, **changes):
+        request = {'answers': self.answers, 'password': 'test-only'}
+        request.update(m.gui_request('plan', request))
+        request.update(changes)
+        return request
+
+    def test_inventory_excludes_live_disk(self):
+        inv = inventory(windows_disk(), disk(path='/dev/vdb', diskseq=8))
+        inv['disks'][1]['live'] = True
+        items = m.gui_inventory(dict(inv, gpu='none', laptop=False))
+        self.assertEqual([x['path'] for x in items['whole']], ['/dev/vda'])
+        self.assertEqual([x['path'] for x in items['roots']], ['/dev/vda4'])
+        self.assertEqual([x['path'] for x in items['efi']], ['/dev/vda1'])
+
+    def test_inventory_survives_network_manager_restart(self):
+        inv = inventory(windows_disk(mounted=True))
+        with patch.object(m, 'static_wired_profiles', side_effect=OSError()):
+            items = m.gui_inventory(dict(inv, gpu='none', laptop=False))
+        self.assertFalse(items['wired'])
+        self.assertFalse(items['whole'])
+        self.assertTrue(items['excluded'])
+        self.assertFalse(items['prepared_excluded'])
+        self.assertNotIn('delete', str(items['excluded']))
+
+    def test_welcome_waits_for_panel_and_has_command_path(self):
+        unit = (ROOT / 'nix/modules/welcome.nix').read_text()
+        self.assertIn('wantedBy = [ "oninix-panel.service" ]', unit)
+        self.assertIn('ConditionEnvironment = "WAYLAND_DISPLAY"', unit)
+        self.assertIn('path = [ "/run/current-system/sw" ]', unit)
+
+    def test_cancel_after_review_has_no_writes(self):
+        plan = m.gui_request('plan', {'answers': self.answers})
+        self.assertIn('Windows', str(plan['lines']))
+        self.assertNotIn('password', plan)
+        self.execute.assert_not_called()
+
+    def test_changed_disk_refused(self):
+        request = self.request()
+        with patch.object(m, 'read_inventory', return_value=inventory(windows_disk(diskseq=22))):
+            with self.assertRaises(SystemExit):
+                m.gui_request('apply', request)
+        self.execute.assert_not_called()
+
+    def test_changed_answers_refused(self):
+        request = self.request()
+        request['answers']['hostname'] = 'another'
+        with self.assertRaises(SystemExit):
+            m.gui_request('apply', request)
+        self.execute.assert_not_called()
+
+    def test_no_secret_files_or_extra_fields(self):
+        for key in ('password_file', 'luks_file', 'wired_profiles', 'virt', 'password', 'luks'):
+            with self.assertRaises(m.PlanError):
+                m.gui_answers(dict(self.answers, **{key: 'invalid'}), True)
+
+    def test_encrypted_plan_and_apply(self):
+        self.answers.update(encrypt=True)
+        request = self.request()
+        with self.assertRaises(m.PlanError):
+            m.gui_request('apply', request)
+        self.execute.assert_not_called()
+        result = m.gui_request('apply', dict(request, luks='test-only'))
+        self.assertTrue(result['installed'])
+        self.assertEqual(self.execute.call_args.args[0]['digest'], request['digest'])
+        self.assertEqual(self.execute.call_args.args[1]['luks'], 'test-only')
+
+    def test_editor_refusal_returns_to_preflight(self):
+        import io
+        self.execute.side_effect = m.PreflightExit('Close the partition editor.')
+        with patch('sys.stdout', new_callable=io.StringIO) as out, self.assertRaises(m.PreflightExit):
+            m.gui_request('apply', self.request())
+        response = json.loads(out.getvalue().split('oninix: ')[-1])
+        self.assertTrue(response['preflight'])
+        self.assertIn('editor', response['error'])
+
+    def test_prepared_requires_confirmation(self):
+        del self.answers['device']
+        self.answers.update(prepared(confirm_format_root=False))
+        with self.assertRaises(m.PlanError):
+            m.gui_request('apply', self.request())
+        self.execute.assert_not_called()
+        self.answers['confirm_format_root'] = True
+        request = self.request()
+        self.assertIn('untouched: /dev/vda3', str(request['lines']))
+        self.assertTrue(m.gui_request('apply', request)['installed'])
 
 if __name__ == '__main__':
     unittest.main()

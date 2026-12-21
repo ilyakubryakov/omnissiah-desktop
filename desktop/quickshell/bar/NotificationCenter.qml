@@ -9,8 +9,9 @@ ColumnLayout {
     signal actionInvoked()
     signal settingsRequested(string target)
     spacing: Shared.DesktopStyle.space2
+    property bool active: true
     property real now: Date.now()
-    Timer { interval: 60000; repeat: true; running: root.visible; triggeredOnStart: true; onTriggered: root.now = Date.now() }
+    Timer { interval: 60000; repeat: true; running: root.visible && root.active; triggeredOnStart: true; onTriggered: root.now = Date.now() }
     readonly property var model: Logic.stacks(DesktopData.notifications.current || [], DesktopData.notifications.history || [], now)
     readonly property bool empty: model.count === 0
     readonly property bool historyUnavailable: DesktopData.notifications.historyUnavailable === true

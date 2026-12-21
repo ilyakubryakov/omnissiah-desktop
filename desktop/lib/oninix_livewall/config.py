@@ -2,11 +2,15 @@ import fcntl
 from contextlib import contextmanager
 import json
 import math
+import os
 from pathlib import Path
 import re
 
 from . import state as wall_state
 from oninix_files import read_json, write_json as write_state
+
+BATTERY_MODES = ('play', 'freeze', 'poster')
+DEFAULT_BATTERY = 'poster' if os.environ.get('ONINIX_LAPTOP') == '1' else 'play'
 
 def read_config():
     try:
@@ -16,10 +20,12 @@ def read_config():
             properties = data.get('properties') if isinstance(data.get('properties'), dict) else {}
             broken = [str(i) for i in data.get('broken') or [] if isinstance(i, (str, int))]
             return {'mode': data['mode'], 'item': str(data.get('item') or ''), 'placement': placement,
-                    'properties': properties, 'broken': broken}
+                    'properties': properties, 'broken': broken, 'paused': data.get('paused') is True,
+                    'battery': data.get('battery') if data.get('battery') in BATTERY_MODES else DEFAULT_BATTERY}
     except (OSError, ValueError):
         pass
-    return {'mode': 'static', 'item': '', 'placement': {}, 'properties': {}, 'broken': []}
+    return {'mode': 'static', 'item': '', 'placement': {}, 'properties': {}, 'broken': [],
+            'paused': False, 'battery': DEFAULT_BATTERY}
 
 PROPERTY_TYPES = {'bool', 'slider', 'combo', 'color', 'textinput'}
 

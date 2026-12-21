@@ -289,6 +289,7 @@ class ShotEditTest(unittest.TestCase):
 
             env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(runtime),
                        PATH=f"{stubs}:{os.environ['PATH']}")
+            env['ONINIX_CAPTURE_BACKEND'] = 'grim'
             subprocess.run(['sh', str(SHOT_SCRIPT), 'region'], env=env, check=True)
 
             self.assertEqual(wl_data.read_bytes(), b'SHOT_BYTES')
@@ -516,6 +517,7 @@ class ShotEditTest(unittest.TestCase):
         self._make_stub(stubs, 'systemctl', 'exit 1')
         env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(runtime),
                    PATH=f"{stubs}:{os.environ['PATH']}")
+        env['ONINIX_CAPTURE_BACKEND'] = 'grim'
         subprocess.run(['sh', str(SHOT_SCRIPT), 'region'], env=env, check=True)
         return ipc_log.read_text().splitlines(), notify_log
 

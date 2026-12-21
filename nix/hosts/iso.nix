@@ -3,11 +3,15 @@ let
   installer = pkgs.callPackage ../installer {
     source = oninixSource;
   };
+  gui = pkgs.writeShellScriptBin "oninix-install-gui" ''
+    export ONINIX_INSTALLER=${installer}/bin/oninix-installer
+    exec ${pkgs.quickshell}/bin/quickshell -p ${../setup}/Install.qml
+  '';
   installerEntry = pkgs.makeDesktopItem {
     name = "oninix-installer";
     desktopName = "Install OniNix";
     comment = "Install OniNix to a local disk";
-    exec = ''${lib.getExe pkgs.kitty} --title "Install OniNix" --hold oninix-installer'';
+    exec = "oninix-install-gui";
     icon = "system-software-install";
     categories = [ "System" ];
   };
@@ -59,7 +63,7 @@ in
   services.displayManager.autoLogin.user = "nixos";
   services.udisks2.enable = true;
 
-  environment.systemPackages = [ installerEntry installer partitionEditor partitionEditorEntry ] ++ partitionTools;
+  environment.systemPackages = [ gui installerEntry installer partitionEditor partitionEditorEntry ] ++ partitionTools;
 
   image.baseName = lib.mkForce "oninix-${config.system.nixos.label}-${pkgs.stdenv.hostPlatform.system}";
   isoImage = {

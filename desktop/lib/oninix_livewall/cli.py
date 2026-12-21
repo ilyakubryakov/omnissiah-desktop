@@ -37,7 +37,17 @@ def edit_config(args):
             if not item['supported']:
                 raise wall_state.Fail(item['reason'])
         config = wall_config.read_config()
+        if args.mode == 'static' or config['mode'] != 'live' or args.item != config['item']:
+            config['paused'] = False
         config.update(mode=args.mode, item=args.item or config['item'])
+        wall_config.write_json(wall_state.CONFIG, config)
+        return wall_status.status()
+    elif args.cmd in ('battery', 'pause'):
+        config = wall_config.read_config()
+        if args.cmd == 'battery':
+            config['battery'] = args.policy
+        else:
+            config['paused'] = args.policy == 'on'
         wall_config.write_json(wall_state.CONFIG, config)
         return wall_status.status()
     elif args.cmd == 'mark':
@@ -109,6 +119,8 @@ def main():
     parser = argparse.ArgumentParser(prog='oninix-livewall', add_help=True)
     sub = parser.add_subparsers(dest='cmd', required=True)
     sub.add_parser('status')
+    sub.add_parser('battery').add_argument('policy', choices=wall_config.BATTERY_MODES)
+    sub.add_parser('pause').add_argument('policy', choices=['on', 'off'])
     sub.add_parser('library')
     sub.add_parser('tags')
     q = sub.add_parser('query')
@@ -162,7 +174,7 @@ def main():
             result = {'type': wall_state.TYPES[:3], 'rating': wall_state.RATINGS, 'genre': wall_state.GENRES, 'resolution': wall_state.RESOLUTIONS, 'misc': wall_state.MISC}
         elif args.cmd == 'query':
             result = wall_workshop.query(args)
-        elif args.cmd in {'set', 'mark', 'prop', 'place'}:
+        elif args.cmd in {'set', 'mark', 'prop', 'place', 'pause', 'battery'}:
             with wall_config.config_lock():
                 result = edit_config(args)
         elif args.cmd == 'open':

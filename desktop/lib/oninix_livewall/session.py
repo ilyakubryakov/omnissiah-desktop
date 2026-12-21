@@ -104,6 +104,19 @@ def game_mode():
     except (OSError, ValueError, AttributeError):
         return False
 
+_POWER_SEEN = [-1e9, False]
+
+def on_battery():
+    now = time.monotonic()
+    if now - _POWER_SEEN[0] >= 2.0:
+        try:
+            from oninix_power import Paths, read_sysfs
+            battery = read_sysfs(Paths())
+        except (ImportError, OSError, ValueError):
+            battery = None
+        _POWER_SEEN[:] = [now, bool(battery and battery.get('on_battery'))]
+    return _POWER_SEEN[1]
+
 _LOCK_SEEN = [0.0, False]
 
 def screen_locked(fresh=False):

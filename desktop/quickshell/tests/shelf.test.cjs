@@ -126,3 +126,40 @@ test("handing out a stack requires the same members in the view and acknowledgem
     assert.equal(shelf.handedTile(stack, { stacks: [{ ...stack, members: ["new", "other"] }] },
         ["new", "old"]), null)
 })
+
+test("ShelfChip keeps tooltips shared, drag pixmap cached-only, preview safe on remote, and list sync non-blocking", () => {
+    const source = fs.readFileSync(path.join(__dirname, "../bar/ShelfChip.qml"), "utf8")
+    const tooltipCount = (source.match(/\bBarToolTip\s*\{/g) || []).length
+    assert.equal(tooltipCount, 2, "only chip tooltip and one shared card tooltip PopupWindow")
+    assert.match(source, /Drag\.imageSource:\s*picture && root\.dragId === modelData\.id[\s\S]*?Shelf\.dragThumbnailUrl\(dragItem, root\.directory \+ "\/thumbs"\)/)
+    assert.match(source, /sourceSize:\s*Qt\.size\(Shared\.DesktopStyle\.px\(720\), Shared\.DesktopStyle\.px\(480\)\)/)
+    assert.match(source, /root\.target\.kind === "image"[\s\S]*?root\.target\.thumb !== ""/)
+    const openedBlock = source.slice(source.indexOf("onOpenedChanged:"), source.indexOf("onOpenedChanged:") + 500)
+    assert.match(openedBlock, /root\.refreshInBackground\(\)/)
+    assert.doesNotMatch(openedBlock, /root\.run\(\["list"\]/)
+    const loadFailedBlock = source.slice(source.indexOf("onLoadFailed:"), source.indexOf("onLoadFailed:") + 400)
+    assert.match(loadFailedBlock, /root\.refreshInBackground\(\)/)
+    assert.doesNotMatch(loadFailedBlock, /root\.run\(\["list"\]/)
+    assert.equal(shelf.dragThumbnailUrl({ uri: "file:///phone/a.jpg", thumb: "/run/user/1000/phone/a.jpg" }, "/run/user/1000/oninix-desktop/shelf/thumbs"), "")
+    assert.equal(shelf.dragThumbnailUrl({ uri: "file:///a.png", thumb: "/run/user/1000/oninix-desktop/shelf/thumbs/id1.jpg" }, "/run/user/1000/oninix-desktop/shelf/thumbs"), "file:///run/user/1000/oninix-desktop/shelf/thumbs/id1.jpg")
+    assert.equal(shelf.dragThumbnailUrl({ uri: "file:///a.png", thumb: "" }, "/run/user/1000/oninix-desktop/shelf/thumbs"), "")
+})
+
+test("selected collections and inboxes do not disclose other members of the same stack", () => {
+    const a = {id: "a", stack: "s", collection: "Travel", origin: "local", kind: "image", uri: "file:///a"}
+    const b = {id: "b", stack: "s", origin: "phone", kind: "image", uri: "file:///b"}
+    const c = {id: "c", kind: "file", mime: "application/pdf"}
+    const view = {items: [a, b, c], stacks: [{id: "s", members: ["a", "b"]}]}
+    assert.deepEqual(shelf.groupItems(view, "collection:Travel"), [a])
+    assert.deepEqual(shelf.groupItems(view, "local"), [a])
+    assert.deepEqual(shelf.groupItems(view, "phone"), [b])
+    assert.deepEqual(shelf.members(view, ["b", "s", "c"]), [b, a, c])
+    assert.deepEqual(shelf.members(view, ["s", "gone"]), [])
+    assert.deepEqual(shelf.groups(view).map(g => g.id), ["", "phone", "collection:Travel"])
+    assert.equal(shelf.canCompare([a, b]), true)
+    assert.equal(shelf.canPrint([a, c, b]), true)
+    assert.equal(shelf.canPrint([]), false)
+    for (const flags of [{sensitive: true}, {remote: true}, {thumb: ""}])
+        assert.equal(shelf.canCompare([a, {...b, ...flags}]), false)
+    assert.equal(shelf.canPrint([a, {...c, remote: true}]), false)
+})

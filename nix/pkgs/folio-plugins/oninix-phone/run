@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+case "${1-}" in
+    list)
+        cat <<'JSON'
+{"items":[
+  {"id":"phone","name":"Phone","icon":"phone.svg","open":{"run":["./run","Phone"]}},
+  {"id":"tablet","name":"Tablet","icon":"tablet.svg","open":{"run":["./run","Tablet"]}}
+]}
+JSON
+        ;;
+    Phone|Tablet)
+        if ! command -v oninix-desktop >/dev/null 2>&1; then
+            echo '{"error":"Control Station is unavailable. Check your desktop installation."}'
+            exit 1
+        fi
+        printf '{"action":"folio","kind":"%s"}\n' "$1" | oninix-desktop mobile
+        ;;
+    *) exit 1 ;;
+esac

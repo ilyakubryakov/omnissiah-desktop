@@ -5,16 +5,16 @@
 @define-color theme_base_color {{dark_background}};
 @define-color theme_text_color {{foreground}};
 @define-color theme_selected_bg_color {{accent}};
-@define-color theme_selected_fg_color {{dark_background}};
+@define-color theme_selected_fg_color {{on_accent}};
 @define-color insensitive_bg_color {{light_background}};
 @define-color insensitive_fg_color {{muted}};
 @define-color borders {{selection}};
-@define-color warning_color {{yellow}};
-@define-color error_color {{red}};
-@define-color success_color {{green}};
+@define-color warning_color {{status_warning}};
+@define-color error_color {{status_urgent}};
+@define-color success_color {{status_available}};
 @define-color accent_color {{accent}};
 @define-color accent_bg_color {{accent}};
-@define-color accent_fg_color {{dark_background}};
+@define-color accent_fg_color {{on_accent}};
 @define-color window_bg_color {{window_background}};
 @define-color window_fg_color {{foreground}};
 @define-color view_bg_color {{dark_background}};
@@ -34,7 +34,7 @@
 :root {
     --accent-color: {{accent}};
     --accent-bg-color: {{accent}};
-    --accent-fg-color: {{dark_background}};
+    --accent-fg-color: {{on_accent}};
     --window-bg-color: {{window_background}};
     --window-fg-color: {{foreground}};
     --view-bg-color: {{dark_background}};
@@ -51,12 +51,12 @@
     --sidebar-bg-color: {{dark_background}};
     --sidebar-fg-color: {{foreground}};
     --sidebar-backdrop-color: {{background}};
-    --destructive-bg-color: {{red}};
-    --destructive-fg-color: {{dark_background}};
-    --success-bg-color: {{green}};
-    --success-fg-color: {{dark_background}};
-    --warning-bg-color: {{yellow}};
-    --warning-fg-color: {{dark_background}};
+    --destructive-bg-color: {{status_urgent}};
+    --destructive-fg-color: {{on_status_urgent}};
+    --success-bg-color: {{status_available}};
+    --success-fg-color: {{on_status_available}};
+    --warning-bg-color: {{status_warning}};
+    --warning-fg-color: {{on_status_warning}};
 }
 /* theme:metrics-begin */
 /* GTK4/adwaita composites may retain their own internal spacing. */

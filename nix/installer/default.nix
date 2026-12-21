@@ -1,7 +1,7 @@
 { lib, stdenvNoCC, makeWrapper, python3, gum, pciutils, util-linux, cryptsetup, curl, networkmanager, nixos-install-tools, btrfs-progs, dosfstools, systemd, source ? "" }:
 stdenvNoCC.mkDerivation {
   pname = "oninix-installer";
-  version = "0.3";
+  version = "0.5";
   dontUnpack = true;
   nativeBuildInputs = [ makeWrapper ];
   installPhase = ''

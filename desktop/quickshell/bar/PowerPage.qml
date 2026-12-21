@@ -181,9 +181,12 @@ ColumnLayout {
     SettingsGroup {
         visible: !!DesktopData.settings.idle
         title: "Lock and sleep"
-        footer: "Timeouts count from your last activity and are saved for this machine. Never disables only that timer. Keep awake pauses all three. Super+L, closing the lid and sleep still lock at once. Lock, restart and shut down are in the session card at the bottom-right corner."
+        footer: "Timeouts count from your last activity and are saved for this machine. Never disables only that timer. Keep awake pauses these timers. Super+L, closing the lid and sleep still lock at once. Lock, restart and shut down are in the session card at the bottom-right corner."
         Repeater {
-            model: [["lock", "Lock screen after"], ["screen", "Turn off display after"], ["suspend", "Suspend after"]]
+            model: root.laptop
+                ? [["lock", "Lock screen after"], ["screen", "Turn off display after (AC)"], ["suspend", "Suspend after (AC)"],
+                   ["battery_screen", "Turn off display on battery"], ["battery_suspend", "Suspend on battery"]]
+                : [["lock", "Lock screen after"], ["screen", "Turn off display after"], ["suspend", "Suspend after"]]
             SettingsRow {
                 id: idle
                 required property var modelData
@@ -209,8 +212,13 @@ ColumnLayout {
             title: "Battery"
             subtitle: {
                 const h = (DesktopData.settings || {}).battery || {}
-                if (h.health === null || h.health === undefined) return ""
-                return "Health " + h.health + "% of design capacity" + (h.cycles !== null && h.cycles !== undefined ? " · " + h.cycles + " cycles" : "")
+                const sleep = ((DesktopData.settings || {}).batteryPolicy || {}).sleep || {}
+                const parts = []
+                if (h.health !== null && h.health !== undefined)
+                    parts.push("Health " + h.health + "% of design capacity" + (h.cycles !== null && h.cycles !== undefined ? " · " + h.cycles + " cycles" : ""))
+                if (sleep.sleeps > 0 && sleep.pct_per_h !== null && sleep.pct_per_h !== undefined)
+                    parts.push("Sleep drain " + sleep.pct_per_h + "%/h (" + sleep.sleeps + " sleeps)")
+                return parts.join(" · ")
             }
             UiLabel {
                 color: Colors.muted
@@ -219,6 +227,51 @@ ColumnLayout {
                     const b = (DesktopData.controls.laptop || {}).battery;
                     return b ? b.percent + "% · " + b.status : "Unavailable";
                 }
+            }
+        }
+        SettingsRow {
+            visible: !!(DesktopData.settings || {}).batteryPolicy
+            title: "When plugged in"
+            subtitle: "Applies on the next AC connection. Restore uses your previous AC profile."
+            Segmented {
+                model: [{id: "restore", title: "Restore"}, {id: "balanced", title: "Balanced"},
+                    {id: "performance", title: "Performance"}, {id: "power-saver", title: "Power saver"}]
+                current: DesktopData.settings.batteryPolicy?.ac_profile || "restore"
+                enabled: !DesktopData.busy
+                onChosen: id => DesktopData.act("battery-policy", ["ac-profile", id])
+            }
+        }
+        SettingsRow {
+            visible: !!(DesktopData.settings || {}).batteryPolicy
+            title: "Default profile on battery"
+            subtitle: "Auto switches to Power saver at " + (((DesktopData.settings || {}).batteryPolicy || {}).low_battery_pct ?? 20) + "%."
+            Segmented {
+                model: [{ id: "balanced", title: "Balanced" }, { id: "power-saver", title: "Power saver" }, { id: "keep", title: "Keep AC" }]
+                current: ((DesktopData.settings || {}).batteryPolicy || {}).battery_profile || "balanced"
+                enabled: !DesktopData.busy
+                onChosen: id => DesktopData.act("battery-policy", ["battery-profile", id])
+            }
+        }
+        SettingsRow {
+            visible: !!(DesktopData.settings || {}).batteryPolicy
+            title: "Wi-Fi power save"
+            subtitle: "Explicit network settings win. Battery disables saving during calls. System restores the previous setting."
+            Segmented {
+                model: [{id: "battery", title: "Battery"}, {id: "compatible", title: "BE211 off"}, {id: "system", title: "System"}]
+                current: DesktopData.settings.batteryPolicy?.wifi_policy || "battery"
+                enabled: !DesktopData.busy
+                onChosen: id => DesktopData.act("battery-policy", ["wifi-policy", id])
+            }
+        }
+        SettingsRow {
+            visible: !!(DesktopData.settings || {}).batteryPolicy
+            title: "Disable window blur on battery"
+            subtitle: "Saves GPU power on high-DPI OLED panels while unplugged."
+            UiSwitch {
+                name: "Disable window blur on battery"
+                checked: ((DesktopData.settings || {}).batteryPolicy || {}).blur_off !== false
+                enabled: !DesktopData.busy
+                onToggled: on => DesktopData.act("battery-policy", ["blur-off", on ? "on" : "off"])
             }
         }
         SettingsRow {
@@ -245,6 +298,7 @@ ColumnLayout {
         }
         SettingsRow {
             title: "Power profile"
+            subtitle: Battery.profileReason(root.batteryStatus)
             Segmented {
                 model: ((DesktopData.controls.laptop || {}).profiles || []).map(p => ({
                     id: p,
@@ -279,6 +333,33 @@ ColumnLayout {
                     font.features: { "tnum": 1 }
                     color: Colors.muted
                     text: Math.round(powerBrightness.value) + "%"
+                }
+            }
+        }
+        SettingsRow {
+            visible: (DesktopData.controls.laptop || {}).kbd_brightness != null
+            title: "Keyboard backlight"
+            RowLayout {
+                spacing: Shared.DesktopStyle.space2
+                UiSlider {
+                    id: powerKbdBrightness
+                    Layout.preferredWidth: Shared.DesktopStyle.px(250)
+                    from: 0; to: 100; stepSize: 25
+                    Accessible.name: "Keyboard backlight"
+                    onMoved: DesktopData.setKbdBrightness(Math.round(value))
+                    Binding {
+                        target: powerKbdBrightness; property: "value"
+                        value: DesktopData.kbdBrightnessTarget >= 0 ? DesktopData.kbdBrightnessTarget : (DesktopData.controls.laptop || {}).kbd_brightness ?? 0
+                        when: !powerKbdBrightness.pressed
+                        restoreMode: Binding.RestoreNone
+                    }
+                }
+                UiLabel {
+                    Layout.preferredWidth: Shared.DesktopStyle.px(46)
+                    horizontalAlignment: Text.AlignRight
+                    font.features: { "tnum": 1 }
+                    color: Colors.muted
+                    text: Math.round(powerKbdBrightness.value) + "%"
                 }
             }
         }

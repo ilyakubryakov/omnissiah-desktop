@@ -377,6 +377,13 @@ class Cli(Temp):
         self.assertIn('disable', calls[0][-1])
         self.assertIn('enable', calls[1][-1])
 
+    def test_ac_suspend_respects_playback_and_music(self):
+        for playback, mode, expected in [(True, 'normal', 1), (False, 'music', 1), (False, 'normal', 0)]:
+            with patch.object(cli, 'idle_audio', return_value=(False, playback)), \
+                    patch.object(cli.sp, 'desktop_mode', return_value=mode), \
+                    patch.object(cli.sp, 'screen_recording', return_value=False):
+                self.assertEqual(cli.idle(self.paths, 'suspend-check'), expected)
+
     def test_idle_suspend_postponed_or_done(self):
         calls = []
         fake = lambda args, timeout=4: calls.append(args) or ''
@@ -388,7 +395,7 @@ class Cli(Temp):
         self.assertTrue(any(a.startswith('--unit=oninix-idle-suspend-retry-') for a in calls[0]))
         calls.clear()
         with patch.object(cli.sp, 'on_ac_now', lambda paths: False), patch.object(cli.sp, 'run', fake), \
-                patch.object(cli.sp, 'audio_streams_running', lambda: (False, False)):
+                patch.object(cli.sp, 'audio_streams_running', lambda: (False, False)), patch.object(cli, 'idle_guard_blocks', return_value=False):
             cli.idle(self.paths, 'suspend')
         self.assertEqual(calls, [['systemctl', 'suspend']])
 
@@ -411,7 +418,7 @@ class Cli(Temp):
         calls = []
         fake = lambda args, timeout=4: calls.append(args) or ''
         with patch.object(cli.sp, 'on_ac_now', lambda paths: False), patch.object(cli.sp, 'run', fake), \
-                patch.object(cli.sp, 'audio_streams_running', lambda: (False, False)):
+                patch.object(cli.sp, 'audio_streams_running', lambda: (False, False)), patch.object(cli, 'idle_guard_blocks', return_value=False):
             cli.bump_idle_generation(self.paths)
             cli.idle(self.paths, 'suspend', gen=0)
             self.assertEqual(calls, [])
@@ -511,7 +518,7 @@ class DaemonEvents(Temp):
         wifi_state = {'wlan0': False}
         wifi_calls, ticks = [], []
 
-        def set_wifi(on):
+        def set_wifi(on, interface=None):
             wifi_calls.append(on)
             wifi_state['wlan0'] = on
             return {'ok': True, 'dry_run': True}
@@ -519,7 +526,7 @@ class DaemonEvents(Temp):
                 patch.object(cli.sp, 'screen_on', lambda paths: True), \
                 patch.object(cli.sp, 'Actuators', lambda: acts), \
                 patch.object(sc, 'wifi_powersave_state', lambda: dict(wifi_state)), \
-                patch.object(sc, 'wifi_powersave', set_wifi), \
+                patch.object(sc, 'wifi_auto_context', lambda iface: {'tag': iface, 'be211': False}), patch.object(sc, 'wifi_powersave', set_wifi), \
                 patch.object(sc, 'top_up_tick', lambda bat=None: ticks.append(1)), \
                 patch('builtins.print'):
             d = cli.Daemon(self.paths)
@@ -546,14 +553,14 @@ class DaemonEvents(Temp):
         battery = {'percent': 80.0, 'state': 'discharging', 'energy_wh': 42.0, 'rate_w': 5.0, 'on_battery': True}
         acts, calls = FakeActs(), []
 
-        def broken(on):
+        def broken(on, interface=None):
             calls.append(on)
             raise sc.ChargeError('oninix-charge-helper is not installed on this machine')
         with patch.object(cli.sp, 'read_battery', lambda paths: dict(battery)), \
                 patch.object(cli.sp, 'screen_on', lambda paths: True), \
                 patch.object(cli.sp, 'Actuators', lambda: acts), \
                 patch.object(sc, 'wifi_powersave_state', lambda: {'wlan0': True}), \
-                patch.object(sc, 'wifi_powersave', broken), patch('sys.stderr'):
+                patch.object(sc, 'wifi_auto_context', lambda iface: {'tag': iface, 'be211': False}), patch.object(sc, 'wifi_powersave', broken), patch('sys.stderr'):
             d = cli.Daemon(self.paths)
             d.reconcile(battery, 'start')
             self.assertEqual(calls, [])

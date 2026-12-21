@@ -144,7 +144,7 @@ ColumnLayout {
             spacing: Shared.DesktopStyle.px(2)
             UiLabel {
                 Layout.fillWidth: true
-                text: root.battery ? Battery.stateLabel(root.battery.state)
+                text: root.battery ? Battery.stateLabel(root.battery.state, root.battery)
                     : statusRead.running ? "Loading battery details…" : "Battery details unavailable"
                 font.weight: Font.DemiBold
             }

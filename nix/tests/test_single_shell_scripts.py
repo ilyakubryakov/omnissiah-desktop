@@ -282,14 +282,14 @@ class PanelRestartAndAiChipTests(unittest.TestCase):
 class LayerDbusLinkTest(unittest.TestCase):
     SERVICES = {
         'org.freedesktop.FileManager1.service': 'org.freedesktop.FileManager1',
-        'org.freedesktop.impl.portal.desktop.luciole.service': 'org.freedesktop.impl.portal.desktop.luciole',
+        'org.freedesktop.impl.portal.desktop.folio.service': 'org.freedesktop.impl.portal.desktop.folio',
     }
 
     def setup_home(self, home: Path) -> Path:
         session = home / 'state/oninix/layer/profile/share/oninix-layer/dbus-1/services'
         session.mkdir(parents=True)
         for file, name in self.SERVICES.items():
-            (session / file).write_text(f'[D-BUS Service]\nName={name}\nExec=/x/luciole\n')
+            (session / file).write_text(f'[D-BUS Service]\nName={name}\nExec=/x/folio\n')
         stubs = home / 'bin'
         stubs.mkdir()
         busctl = stubs / 'busctl'
@@ -336,7 +336,7 @@ class LayerDbusLinkTest(unittest.TestCase):
             self.setup_home(home)
             dbus = home / 'data/dbus-1/services'
             dbus.mkdir(parents=True)
-            own_same_file = dbus / 'org.freedesktop.impl.portal.desktop.luciole.service'
+            own_same_file = dbus / 'org.freedesktop.impl.portal.desktop.folio.service'
             own_same_file.write_text('user')
             own_same_name = dbus / 'org.kde.dolphin.FileManager1.service'
             own_same_name.write_text('[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=/usr/bin/dolphin\n')
@@ -381,11 +381,11 @@ class LayerDbusLinkTest(unittest.TestCase):
         self.assertLess(compositor.index('"$layer_dbus" register'), compositor.index('--config "$config"'))
         self.assertIn('oninix-layer-dbus', (ROOT / 'nix/layer/package.nix').read_text())
 
-    def test_layer_ships_session_scoped_luciole_defaults(self):
+    def test_layer_ships_session_scoped_folio_defaults(self):
         package = (ROOT / 'nix/layer/package.nix').read_text()
         self.assertIn(' hyprsunset ', package)
-        self.assertIn('org.freedesktop.impl.portal.FileChooser=luciole;gtk', package)
-        self.assertIn('inode/directory=dev.noctalia.luciole.desktop', package)
+        self.assertIn('org.freedesktop.impl.portal.FileChooser=folio;gtk', package)
+        self.assertIn('inode/directory=folio.desktop', package)
         self.assertIn('share/xdg-desktop-portal/hyprland-portals.conf', package)
         self.assertIn('share/applications/hyprland-mimeapps.list', package)
         self.assertIn('XDG_DATA_DIRS', (ROOT / 'nix/layer/oninix-layer-ready').read_text())

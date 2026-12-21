@@ -14,7 +14,9 @@ OniNix is an unofficial fan project. Warhammer 40,000, Adeptus Mechanicus, Dark 
 
 The agent harness is Fleetwright (https://github.com/ilyakubryakov/fleetwright), under MIT, packaged by nix/pkgs/fleetwright.nix. Its notice is in the package at share/fleetwright/LICENSE. Its note templates are copied to a new notes vault.
 
-The file manager is Luciole (https://github.com/noctalia-dev/luciole), under MIT, built from source by nix/pkgs/luciole.nix. nix/pkgs/luciole-oninix.patch adds a KDE Connect sidebar to it. The window titlebars plugin is built from omarchy-hyprland-titlebars (https://github.com/omacom/omarchy-hyprland-titlebars), BSD-3-Clause and MIT, with the pin and tab changes in nix/pkgs/hyprland-titlebars-pin.patch.
+OniNix includes desktop apps from the Omarchy team. The source revisions and hashes for Folio, Omasnap, Omaview, Omacut, Omawrite and Plain (https://github.com/omacom) and Omacalc (https://github.com/omacom-io/omacalc) are in nix/pkgs/creative.nix. Hype, Signed and Monologue are packaged in nix/pkgs/omacom-apps.nix. Each app installs its upstream license under share/licenses. The recipes adapt the apps to OniNix palettes, integrate Omasnap with the shelf and adjust how Signed closes outstanding renders.
+
+The window titlebars plugin is built from omarchy-hyprland-titlebars (https://github.com/omacom/omarchy-hyprland-titlebars), BSD-3-Clause and MIT, with the pin and tab changes in nix/pkgs/hyprland-titlebars-pin.patch.
 
 The Retrosmart icon theme (https://github.com/mdomlop/retrosmart-icon-theme) is packaged by nix/pkgs/retrosmart-icon-theme.nix. It is GPL-3.0-or-later, with some icons under CC BY-SA 2.0 or 3.0 and some older icons under mixed terms; Nix marks the package unfree for that reason. Icon files whose own text forbids redistribution (the yellowTAB Zeta icons, marked "prohibited to redistribute" or "all rights reserved") are removed at build time, together with the links that pointed to them, so OniNix does not ship them. Screenshot annotation uses Satty (https://github.com/gabm/Satty), under MPL-2.0.
 

@@ -12,15 +12,29 @@ if [ -r "$conf" ]; then
         esac
     done < "$conf"
 fi
-case "${1:-}" in region|screen|video) mode=$1; shift ;; esac
+case "${1:-}" in region|screen|video|instant) mode=$1; shift ;; esac
 save=${1:-}
 stamp=$(date '+%Y-%m-%d %H.%M.%S')
 
 record="$(dirname "$0")/screenrecord.sh"
-if "$record" stop; then exit 0; fi
+if [ "$mode" != instant ] && "$record" stop; then exit 0; fi
 if [ "$mode" = video ]; then exec "$record" video; fi
 
 have() { command -v "$1" >/dev/null 2>&1; }
+
+if [ "${ONINIX_CAPTURE_BACKEND:-omasnap}" = omasnap ] && have omasnap; then
+    export ONINIX_SHOT_SAVE=0 ONINIX_SHOT_POINTER=0 ONINIX_SHOT_BACKDROP=0
+    [ "$save" = save ] && ONINIX_SHOT_SAVE=1
+    [ "$pointer" = yes ] && ONINIX_SHOT_POINTER=1
+    [ "$backdrop" = yes ] && ONINIX_SHOT_BACKDROP=1
+    case "$mode" in
+        instant) action=--instant ;;
+        screen) action=--full ;;
+        *) action=--editor ;;
+    esac
+    exec "${0%/*}/capture.sh" "$action"
+fi
+[ "$mode" != instant ] || mode=screen
 
 windows() {
     hyprctl -j monitors | jq -r '.[].activeWorkspace.id' > "${XDG_RUNTIME_DIR:?}/shot-ws"

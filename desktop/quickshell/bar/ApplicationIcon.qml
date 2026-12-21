@@ -13,7 +13,7 @@ Item {
     property string glyph: appClass ? Hypr.icon(appClass) : "\u{F0130}"
     readonly property string pickedPath: automaticOnly ? "" : Hypr.iconVector(appClass)
     readonly property bool unpicked: automaticOnly ? appId !== "" : appClass !== "" && pickedPath === ""
-        && (glyph === Hypr.genericGlyph || glyph === Hypr.webGlyph)
+        && (glyph === Hypr.genericGlyph || glyph === Hypr.webGlyph || glyph === Hypr.remoteGlyph)
     readonly property var found: unpicked ? AppIcons.symbol(appClass, appId) : null
     readonly property string vectorPath: pickedPath || (found && found.path) || ""
     readonly property string maskSource: vectorPath === "" && found && found.mask ? found.mask : ""

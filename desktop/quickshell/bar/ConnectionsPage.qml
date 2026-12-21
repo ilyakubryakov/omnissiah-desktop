@@ -1,21 +1,69 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Bluetooth
+import Quickshell.Services.Pipewire
+import "DeviceLogic.js" as Devices
 import "../shared" as Shared
 
 ColumnLayout {
     id: root
     spacing: Shared.DesktopStyle.space6
     property string tab: "network"
+    readonly property bool awaitingWifiFrame: visible && tab === "network" && DesktopData.networkOpen
+        && !DesktopData.wifiFrameReady && Shared.PowerState.screenOn
+    readonly property var pageWindow: Window.window
+    function requestWifiFrame() { if (awaitingWifiFrame && pageWindow) pageWindow.update() }
+    onAwaitingWifiFrameChanged: Qt.callLater(requestWifiFrame)
+    onPageWindowChanged: Qt.callLater(requestWifiFrame)
+    Connections {
+        target: root.pageWindow
+        enabled: root.awaitingWifiFrame
+        function onFrameSwapped() { if (root.awaitingWifiFrame) DesktopData.wifiShown() }
+    }
+    onTabChanged: if (tab !== "network") DesktopData.askSsid = ""
+    focus: true
+    Keys.onPressed: event => {
+        if (!visible || tab !== "network" || !DesktopData.networkOpen || DesktopData.askSsid ||
+            DesktopData.busy || DesktopData.joining || !DesktopData.wifi.device ||
+            event.isAutoRepeat) return
+        if (event.key === Qt.Key_R && event.modifiers === Qt.NoModifier && DesktopData.wifi.enabled && !DesktopData.scanning)
+            DesktopData.scanWifi()
+        else if (event.key === Qt.Key_W && event.modifiers === (DesktopData.wifi.enabled ? Qt.ShiftModifier : Qt.NoModifier))
+            DesktopData.act("wifi-radio", [DesktopData.wifi.enabled ? "off" : "on"])
+        else return
+        event.accepted = true
+    }
     readonly property bool laptop: Quickshell.env("ONINIX_LAPTOP") === "1"
     readonly property var wired: (DesktopData.network.links || []).filter(c => c.type === "ethernet")
     readonly property var adapter: Bluetooth.defaultAdapter
     readonly property bool usable: !!adapter && adapter.enabled
-    property var pairRequested: ({})
-    property bool scanStarted: false
+    readonly property var devices: Devices.btList(adapter)
+    readonly property var paired: devices.filter(d => d.paired || d.connected)
+    readonly property var nearby: usable && adapter.discovering ? devices.filter(d => !d.paired && !d.connected) : []
+    property var pending: ({})
+    property string btError: ""
+    readonly property bool ownsScan: DesktopData.scanOwner === root
+    readonly property bool bluetoothOpen: visible && tab === "bluetooth" && DesktopData.networkOpen && usable
+    onBluetoothOpenChanged: {
+        if (!bluetoothOpen && ownsScan) DesktopData.stopBluetoothScan(root)
+        if (bluetoothOpen && DesktopData.scanOwner && DesktopData.scanAdapter === adapter) DesktopData.scanOwner = root
+    }
+    onAdapterChanged: {
+        pending = ({})
+        if (ownsScan) DesktopData.stopBluetoothScan(root)
+    }
+    onDevicesChanged: Qt.callLater(checkPending)
+    Component.onDestruction: if (ownsScan) DesktopData.stopBluetoothScan(root)
+    Timer {
+        interval: 1000
+        repeat: true
+        running: Object.keys(root.pending).length > 0
+        onTriggered: root.checkPending()
+    }
 
     function launch(command) { Qt.callLater(() => Quickshell.execDetached(["oninix-app", ...command])) }
     function signalGlyph(s) {
@@ -27,28 +75,48 @@ ColumnLayout {
             : i.includes("keyboard") ? "\u{F030C}" : i.includes("mouse") ? "\u{F037D}" : i.includes("phone") ? "\u{F011C}"
             : i.includes("gaming") || i.includes("joystick") ? "\u{F0297}" : "\u{F00AF}"
     }
-    function pair(device) {
-        pairRequested[device.address] = true
-        device.pair()
+    function begin(row, action) {
+        const d = Devices.btDevice(adapter, row)
+        if (!d || pending[row.key]) return
+        btError = ""
+        const next = Object.assign({}, pending)
+        next[row.key] = {action: action, until: Date.now() + (action === "pair" ? 60000 : 20000)}
+        pending = next
+        if (action === "pair") d.pair()
+        else if (action === "forget") d.forget()
+        else d.connected = action === "connect"
     }
-    function settle(device) {
-        if (!device.paired || !pairRequested[device.address]) return
-        delete pairRequested[device.address]
-        device.trusted = true
-        if (!device.connected) device.connect()
+    function checkPending() {
+        for (const key of Object.keys(pending)) {
+            const job = pending[key]
+            const row = devices.find(d => d.key === key)
+            const done = Devices.btDone(job.action, row)
+            if (!done && Date.now() < job.until) continue
+            const next = Object.assign({}, pending)
+            delete next[key]
+            pending = next
+            if (!done) btError = "Bluetooth " + job.action + " timed out. Try again."
+            else if (job.action === "pair") {
+                const d = Devices.btDevice(adapter, row)
+                if (d) {
+                    d.trusted = true
+                    if (!d.connected) begin(row, "connect")
+                }
+            }
+        }
     }
-    function setScan(on) {
-        if (!usable) return
-        adapter.discovering = on
-        scanStarted = on
-        if (on) scanTimer.restart(); else scanTimer.stop()
+    function headset(row) {
+        return row.connected && Shared.StationMode.mode === "normal"
+            ? Devices.headset(Pipewire.nodes.values, row.address) : null
     }
-    Timer { id: scanTimer; interval: 60000; onTriggered: root.setScan(false) }
-    Component.onDestruction: if (scanStarted && adapter) adapter.discovering = false
+    function useHeadset(row) {
+        const sink = headset(row)
+        if (sink && Devices.btDevice(adapter, row)) Pipewire.preferredDefaultAudioSink = sink
+    }
 
     readonly property var targetTabs: ({
         "Wi-Fi": "network", "Wired": "network", "Advanced network settings": "network",
-        "Bluetooth": "bluetooth"
+        "VPN": "vpn", "Bluetooth": "bluetooth"
     })
     function reveal(target) {
         const tab = targetTabs[target]
@@ -104,7 +172,7 @@ ColumnLayout {
 
     Segmented {
         Layout.alignment: Qt.AlignHCenter
-        model: [{id: "network", title: "Wi-Fi & wired"}, {id: "bluetooth", title: "Bluetooth"}]
+        model: [{id: "network", title: "Wi-Fi & wired"}, {id: "vpn", title: "VPN"}, {id: "bluetooth", title: "Bluetooth"}]
         current: root.tab
         onChosen: id => root.tab = id
     }
@@ -114,7 +182,7 @@ ColumnLayout {
         title: "Wi-Fi"
         SettingsRow {
             title: "Wi-Fi"
-            subtitle: DesktopData.wifi.enabled ? "" : "Wi-Fi is off"
+            subtitle: DesktopData.wifi.enabled ? "R · Scan    Shift+W · Turn off" : "Wi-Fi is off    W · Turn on"
             UiButton {
                 glyph: "\u{F0450}"
                 text: DesktopData.scanning ? "Scanning…" : "Scan"
@@ -146,13 +214,13 @@ ColumnLayout {
                 font.family: Colors.textFont
                 background: Rectangle { radius: Shared.DesktopStyle.radiusSmall; color: Colors.background; border.width: 1; border.color: wifiPassword.activeFocus ? Colors.accent : Colors.selection }
                 onVisibleChanged: { text = ""; if (visible) forceActiveFocus() }
-                onAccepted: if (text.length >= 8) DesktopData.connectWifi(DesktopData.askSsid, text)
+                onAccepted: if (text.length >= 8) DesktopData.connectWifi(DesktopData.askSsid, text, DesktopData.askUuid, "password")
                 Keys.onEscapePressed: DesktopData.askSsid = ""
             }
             UiButton {
                 text: "Join"
                 enabled: wifiPassword.text.length >= 8
-                onClicked: DesktopData.connectWifi(DesktopData.askSsid, wifiPassword.text)
+                onClicked: DesktopData.connectWifi(DesktopData.askSsid, wifiPassword.text, DesktopData.askUuid, "password")
             }
             UiButton {
                 text: "Cancel"
@@ -164,17 +232,20 @@ ColumnLayout {
             ClickRow {
                 id: net
                 required property var modelData
-                readonly property bool secured: modelData.security !== "" && modelData.security !== "--"
+                readonly property bool secured: !["open", "owe"].includes(modelData.auth)
                 readonly property int prio: typeof modelData.priority === "number" ? modelData.priority : 0
-                clickable: !modelData.active
+                clickable: !modelData.active && !DesktopData.askSsid && !DesktopData.joining
                 title: modelData.ssid
                 subtitle: DesktopData.joining === modelData.ssid ? "Connecting…"
                     : modelData.active ? (net.prio !== 0 ? "Connected · priority " + net.prio : "Connected")
-                    : modelData.known ? (net.prio !== 0 ? "Saved · priority " + net.prio : "Saved") : ""
+                    : modelData.known ? (net.prio !== 0 ? "Saved · priority " + net.prio : "Saved")
+                    : modelData.auth === "owe" ? "Enhanced Open" : modelData.auth === "other" ? "Use Network settings" : ""
                 onClicked: {
                     if (net.modelData.active || DesktopData.joining !== "") return
-                    if (net.secured && !net.modelData.known) DesktopData.askSsid = net.modelData.ssid
-                    else DesktopData.connectWifi(net.modelData.ssid, "")
+                    if (net.modelData.auth === "password" && !net.modelData.known) {
+                        DesktopData.askUuid = ""
+                        DesktopData.askSsid = net.modelData.ssid
+                    } else DesktopData.connectWifi(net.modelData.ssid, "", net.modelData.known, net.modelData.auth)
                 }
                 RowLayout {
                     visible: !!net.modelData.known && net.hovered
@@ -201,7 +272,7 @@ ColumnLayout {
                     }
                 }
                 UiButton {
-                    visible: !!net.modelData.known && net.hovered
+                    visible: !!net.modelData.known && !net.modelData.active && net.hovered
                     text: "Forget"
                     danger: true
                     implicitHeight: Shared.DesktopStyle.px(28)
@@ -254,6 +325,111 @@ ColumnLayout {
         }
     }
 
+    ConnectionRequest {
+        id: importer
+        command: ["oninix-vpn-import"]
+        property string message: ""
+        property bool failed: false
+        property bool uncertain: false
+        onFinished: reply => {
+            failed = !!reply.error
+            uncertain = reply.uncertain === true
+            message = reply.error || "Profile saved for this user. Auto-connect is off."
+            DesktopData.refresh()
+        }
+    }
+    function chooseVpn(kind) {
+        if (DesktopData.busy || importer.busy || DesktopData.choosingFile) return
+        importer.message = ""
+        vpnFile.kind = kind
+        DesktopData.choosingFile = true
+        vpnFile.open()
+        if (!vpnFile.visible) {
+            DesktopData.choosingFile = false
+            importer.failed = true
+            importer.uncertain = false
+            importer.message = "Could not open the file picker."
+        }
+    }
+    FileDialog {
+        id: vpnFile
+        property string kind: "openvpn"
+        readonly property bool wireguard: kind === "wireguard"
+        title: wireguard ? "Import WireGuard profile" : "Import OpenVPN profile"
+        nameFilters: wireguard ? ["WireGuard (*.conf)"] : ["OpenVPN (*.ovpn *.conf)"]
+        fileMode: FileDialog.OpenFile
+        onAccepted: {
+            DesktopData.choosingFile = false
+            importer.send({kind: kind, url: String(selectedFile)})
+        }
+        onRejected: DesktopData.choosingFile = false
+        Component.onDestruction: if (visible) DesktopData.choosingFile = false
+    }
+    SettingsGroup {
+        visible: root.tab === "vpn"
+        title: "VPN"
+        footer: "Sign in connects with a terminal prompt. The OpenVPN plugin may extract certificates and keys, even if saving fails."
+        SettingsRow {
+            title: "Add a VPN"
+            stacked: true
+            subtitle: "Import trusted files only. Imported profiles stay disconnected. Keep referenced certificates in place. For manual setup, turn off auto-connect before saving."
+            Flow {
+                Layout.fillWidth: true
+                spacing: Shared.DesktopStyle.space2
+                enabled: DesktopData.networkManager && !DesktopData.busy && !importer.busy && !DesktopData.choosingFile
+                UiButton { text: "Import OpenVPN"; onClicked: root.chooseVpn("openvpn") }
+                UiButton { text: "Import WireGuard"; onClicked: root.chooseVpn("wireguard") }
+                UiButton { text: "New connection…"; onClicked: root.launch(["nm-connection-editor", "--create"]) }
+            }
+        }
+        SettingsRow {
+            visible: importer.busy || importer.message !== ""
+            title: importer.busy ? "Importing VPN…" : importer.uncertain ? "Save not confirmed" : importer.failed ? "Import failed" : "VPN imported"
+            subtitle: importer.busy ? "" : importer.message
+        }
+        SettingsRow {
+            visible: !DesktopData.networkManager || DesktopData.controls.vpns === null
+            title: "NetworkManager profiles unavailable"
+        }
+        SettingsRow {
+            visible: DesktopData.networkManager && DesktopData.controls.vpns !== null && !DesktopData.vpnProfiles.length
+            title: "No VPN profiles"
+            subtitle: "Choose an .ovpn file or a WireGuard file such as wg0.conf."
+        }
+        Repeater {
+            model: DesktopData.vpnProfiles
+            SettingsRow {
+                id: vpn
+                required property var modelData
+                readonly property bool up: modelData.active === "yes"
+                readonly property bool managed: modelData.source === "nm"
+                readonly property bool settling: managed && modelData.state === "disconnecting"
+                title: modelData.name
+                subtitle: (modelData.provider || "System") + " · "
+                    + (({connected: "Connected", connecting: "Connecting", disconnecting: "Disconnecting"})[modelData.state] || "Disconnected")
+                Glyph { text: "\u{F0582}"; font.pixelSize: Shared.DesktopStyle.iconMedium; color: vpn.up ? Colors.accent : Colors.muted }
+                UiButton {
+                    visible: vpn.managed
+                    text: "Edit…"
+                    enabled: !DesktopData.busy && !importer.busy
+                    onClicked: root.launch(["nm-connection-editor", "--edit", vpn.modelData.uuid])
+                }
+                UiButton {
+                    visible: vpn.managed && vpn.modelData.state === "disconnected"
+                    text: "Sign in…"
+                    enabled: !DesktopData.busy && !importer.busy
+                    onClicked: DesktopData.act("vpn", [vpn.modelData.id, "ask"])
+                }
+                UiButton {
+                    visible: !vpn.managed || vpn.modelData.type !== "vpn" || vpn.modelData.state !== "disconnected"
+                    text: vpn.modelData.state === "disconnected" ? "Connect"
+                        : vpn.managed && vpn.modelData.state === "connecting" ? "Cancel" : "Disconnect"
+                    enabled: !DesktopData.busy && !importer.busy && !vpn.settling
+                    onClicked: DesktopData.act("vpn", vpn.managed ? [vpn.modelData.id, vpn.modelData.state === "disconnected" ? "up" : "down"] : [vpn.modelData.id])
+                }
+            }
+        }
+    }
     SettingsGroup {
         visible: root.tab === "bluetooth"
         title: "Bluetooth"
@@ -267,37 +443,46 @@ ColumnLayout {
                 onToggled: on => { if (root.adapter) root.adapter.enabled = on }
             }
         }
+        SettingsRow {
+            visible: root.btError.length > 0
+            subtitle: root.btError
+        }
         Repeater {
-            model: root.adapter ? root.adapter.devices.values.filter(d => d.paired || d.connected) : []
+            model: root.paired
             SettingsRow {
                 id: bt
                 required property var modelData
-                title: modelData.name
-                subtitle: (modelData.pairing ? "Pairing…" : !modelData.paired ? "Connected · not paired"
+                readonly property string action: root.pending[modelData.key]?.action || ""
+                title: modelData.label
+                subtitle: action ? ({connect: "Connecting…", disconnect: "Disconnecting…", forget: "Removing…", pair: "Pairing…"})[action]
+                    : (modelData.pairing ? "Pairing…" : !modelData.paired ? "Connected · not paired"
                            : modelData.connected ? "Connected" : "Paired")
                     + (modelData.batteryAvailable ? " · " + Math.round(modelData.battery * 100) + "%" : "")
-                Component.onCompleted: root.settle(modelData)
-                Connections {
-                    target: bt.modelData
-                    function onPairedChanged() { root.settle(bt.modelData) }
+                UiButton {
+                    visible: !!root.headset(bt.modelData) && root.headset(bt.modelData) !== Pipewire.defaultAudioSink
+                    text: "Use for audio"
+                    enabled: !bt.action
+                    onClicked: root.useHeadset(bt.modelData)
                 }
                 Glyph { text: root.btGlyph(bt.modelData.icon); font.pixelSize: Shared.DesktopStyle.iconMedium; color: bt.modelData.connected ? Colors.accent : Colors.muted }
                 UiButton {
                     visible: !bt.modelData.paired
-                    enabled: !bt.modelData.pairing
+                    enabled: !bt.action && !bt.modelData.pairing
                     text: "Pair"
-                    onClicked: root.pair(bt.modelData)
+                    onClicked: root.begin(bt.modelData, "pair")
                 }
                 UiButton {
                     visible: bt.modelData.paired
                     text: bt.modelData.connected ? "Disconnect" : "Connect"
-                    onClicked: bt.modelData.connected = !bt.modelData.connected
+                    enabled: !bt.action
+                    onClicked: root.begin(bt.modelData, bt.modelData.connected ? "disconnect" : "connect")
                 }
                 UiButton {
                     glyph: "\u{F0A7A}"
                     danger: true
                     Accessible.name: "Forget"
-                    onClicked: bt.modelData.forget()
+                    enabled: !bt.action
+                    onClicked: root.begin(bt.modelData, "forget")
                 }
             }
         }
@@ -311,25 +496,23 @@ ColumnLayout {
             subtitle: root.usable && root.adapter.discovering ? "Put the device into pairing mode. If it asks for confirmation, click the Bluetooth notification." : ""
             UiButton {
                 glyph: "\u{F0349}"
-                text: root.adapter && root.adapter.discovering ? "Stop" : "Search"
+                text: root.ownsScan ? "Stop" : root.adapter?.discovering ? "Searching…" : "Search"
                 selected: !!root.adapter && root.adapter.discovering
-                onClicked: root.setScan(!root.adapter.discovering)
+                enabled: root.ownsScan || (!root.adapter?.discovering && !DesktopData.scanAdapter)
+                onClicked: root.ownsScan ? DesktopData.stopBluetoothScan(root) : DesktopData.startBluetoothScan(root, root.adapter)
             }
         }
         Repeater {
-            model: root.usable && root.adapter.discovering
-                ? root.adapter.devices.values.filter(d => !d.paired && !d.connected && d.deviceName)
-                    .sort((a, b) => a.deviceName.localeCompare(b.deviceName))
-                : []
+            model: root.nearby
             SettingsRow {
                 id: found
                 required property var modelData
-                title: modelData.deviceName
+                title: modelData.label
                 Glyph { text: root.btGlyph(found.modelData.icon); font.pixelSize: Shared.DesktopStyle.iconMedium }
                 UiButton {
-                    enabled: !found.modelData.pairing
-                    text: found.modelData.pairing ? "Pairing…" : "Pair"
-                    onClicked: root.pair(found.modelData)
+                    enabled: !found.modelData.pairing && !root.pending[found.modelData.key]
+                    text: !enabled ? "Pairing…" : "Pair"
+                    onClicked: root.begin(found.modelData, "pair")
                 }
             }
         }

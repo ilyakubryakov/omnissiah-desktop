@@ -3,8 +3,8 @@ var groups = ["network", "hardware", "personal", "work", "system"]
 var pages = [
     {id:"network", group:"network", tone:"blue", title:"Connections", glyph:"\u{F059F}", keywords:"wifi lan bluetooth сеть интернет впн"},
     {id:"audio", group:"hardware", tone:"magenta", title:"Sound", glyph:"\u{F057E}", keywords:"volume microphone output headphones звук громкость микрофон наушники"},
-    {id:"displays", group:"hardware", tone:"magenta", title:"Displays", glyph:"\u{F0379}", keywords:"monitor scale hdr resolution экран монитор масштаб разрешение"},
-    {id:"devices", group:"hardware", tone:"magenta", title:"Devices", glyph:"\u{F030C}", keywords:"keyboard layout mouse printer devices клавиатура раскладка мышь принтер"},
+    {id:"displays", group:"hardware", tone:"magenta", title:"Displays", glyph:"\u{F0379}", keywords:"monitor scale hdr color profile saturation gamut edid oled resolution экран монитор масштаб разрешение цвета насыщенность профиль"},
+    {id:"devices", group:"hardware", tone:"magenta", title:"Devices", glyph:"\u{F030C}", keywords:"keyboard layout mouse touchpad trackpad gestures swipe sensitivity scroll printer devices клавиатура раскладка мышь тачпад жесты свайп чувствительность прокрутка принтер"},
     {id:"power", group:"hardware", tone:"magenta", title:"Power", glyph:"\u{F0425}", keywords:"sleep idle lock screen timeout battery сон экран автоблокировка засыпание питание"},
     {id:"themes", group:"personal", tone:"cyan", title:"Themes & wallpapers", glyph:"\u{F03D8}", keywords:"theme wallpaper colors light dark тема обои цвет светлая темная"},
     {id:"panels", group:"personal", tone:"cyan", title:"Panels & windows", glyph:"\u{F056E}", keywords:"gap gaps tiling panel rounding radius width height opacity appearance font metrics geometry spacing unit density focus ring native unified dock omarchy style blur glass border effects magnify beos haiku deskbar replicants expando submenu bevel flat titlebar tab plasma kde breeze kickoff task manager tray peek гап отступ панели скругление длина высота прозрачность шрифт метрики геометрия радиус плотность док омарчи стиль лупа стекло эффекты дескбар беос хайку репликанты вкладка плазма кде бриз кикофф панель задач трей"},
@@ -18,26 +18,38 @@ var pages = [
     {id:"guide", group:"system", tone:"green", title:"Shortcuts & guide", glyph:"\u{F02D7}", keywords:"help cheatsheet manual hotkeys keyboard shortcuts помощь шпаргалка сочетания клавиши подсказки инструкция"}
 ]
 var items = {
-    audio: [["Output", "volume speakers headphones громкость наушники колонки"], ["Microphone", "mic input gain микрофон вход"],
+    audio: [["Output", "volume speakers headphones громкость наушники колонки"], ["Microphone", "mic voice dictation speech assistant audio input gain голос голосовой голосом диктовка речь распознавание микрофон вход"],
             ["Noise cancelling", "rnnoise denoise microphone calls шумоподавление микрофон звонок"],
             ["System sounds", "event notification beeps системные звуки уведомления"],
             ["Applications", "app volume streams приложения потоки"]],
     network: [["Wi-Fi", "wireless wlan вайфай беспроводная"], ["Wired", "ethernet lan кабель проводная"],
-              ["Bluetooth", "pair headset блютуз"], ["DNS provider", "dns cloudflare google dhcp resolver днс"],
+              ["VPN", "wireguard openvpn vpn import импортировать"], ["Bluetooth", "pair headset блютуз"], ["DNS provider", "dns cloudflare google dhcp resolver днс"],
               ["Advanced network settings", "nm nmtui сеть"]],
-    displays: [["Screens", "tv extended desk экран телевизор"],
+    displays: [["Quick layouts", "external display laptop extend"], ["Saved display profiles", "save profile monitor audio"], ["Color profile", "saturation edid hdr"],
                ["Arrangement", "position layout monitors расположение мониторы"], ["Reset to defaults", "reset сброс"],
                ["Night light", "warm blue light schedule warmth ночной свет расписание"]],
-    devices: [["Keyboard", "layout repeat раскладка клавиатура"], ["Mouse", "pointer speed мышь скорость"], ["Touchpad", "tap scroll тачпад"],
+    devices: [["Phone & tablet", "kde connect kdeconnect android smartphone mobile pairing ping send files clipboard sftp телефон телефона телефоне планшет планшета андроид смартфон обмен передача файлы файлов открыть просмотр папки"], ["Keyboard", "layout repeat раскладка клавиатура"], ["Mouse", "pointer speed мышь скорость"],
+              ["Touchpad", "tap scroll sensitivity speed acceleration clickfinger palm тачпад чувствительность скорость ускорение прокрутка"],
+              ["Touchpad gestures", "swipe three fingers expose launchpad workspace жесты свайп три пальца воркспейс"],
+              ["Scroll speed", "touchpad scroll speed скорость прокрутки тачпад"],
               ["Natural scrolling", "scroll direction прокрутка"], ["Printers", "print принтер печать"], ["Scanners", "scan сканер"]],
     power: [["Lock and sleep", "lock suspend блокировка сон"], ["Screen off", "dpms display off экран выключить"],
             ["Keep awake", "caffeine inhibit не засыпать"], ["Battery", "charge health cycles батарея заряд здоровье"],
-            ["Charge to only 80%", "charge limit 80 top up лимит зарядки"], ["Brightness", "яркость"]],
-    themes: [["Palette", "colors palette цвета палитра"], ["Schedule", "light dark schedule sun day night светлая темная расписание"],
+            ["When plugged in", "ac profile charging"], ["Default profile on battery", "battery policy power saver"],
+            ["Wi-Fi power save", "wifi power battery"], ["Keyboard backlight", "brightness laptop"],
+            ["Disable window blur on battery", "power saving battery effects"], ["Charge to only 80%", "charge limit 80 top up лимит зарядки"], ["Brightness", "яркость"]],
+    themes: [["Palette", "theme colors palette delete remove local saved тема темы тему удалить удаление локальную цвета палитра палитру"],
+             ["Palette Studio", "aether wallpaper colors mood soft vivid muted extract lock contrast blur save apply local theme export favorite toml сохранить применить локальная тема генерация палитра цвета обоев закрепить контраст экспорт избранное"],
+             ["Telegram", "telegram chat theme palette loadcolors телеграм цвета палитра"],
+             ["Slack", "slack chat theme custom colors import слак цвета палитра"],
+             ["Schedule", "light dark schedule sun day night светлая темная расписание"],
              ["Wallpaper", "wallpaper background обои фон"], ["Dim & blur behind windows", "dim blur wallpaper windows затемнение размытие обои окна"],
              ["Open wallpaper gallery", "gallery picker галерея"],
              ["Saved looks", "preset look сохраненный вид пресет"]],
     panels: [["Desktop style", "classic omarchy dock beos haiku plasma breeze layout стиль док омарчи беос хайку плазма бриз"],
+             ["Terminal opacity", "kitty terminal transparency opacity blur терминал прозрачность размытие блюр"],
+             ["Terminal blur", "kitty terminal blur frosted glass on off терминал размытие блюр стекло"],
+             ["Compositor blur strength", "hyprland blur strength soft glass strong размытие блюр сила стекло"],
              ["Deskbar", "beos haiku deskbar sidebar bevel flat expando submenu mini edge дескбар беос хайку"],
              ["Deskbar replicants", "beos haiku replicants workspaces pulse ai quotas media meeting care weather shelf репликанты виджеты беос хайку"],
              ["Window tab double-click", "beos haiku window tab titlebar minimize zoom middle click вкладка окна заголовок хайку"],
@@ -71,7 +83,7 @@ var items = {
            ["Tint Launchpad icons", "apps launcher scope лаунчпад приложения"], ["Tint dock icons", "dock scope док"],
            ["Tint panel launchers", "panel pinned scope панель закрепленные"],
            ["Pinned applications", "pin launchers закрепить"]],
-    session: [["Capture shortcuts", "screenshot record скриншот запись"], ["Startup Apps", "autostart автозапуск"],
+    session: [["Shelf", "shelf drop zone staging pinned clipboard полка полку полки обмен закрепить буфер"], ["Capture shortcuts", "screenshot record скриншот запись"], ["Startup Apps", "autostart автозапуск"],
               ["Apps on workspaces", "workspace rules рабочие столы"], ["Default apps", "browser mail default по умолчанию браузер"]],
     agents: [["Accounts", "sign in sign-in login auth account subscription"],
              ["Budget", "usage quota limits"], ["Default agent", "system management antigravity agy claude codex"],
@@ -81,21 +93,28 @@ var items = {
              ["Time zone", "timezone clock"], ["Voice and machine spirit", "dictation whisper system management"]],
     modes: [["Recording", "music studio daw музыка студия запись"], ["Restore Normal", "normal reset обычный"]]
 }
-function matches(query, id) {
-    const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
-    if (!words.length) return []
-    return (items[id] || []).filter(i => words.every(w => (i[0] + " " + i[1]).toLowerCase().includes(w)))
-        .slice(0, 3).map(i => ({target: i[0], title: i[2] || i[0]}))
+function normalized(text) {
+    return text.toLowerCase().replace(/\u0451/g, "е").replace(/[-_./]+/g, " ").trim().replace(/\s+/g, " ")
 }
-function search(query) {
-    const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
-    return pages.filter(p => words.every(word => (p.title + " " + p.keywords).toLowerCase().includes(word))
-        || matches(query, p.id).length > 0)
+function matches(query, id, laptop = false) {
+    const words = normalized(query).split(" ").filter(Boolean)
+    if (!words.length) return []
+    return (items[id] || []).filter(i => {
+        if (laptop && ["Video memory", "AI / GPU"].includes(i[0])) return false
+        const haystack = normalized(i.join(" ")) + " " + i.join(" ").toLowerCase()
+        return words.every(w => haystack.includes(w))
+    }).slice(0, 3).map(i => ({target: i[0], title: i[2] || i[0]}))
+}
+function search(query, laptop = false) {
+    const words = normalized(query).split(" ").filter(Boolean)
+    return pages.filter(p => words.every(word => normalized(p.title + " " + p.keywords).includes(word))
+        || matches(query, p.id, laptop).length > 0)
 }
 function page(id) { return pages.find(p => p.id === id) || pages[0] }
 function target(query) {
     const text = query.toLowerCase()
-    const targets = [[/font size|размер шрифт/, "Font size (pt)"], [/font|шрифт/, "UI font"],
+    const targets = [[/palette studio|aether|wallpaper colors|цвета обоев/, "Palette Studio"],
+        [/font size|размер шрифт/, "Font size (pt)"], [/font|шрифт/, "UI font"],
         [/spacing unit|шаг отступ/, "Spacing unit"], [/focus ring/, "Focus ring width"],
         [/radius|rounding|metrics|geometry|радиус|скруглен|метрик|геометр/, "UI metrics"],
         [/gap|гап|отступ/, "Between tiled windows"], [/microphone|микрофон/, "Microphone"],

@@ -7,6 +7,7 @@ in
     ./base.nix
     ./boot-appearance.nix
     ./desktop.nix
+    ./welcome.nix
     ./greeter.nix
     ./hardware.nix
     ./features.nix

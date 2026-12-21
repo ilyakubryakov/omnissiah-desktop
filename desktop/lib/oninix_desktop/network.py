@@ -14,6 +14,7 @@ import subprocess
 
 from oninix_power import PPD_NAMES
 import tempfile
+from uuid import uuid4
 
 def split_nm(line):
     fields, field, escaped = [], '', False
@@ -40,15 +41,12 @@ def battery_watts(battery):
         return None
 
 def laptop_state():
-    result = {'battery': None, 'brightness': None, 'profile': None, 'profiles': []}
+    result = {'battery': None, 'brightness': None, 'kbd_brightness': None, 'profile': None, 'profiles': []}
     for battery in Path('/sys/class/power_supply').glob('*'):
         try:
             if (battery / 'type').read_text().strip() != 'Battery':
                 continue
             if (battery / 'scope').exists() and (battery / 'scope').read_text().strip() == 'Device':
-                continue
-            scope = battery / 'scope'
-            if scope.exists() and scope.read_text().strip() == 'Device':
                 continue
             result['battery'] = {'percent': int((battery / 'capacity').read_text()),
                                  'status': (battery / 'status').read_text().strip(),
@@ -59,6 +57,11 @@ def laptop_state():
     try:
         result['brightness'] = round(int(run(['brightnessctl', '-c', 'backlight', 'get'])) * 100 /
                                      int(run(['brightnessctl', '-c', 'backlight', 'max'])))
+    except (OSError, ValueError, ZeroDivisionError, subprocess.SubprocessError):
+        pass
+    try:
+        result['kbd_brightness'] = round(int(run(['brightnessctl', '-d', '*kbd*', 'get'])) * 100 /
+                                         int(run(['brightnessctl', '-d', '*kbd*', 'max'])))
     except (OSError, ValueError, ZeroDivisionError, subprocess.SubprocessError):
         pass
     for destination in PPD_NAMES:
@@ -209,10 +212,11 @@ def controls():
         except Exception:
             result[key] = None
     try:
-        lines = run(['nmcli', '-t', '-f', 'UUID,NAME,TYPE,ACTIVE', 'connection', 'show']).decode().splitlines()
-        result['connections'] = [dict(zip(['uuid', 'name', 'type', 'active'], split_nm(line))) for line in lines]
+        result['connections'] = saved_connections()
+        result['vpns'] = nm_vpns(result['connections'])
     except Exception:
         result['connections'] = None
+        result['vpns'] = None
     try:
         result['network'] = network_state()
     except Exception:
@@ -236,11 +240,73 @@ def controls():
         result['awake'] = None
     return result
 
+def saved_connections():
+    fields = 'UUID,NAME,TYPE,ACTIVE,STATE,FILENAME'
+    lines = run(['nmcli', '-t', '-f', fields, 'connection', 'show']).decode().splitlines()
+    result = []
+    for line in lines:
+        row = split_nm(line)
+        if len(row) != 6:
+            continue
+        uuid, name, kind, active, state, filename = row
+        connection = dict(uuid=uuid, name=name, type=kind, active=active)
+        if kind in ('vpn', 'wireguard'):
+            connection['editable'] = Path(filename).parent == Path('/etc/NetworkManager/system-connections')
+            connection['phase'] = state
+        result.append(connection)
+    return result
+
+def nm_vpns(connections):
+    profiles = []
+    for c in connections:
+        if (c.get('type') not in ('wireguard', 'vpn') or not c.get('editable') or not c.get('name')
+                or c.get('active') not in ('yes', 'no')
+                or not re.fullmatch(r'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}', c.get('uuid', ''), re.I)):
+            continue
+        state = {'activated': 'connected', 'activating': 'connecting', 'deactivating': 'disconnecting'}.get(
+            c.get('phase'), 'connecting' if c['active'] == 'yes' else 'disconnected')
+        profiles.append({'source': 'nm', 'id': 'nm-' + c['uuid'], 'uuid': c['uuid'], 'name': c['name'], 'type': c['type'],
+                         'active': 'yes' if state == 'connected' else 'no', 'state': state,
+                         'provider': 'WireGuard' if c['type'] == 'wireguard' else 'NetworkManager VPN'})
+    return profiles
+
+def set_nm_vpn(ident, action):
+    if action not in ('up', 'down', 'ask'):
+        raise ValueError('Invalid VPN action')
+    try:
+        profile = next((p for p in nm_vpns(saved_connections()) if p['id'] == ident), None)
+        if profile is None:
+            raise RuntimeError('VPN profile unavailable. Refresh Connections.')
+        if profile['state'] == 'disconnecting' or profile['state'] == 'connecting' and action != 'down':
+            raise RuntimeError('Wait for the current VPN operation.')
+        if (profile['state'] != 'disconnected') == (action != 'down'):
+            return
+        if action == 'ask':
+            subprocess.Popen(['oninix-app', 'kitty', '--hold', '--title', 'VPN sign-in', 'nmcli',
+                              '--ask', 'connection', 'up', 'uuid', profile['uuid']], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            return
+        run(['nmcli', '--wait', '0', 'connection', action, 'uuid', profile['uuid']], timeout=8)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        if isinstance(error, subprocess.CalledProcessError) and b'secret' in (error.stderr or b'').lower():
+            raise RuntimeError('VPN credentials required. Use Sign in to connect with a prompt.') from None
+        raise RuntimeError('VPN action failed. Check NetworkManager, credentials and permissions.') from None
+
 def wifi_device():
     for fields in map(split_nm, run(['nmcli', '-t', '-f', 'DEVICE,TYPE,STATE', 'device']).decode().splitlines()):
         if len(fields) >= 3 and fields[1] == 'wifi' and fields[2] != 'unmanaged':
             return fields[0]
     return None
+
+def wifi_auth(security):
+    flags = security.upper().split()
+    if not flags or flags == ['--']:
+        return 'open'
+    if all(flag in ('OWE', 'OWE-TM') for flag in flags):
+        return 'owe'
+    if all(flag in ('WPA', 'WPA1', 'WPA2', 'WPA3') for flag in flags):
+        return 'password'
+    return 'other'
 
 def wifi():
     device = wifi_device()
@@ -274,6 +340,7 @@ def wifi():
                 continue
             saved = known.get(fields[1])
             row = {'ssid': fields[1], 'signal': int(fields[2] or 0), 'security': fields[3].strip(),
+                   'auth': wifi_auth(fields[3]),
                    'active': fields[0] == '*', 'known': saved[0] if saved else None,
                    'priority': saved[1] if saved else None}
             best = networks.get(row['ssid'])
@@ -291,39 +358,82 @@ def wifi_priority(uuid, value):
         raise ValueError('Saved Wi-Fi network is unavailable')
     run(['nmcli', 'connection', 'modify', 'uuid', uuid, 'connection.autoconnect-priority', str(value)])
 
-def wifi_connect(ssid, password):
+def wifi_forget(uuid):
+    row = next((n for n in wifi()['networks'] if n['known'] == uuid and uuid), None)
+    if not row:
+        raise ValueError('Saved network is unavailable')
+    if not delete_inactive_wifi(uuid, row['active']):
+        raise ValueError('Disconnect this network before forgetting it')
+
+def delete_inactive_wifi(uuid, active_in_scan=False):
+    active = run(['nmcli', '-g', 'UUID', 'connection', 'show', '--active']).decode().splitlines()
+    if active_in_scan or uuid in active:
+        return False
+    run(['nmcli', 'connection', 'delete', 'uuid', uuid])
+    return True
+
+class WifiAuthError(ValueError):
+    def __init__(self, uuid):
+        super().__init__('Could not authenticate. Check the Wi-Fi password.')
+        self.uuid = uuid
+
+def wifi_connect(ssid, password, expected_uuid=None, expected_auth=None):
     state = wifi()
     net = next((n for n in state['networks'] if n['ssid'] == ssid), None)
     if net is None:
         raise ValueError('Network not found; scan again')
-    security = net['security'] if net['security'] != '--' else ''
+    security = net['security']
+    auth = wifi_auth(security)
+    if expected_uuid is not None and (net['known'] or '') != expected_uuid:
+        raise ValueError('Wi-Fi profile changed. Choose the network again.')
+    if (expected_auth is not None and auth != expected_auth) or (password and auth != 'password'):
+        raise ValueError('Wi-Fi security changed. Choose the network again.')
+    if '\n' in password or '\r' in password:
+        raise ValueError('Invalid Wi-Fi password')
+    if net['active']:
+        return
     if net['known'] and not password:
         try:
+            if auth == 'owe':
+                key = run(['nmcli', '-g', 'wifi-sec.key-mgmt', 'connection', 'show', 'uuid', net['known']])
+                if key.strip() != b'owe':
+                    raise ValueError('Saved profile is not Enhanced Open. Review Network settings.')
             run(['nmcli', 'connection', 'up', 'uuid', net['known']], timeout=60)
-        except subprocess.SubprocessError:
+        except subprocess.SubprocessError as error:
+            if auth == 'password' and re.search(rb'secrets|password|authentication', getattr(error, 'stderr', b'') or b'', re.I):
+                raise WifiAuthError(net['known']) from None
             raise ValueError('Could not connect to ' + ssid)
         return
-    if not security:
+    if auth == 'open':
         run(['nmcli', 'device', 'wifi', 'connect', ssid, 'ifname', state['device']], timeout=60)
         return
-    if '802.1X' in security:
-        raise ValueError('Enterprise network: use Network settings')
-    if not password:
+    if auth == 'other':
+        raise ValueError('Unsupported Wi-Fi security. Use Network settings.')
+    if auth == 'password' and not password:
         raise ValueError('Password required')
-    if any(char in password for char in '\r\n\0'):
-        raise ValueError('Password must be a single line')
     uuid, created = net['known'], False
     if not uuid:
-        key = 'sae' if 'WPA3' in security and 'WPA2' not in security else 'wpa-psk'
-        out = run(['nmcli', 'connection', 'add', 'type', 'wifi', 'ifname', state['device'], 'con-name', ssid,
-                   'ssid', ssid, 'wifi-sec.key-mgmt', key]).decode()
-        uuid, created = re.search(r'\(([0-9a-f-]{36})\)', out).group(1), True
+        key = 'owe' if auth == 'owe' else 'sae' if 'WPA3' in security and 'WPA2' not in security else 'wpa-psk'
+        uuid = str(uuid4())
+        run(['nmcli', 'connection', 'add', 'type', 'wifi', 'ifname', state['device'], 'con-name', ssid,
+                    'connection.uuid', uuid, 'ssid', ssid, 'wifi-sec.key-mgmt', key])
+        created = True
     try:
-        with tempfile.NamedTemporaryFile(mode='w', prefix='wifi-', dir=runtime()) as secret:
-            secret.write(f'802-11-wireless-security.psk:{password}\n')
-            secret.flush()
-            run(['nmcli', 'connection', 'up', 'uuid', uuid, 'passwd-file', secret.name], timeout=60)
-    except (OSError, subprocess.SubprocessError):
+        up = ['nmcli', 'connection', 'up', 'uuid', uuid]
+        if auth == 'owe':
+            run(up, timeout=60)
+        else:
+            with tempfile.NamedTemporaryFile(mode='w', dir=runtime()) as secret:
+                secret.write(f'802-11-wireless-security.psk:{password}\n')
+                secret.flush()
+                run(up + ['passwd-file', secret.name], timeout=60)
+    except subprocess.SubprocessError:
         if created:
-            run(['nmcli', 'connection', 'delete', 'uuid', uuid])
-        raise ValueError('Could not connect: check the password') from None
+            try:
+                if not delete_inactive_wifi(uuid):
+                    return
+            except subprocess.SubprocessError:
+                pass
+        if auth == 'password':
+            raise WifiAuthError(net['known'] or '') from None
+        raise ValueError('Could not connect using Enhanced Open') from None

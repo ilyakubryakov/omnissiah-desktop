@@ -153,7 +153,9 @@ Rectangle {
         if (!deed || preview) return
         if (deed.kind === "link") { Qt.openUrlExternally(deed.url); return }
         if (deed.kind === "code") {
-            if (!DesktopData.busy) DesktopData.act("notification-copy-code", [Logic.reference(root.notification)])
+            const entry = NotificationService.entryOf(root.notification.id)
+            if (entry && NotificationService.owner && !DesktopData.busy)
+                DesktopData.act("notification-copy-code", [NotificationService.owner + "/" + String(entry.wire)])
             return
         }
         if (deed.kind === "action") {

@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+import argparse
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+from oninix_store import Store
+
+parser = argparse.ArgumentParser(description='Count or explicitly scrub OTP-like notification history')
+parser.add_argument('--db', required=True, type=Path, help='synthetic/offline SQLite database')
+mode = parser.add_mutually_exclusive_group(required=True)
+mode.add_argument('--count', action='store_true', help='read-only count')
+mode.add_argument('--scrub', action='store_true', help='rewrite matching history in this database')
+args = parser.parse_args()
+store = Store(args.db, readonly=not args.scrub, create=False)
+try:
+    print(store.privacy_scrub(write=args.scrub))
+finally:
+    store.close()

@@ -233,10 +233,36 @@ def desktop_cache_stale() -> bool:
     return True
 
 def main() -> None:
-    show_actions = sys.argv[1:] == ["--show-actions"]
-    if len(sys.argv) > 1 and not show_actions:
+    if sys.argv[1:] == ["--palette"]:
+        import oninix_commands
+        oninix_commands.serve(sys.modules[__name__])
+        return
+    if not sys.argv[1:] and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        try:
+            panel = subprocess.run(["oninix-shell", "ipc", "call", "commands", "toggle"],
+                                   capture_output=True, timeout=2, check=False)
+            if not panel.returncode and panel.stdout.strip() == b"true":
+                return
+        except (OSError, subprocess.SubprocessError):
+            pass
+    show = {"--show-actions": "Actions", "--show-agents": "Agents", "--show-projects": "Projects",
+            "--show-search": "Files"}
+    selected = show.get(sys.argv[1]) if len(sys.argv) == 2 else None
+    if len(sys.argv) > 1 and not selected:
         if sys.argv[1] == "refresh":
             refresh_cache()
+            return
+        if sys.argv[1] == "agents":
+            if os.environ.get("ROFI_RETV", "0") == "1":
+                from oninix_commands import start_agent
+                directory = Path(os.environ.get("ROFI_INFO", "")).resolve()
+                if directory.is_relative_to(PROJECTS) and directory.is_dir():
+                    start_agent(sys.modules[__name__], directory)
+            else:
+                print("\0prompt\x1fAgents")
+                print("\0no-custom\x1ftrue")
+                print("\0markup-rows\x1ftrue")
+                list_projects()
             return
         if sys.argv[1] not in {"projects", "files", "actions"}:
             raise SystemExit("Usage: oninix-launcher [refresh|projects|files|actions]")
@@ -255,9 +281,9 @@ def main() -> None:
     except OSError:
         icon_theme = "Papirus-Dark"
     reload = ["-drun-reload-desktop-cache"] if desktop_cache_stale() else []
-    command = ["rofi", "-no-config", "-drun-use-desktop-cache", *reload, "-show", "Actions" if show_actions else "drun", "-modes",
+    command = ["rofi", "-no-config", "-drun-use-desktop-cache", *reload, "-show", selected or "drun", "-modes",
                ",".join(["drun", cached_mode("projects", script), cached_mode("files", script),
-                         "Actions:" + shlex.join([script, "actions"])]),
+                         "Agents:" + shlex.join([script, "agents"]), "Actions:" + shlex.join([script, "actions"])]),
                "-display-drun", "Apps", "-show-icons", "-icon-theme", icon_theme,
                "-application-fallback-icon", "application-x-executable", "-matching", "fuzzy",
                "-theme", str(share / "hypr/launcher.rasi"), "-theme-str", colors,

@@ -20,6 +20,7 @@ def status():
     error = live.get('error', '') if running else ('' if config['mode'] == 'static' else 'The live wallpaper service is not running')
     return {
         'mode': config['mode'], 'item': item,
+        'paused': config.get('paused', False), 'battery': config.get('battery', 'play'),
         'state': state if config['mode'] == 'live' else 'stopped',
         'reason': live.get('reason', '') if running and config['mode'] == 'live' else '',
         'error': error, 'output': live.get('output') or main_output(),

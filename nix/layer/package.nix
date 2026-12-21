@@ -1,7 +1,8 @@
 { pkgs, lib, buildEnv, callPackage, makeWrapper, runCommand, writeText, extraPackages ? [ ] }:
 let
   share = callPackage ../pkgs/share.nix { softwareRendering = true; };
-  luciole = callPackage ../pkgs/luciole.nix { inherit pkgs; };
+  apps = callPackage ../pkgs/desktop-apps.nix { };
+  inherit (apps) folio;
   retrosmartIcons = callPackage ../pkgs/retrosmart-icon-theme.nix { };
   fonts = with pkgs; [ inter nerd-fonts.jetbrains-mono nerd-fonts.symbols-only noto-fonts-color-emoji ];
   fontConfig = writeText "oninix-layer-fonts.conf" ''
@@ -145,11 +146,11 @@ let
   portalsConf = writeText "hyprland-portals.conf" ''
     [preferred]
     default=hyprland;gtk
-    org.freedesktop.impl.portal.FileChooser=luciole;gtk
+    org.freedesktop.impl.portal.FileChooser=folio;gtk
   '';
   mimeDefaults = writeText "hyprland-mimeapps.list" ''
     [Default Applications]
-    inode/directory=dev.noctalia.luciole.desktop
+    inode/directory=folio.desktop
   '';
   integration = runCommand "oninix-layer-integration" { } ''
     mkdir -p "$out/bin" "$out/share/oninix-layer/systemd/user"
@@ -164,10 +165,10 @@ let
     ln -s ${fontConfig} "$out/share/oninix-layer/fonts.conf"
     chmod +x "$out/bin/"*
     mkdir -p "$out/share/oninix-layer/dbus-1/services" "$out/share/xdg-desktop-portal" "$out/share/applications"
-    cp ${luciole}/share/dbus-1/services/dev.noctalia.luciole.FileManager1.service \
+    cp ${folio}/share/dbus-1/services/org.omarchy.folio.FileManager1.service \
       "$out/share/oninix-layer/dbus-1/services/org.freedesktop.FileManager1.service"
-    cp ${luciole}/share/dbus-1/services/org.freedesktop.impl.portal.desktop.luciole.service \
-      "$out/share/oninix-layer/dbus-1/services/org.freedesktop.impl.portal.desktop.luciole.service"
+    cp ${folio}/share/dbus-1/services/org.freedesktop.impl.portal.desktop.folio.service \
+      "$out/share/oninix-layer/dbus-1/services/org.freedesktop.impl.portal.desktop.folio.service"
     cp ${portalsConf} "$out/share/xdg-desktop-portal/hyprland-portals.conf"
     cp ${mimeDefaults} "$out/share/applications/hyprland-mimeapps.list"
     ${lib.concatStringsSep "\n" (lib.mapAttrsToList (file: content:
@@ -177,10 +178,10 @@ let
 in
 buildEnv {
   name = "oninix-layer";
-  paths = [ share terminal integration ] ++ (with pkgs; [
+  paths = [ share terminal integration ] ++ apps.packages ++ (with pkgs; [
     quickshell fuzzel rofi imagemagick wl-clipboard cliphist grim slurp swappy wf-recorder
     hyprpicker (tesseract.override { enableLanguages = [ "eng" "rus" ]; }) zbar
-    brightnessctl playerctl pavucontrol hyprsunset luciole satty papirus-icon-theme cava libcanberra sound-theme-freedesktop
+    brightnessctl playerctl pavucontrol hyprsunset satty papirus-icon-theme cava libcanberra sound-theme-freedesktop
     libnotify glib jq bubblewrap gum nvd pciutils whisper-cpp ffmpeg-headless btop
   ]) ++ lib.optional (pkgs.config.allowUnfree or false) retrosmartIcons ++ extraPackages;
   pathsToLink = [ "/bin" "/share" ];

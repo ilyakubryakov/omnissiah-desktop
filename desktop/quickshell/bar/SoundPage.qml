@@ -5,6 +5,8 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import Quickshell.Services.Pipewire
+import Quickshell.Services.Mpris
+import "DeviceLogic.js" as Devices
 import "../shared" as Shared
 
 ColumnLayout {
@@ -30,21 +32,37 @@ ColumnLayout {
         objects: root.nodes
     }
     function deviceName(node) {
-        return (node.description || node.name || "Audio device").replace(/^.* HD Audio /, "");
+        return Devices.audioLabel(node)
+    }
+    readonly property var streams: {
+        const rows = nodes.filter(n => n.isStream).map(n => ({
+            id: n.id, name: n.name, label: deviceName(n), recording: n.isSink
+        }))
+        const anonymous = rows.filter(r => !r.recording && /^(Audio device|Playback|Audio Stream|Stream)$/i.test(r.label))
+        if (anonymous.length === 1) {
+            const candidates = Mpris.players.values.filter(p => p.playbackState === MprisPlaybackState.Playing &&
+                p.identity && !rows.some(r => r.label.toLowerCase().includes(p.identity.toLowerCase())))
+            if (candidates.length === 1) anonymous[0].label = candidates[0].identity
+        }
+        return rows
     }
     component DevicePicker: UiComboBox {
         id: picker
         required property bool input
         readonly property var devices: root.nodes.filter(n => !n.isStream && n.isSink !== input)
+            .map(n => ({id: n.id, name: n.name, label: root.deviceName(n)}))
         Layout.preferredWidth: Shared.DesktopStyle.px(300)
-        model: devices.map(n => root.deviceName(n))
-        currentIndex: devices.indexOf(input ? Pipewire.defaultAudioSource : Pipewire.defaultAudioSink)
+        model: devices.map(n => n.label)
+        currentIndex: devices.findIndex(n => n.id === (input ? Pipewire.defaultAudioSource : Pipewire.defaultAudioSink)?.id)
         Accessible.name: input ? "Input device" : "Output device"
         onActivated: index => {
+            const choice = devices[index]
+            const node = choice ? Devices.nodeFor(root.nodes, choice) : null
+            if (!node || node.isStream || node.isSink === input) return
             if (input)
-                Pipewire.preferredDefaultAudioSource = devices[index];
+                Pipewire.preferredDefaultAudioSource = node
             else
-                Pipewire.preferredDefaultAudioSink = devices[index];
+                Pipewire.preferredDefaultAudioSink = node
         }
         palette.button: Colors.selection
         palette.buttonText: Colors.foreground
@@ -57,6 +75,12 @@ ColumnLayout {
         id: volume
         required property var node
         readonly property var audio: node?.audio ?? null
+        Keys.onPressed: event => {
+            if (audio && event.key === Qt.Key_M && !event.isAutoRepeat && event.modifiers === Qt.NoModifier) {
+                audio.muted = !audio.muted
+                event.accepted = true
+            }
+        }
         spacing: Shared.DesktopStyle.space2
         UiSlider {
             id: volSlider
@@ -65,6 +89,13 @@ ColumnLayout {
             enabled: !!volume.audio
             tint: volume.audio?.muted ? Colors.muted : Colors.accent
             onMoved: if (volume.audio) volume.audio.volume = value
+            Keys.onPressed: event => {
+                if (!volume.audio || event.modifiers !== Qt.NoModifier ||
+                    ![Qt.Key_Left, Qt.Key_Right].includes(event.key)) return
+                const delta = event.key === Qt.Key_Left ? -0.05 : 0.05
+                volume.audio.volume = Math.max(0, Math.min(1, volume.audio.volume + delta))
+                event.accepted = true
+            }
             Accessible.name: "Volume " + (volume.node?.description || "")
             Binding {
                 target: volSlider; property: "value"
@@ -90,6 +121,20 @@ ColumnLayout {
 
     SettingsGroup {
         title: "Output"
+        footer: "Focus a volume slider · ← / → adjust by 5% · M toggles mute"
+        SettingsRow {
+            visible: !!Shared.AudioState.sink && !!Pipewire.defaultAudioSource
+            title: "Mute input and output"
+            subtitle: "Unmute each device separately"
+            UiButton {
+                text: "Mute both"
+                enabled: !Shared.AudioState.sink?.audio?.muted || !Pipewire.defaultAudioSource?.audio?.muted
+                onClicked: {
+                    if (Pipewire.defaultAudioSource?.audio) Pipewire.defaultAudioSource.audio.muted = true
+                    if (Shared.AudioState.sink?.audio) Shared.AudioState.sink.audio.muted = true
+                }
+            }
+        }
         SettingsRow {
             title: "Output device"
             DevicePicker { input: false }
@@ -100,11 +145,21 @@ ColumnLayout {
             SystemSoundsButton {}
         }
         SettingsRow {
-            visible: !!Pipewire.defaultAudioSink
+            visible: !!Shared.AudioState.sink
             title: "Volume"
             Loader {
-                active: !!Pipewire.defaultAudioSink
-                sourceComponent: VolumeControl { node: Pipewire.defaultAudioSink }
+                active: !!Shared.AudioState.sink
+                sourceComponent: VolumeControl { node: Shared.AudioState.sink }
+            }
+        }
+        SettingsRow {
+            visible: !!Shared.AudioState.selected && Shared.AudioState.selected !== Shared.AudioState.sink
+            title: "DSP input"
+            subtitle: Shared.AudioState.sink ? "Level before processing · media keys adjust the output"
+                : "No single output detected · media keys paused"
+            Loader {
+                active: !!Shared.AudioState.selected && Shared.AudioState.selected !== Shared.AudioState.sink
+                sourceComponent: VolumeControl { node: Shared.AudioState.selected }
             }
         }
     }
@@ -148,12 +203,12 @@ ColumnLayout {
             subtitle: "No applications playing or recording audio"
         }
         Repeater {
-            model: root.nodes.filter(n => n.isStream)
+            model: root.streams
             SettingsRow {
                 id: stream
                 required property var modelData
-                title: root.deviceName(modelData)
-                VolumeControl { node: stream.modelData }
+                title: modelData.label
+                VolumeControl { node: Devices.nodeFor(root.nodes, stream.modelData) }
             }
         }
     }

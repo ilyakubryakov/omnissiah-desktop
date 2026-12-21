@@ -7,6 +7,7 @@ import re
 import time
 
 from oninix_files import write_json
+from oninix_store import protected, logged_action_key
 
 TIERS = ('important', 'quiet', 'hidden')
 KEEP_DAYS = 21
@@ -132,8 +133,9 @@ class Monitor:
                 return
             level = (hints.get('urgency') or {}).get('data', 1)
             self.pending = {k: v for k, v in self.pending.items() if now - v['at'] < 30}
+            summary, body = protected(str(data[3]), str(data[4]))
             self.pending[(message.get('sender'), message.get('cookie'))] = {
-                'at': now, 'app': str(data[0]), 'summary': str(data[3]), 'body': str(data[4]),
+                'at': now, 'app': str(data[0]), 'summary': summary, 'body': body,
                 'replaces': data[1] if isinstance(data[1], int) else 0,
                 'entry': str((hints.get('desktop-entry') or {}).get('data', '')),
                 'urgency': URGENCY[level] if level in (0, 1, 2) else 'normal'}
@@ -147,7 +149,7 @@ class Monitor:
                                      'app': call['app'], 'entry': call['entry'], 'summary': call['summary'],
                                      'body': call['body'], 'urgency': call['urgency']})
         elif kind == 'signal' and member == 'ActionInvoked' and len(data) == 2:
-            self.write({'e': 'action', 'o': message.get('sender'), 'id': data[0], 'key': str(data[1])})
+            self.write({'e': 'action', 'o': message.get('sender'), 'id': data[0], 'key': logged_action_key(data[1])})
         elif kind == 'signal' and member == 'NotificationClosed' and len(data) == 2:
             self.write({'e': 'closed', 'o': message.get('sender'), 'id': data[0], 'reason': data[1]})
 

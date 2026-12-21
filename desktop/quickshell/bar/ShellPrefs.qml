@@ -19,6 +19,17 @@ Singleton {
         return NotificationLogic.popupPrefs(value)
     }
     function setNotificationPopups(patch) { send("notification-popups", patch) }
+    property var savedClock: ({format: 0, sunday: false})
+    readonly property var clock: {
+        const value = Object.assign({}, savedClock)
+        for (const task of [activeTask].concat(queue))
+            if (task?.[0] === "clock") Object.assign(value, task[1])
+        return value
+    }
+    readonly property string clockFormat: ["ddd d · HH:mm", "HH:mm", "HH:mm:ss", "ddd d · h:mm AP"][clock.format]
+    function nextClock() { send("clock", {format: (clock.format + 1) % 4}) }
+    function toggleWeekStart() { send("clock", {sunday: !clock.sunday}) }
+    readonly property string compactTime: ["HH:mm", "HH:mm", "HH:mm:ss", "h:mm AP"][clock.format]
     property var savedAiChip: ({ pinned: [], window: "max" })
     readonly property var aiChip: aiChipPreview(savedAiChip, [activeTask].concat(queue))
     function aiChipPrefs(value) {
@@ -74,6 +85,7 @@ Singleton {
             savedLaunchpad = data.prefs.launchpad || null
         const popups = NotificationLogic.popupPrefs(data.prefs.notificationPopups)
         if (JSON.stringify(savedNotificationPopups) !== JSON.stringify(popups)) savedNotificationPopups = popups
+        if (data.prefs.clock && JSON.stringify(savedClock) !== JSON.stringify(data.prefs.clock)) savedClock = data.prefs.clock
         const chip = aiChipPrefs(data.prefs.aiChip)
         if (JSON.stringify(savedAiChip) !== JSON.stringify(chip)) savedAiChip = chip
         for (const key of ["looks", "devices"])

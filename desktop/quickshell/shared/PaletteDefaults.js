@@ -14,7 +14,7 @@ var values = {
   "claudeBrand": "#d97757",
   "statusWarning": "#c1893e",
   "statusAvailable": "#8c9a62",
-  "statusUrgent": "#b8473a",
+  "statusUrgent": "#d65f4c",
   "red": "#b8473a",
   "green": "#8c9a62",
   "yellow": "#c1893e",

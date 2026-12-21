@@ -3,6 +3,7 @@ import fcntl
 import hashlib
 import json
 import os
+from collections import Counter
 from pathlib import Path
 import re
 import subprocess
@@ -12,6 +13,7 @@ from oninix_files import atomic_write
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'themes'))
 import ui_metrics
+import studio_palettes
 
 import oninix_hypr
 
@@ -20,6 +22,7 @@ from . import common
 DESKTOP_DEFAULTS = {'panel_corners': 'flat', 'panel_backgrounds': 'follow', 'window_corners': 'flat', 'gap': '0', 'outer': '0', 'motion': 'off', 'density': 'compact',
                     'effects': 'classic', 'effects_anim': 'spring', 'effects_border': 'gradient',
                     'effects_blur': 'glass', 'effects_dim': 'subtle', 'effects_squircle': 'on',
+                    'terminal_opacity': '85', 'terminal_blur': 'on', 'blur_strength': 'default',
                     **ui_metrics.preference_defaults()}
 
 EFFECT_PRESETS = {'classic', 'omarchy', 'haiku', 'breeze'}
@@ -28,8 +31,37 @@ def default_effects():
     value = os.environ.get('ONINIX_HYPR_EFFECTS', '')
     return value if value in EFFECT_PRESETS else 'classic'
 
+LEGACY_TERMINAL_BLUR_ON = {'soft', 'glass', 'strong'}
+
+def _state_dir():
+    return Path(os.environ.get('XDG_STATE_HOME') or str(Path.home() / '.local/state'))
+
+def kitty_appearance_path():
+    return _state_dir() / 'theme/kitty-appearance.conf'
+
+def kitty_appearance_text(prefs):
+    raw_opacity = str(prefs.get('terminal_opacity', '85'))
+    opacity_pct = int(raw_opacity) if len(raw_opacity) <= 4 and raw_opacity.isascii() and raw_opacity.isdigit() else 85
+    opacity = max(50, min(100, opacity_pct)) / 100.0
+    blur_on = prefs.get('terminal_blur', 'on') != 'off'
+    blur = 16 if blur_on else 0
+    return f'# Managed by Control Station (Appearance -> Windows -> Terminal)\nbackground_opacity {opacity:.2f}\nbackground_blur {blur}\n'
+
+def signal_kitty():
+    for proc in ('kitty', '.kitty-wrapped'):
+        try:
+            subprocess.run(['pkill', '-USR1', '-x', proc], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+def apply_kitty_appearance(prefs):
+    path = kitty_appearance_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(path, kitty_appearance_text(prefs))
+    signal_kitty()
+
 def desktop_path():
-    return Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state'))) / 'theme/desktop.conf'
+    return _state_dir() / 'theme/desktop.conf'
 
 def stored_desktop_keys():
     try:
@@ -46,9 +78,14 @@ def desktop_preferences():
                 continue
             key, value = line.split('=', 1)
             stored[key] = value
-            if key in values and valid_preference(key, value):
-                values[key] = value
-    except (OSError, ValueError):
+            try:
+                if key == 'terminal_blur' and value in LEGACY_TERMINAL_BLUR_ON:
+                    values['terminal_blur'] = 'on'
+                elif key in values and valid_preference(key, value):
+                    values[key] = value
+            except ValueError:
+                continue
+    except OSError:
         pass
     for key in ('panel_corners', 'window_corners'):
         legacy = stored.get('windows', 'flat')
@@ -60,7 +97,9 @@ def desktop_preferences():
 def valid_preference(key, value):
     if key.startswith('ui_'):
         return ui_metrics.valid_preference(key, value)
-    return (key in {'gap', 'outer'} and value.isdigit() and 0 <= int(value) <= 24 and int(value) % 2 == 0) or value in {
+    if key == 'terminal_opacity':
+        return isinstance(value, str) and len(value) <= 4 and value.isascii() and value.isdigit() and 50 <= int(value) <= 100
+    return (key in {'gap', 'outer'} and isinstance(value, str) and len(value) <= 4 and value.isascii() and value.isdigit() and 0 <= int(value) <= 24 and int(value) % 2 == 0) or value in {
         'panel_corners': {'flat', 'soft'}, 'window_corners': {'flat', 'soft'},
         'panel_backgrounds': {'follow', 'own'}, 'motion': {'off', 'subtle', 'smooth'},
         'density': {'compact', 'comfortable'}, 'agent': AGENTS,
@@ -70,6 +109,8 @@ def valid_preference(key, value):
         'effects_blur': {'glass', 'soft', 'off'},
         'effects_dim': {'off', 'subtle'},
         'effects_squircle': {'on', 'off'},
+        'terminal_blur': {'on', 'off'},
+        'blur_strength': {'default', 'soft', 'glass', 'strong'},
     }.get(key, set())
 
 def set_desktop_preference(key, value):
@@ -83,6 +124,9 @@ def set_desktop_preference(key, value):
     with (path.parent / 'desktop.lock').open('w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         old = path.read_bytes() if path.exists() else None
+        terminal_changed = key in {'terminal_opacity', 'terminal_blur'}
+        kitty_path = kitty_appearance_path() if terminal_changed else None
+        old_kitty = kitty_path.read_bytes() if (kitty_path is not None and kitty_path.exists()) else None
         prefs = desktop_preferences()
         prefs.pop('agent')
         if key != 'effects' and 'effects' not in stored_desktop_keys():
@@ -93,10 +137,12 @@ def set_desktop_preference(key, value):
         atomic_write(path, ''.join(f'{k}={v}\n' for k, v in prefs.items()))
         expression = 'ONINIX_APPEARANCE_LIVE = true; dofile(' + json.dumps(str(common.SHARE / 'hypr/appearance.lua')) + ')'
         metrics = key in {'panel_corners', 'panel_backgrounds', 'window_corners', 'density'} or key.startswith('ui_')
-        compositor = None if key in {'panel_corners', 'panel_backgrounds', 'density'} else (
-            'reload' if key in {'effects', 'window_corners'} or key.startswith('effects_') else 'eval')
+        compositor = None if key in {'panel_corners', 'panel_backgrounds', 'density', 'terminal_opacity'} else (
+            'reload' if key in {'effects', 'window_corners', 'terminal_blur', 'blur_strength'} or key.startswith('effects_') else 'eval')
 
-        def apply(strict):
+        def apply(strict, active_prefs):
+            if terminal_changed:
+                apply_kitty_appearance(active_prefs)
             if metrics:
                 common.run(['oninix-theme', 'metrics-apply'], timeout=120)
             if compositor == 'reload':
@@ -106,14 +152,26 @@ def set_desktop_preference(key, value):
                 if strict and output != 'ok':
                     raise RuntimeError('Hyprland could not apply desktop appearance')
         try:
-            apply(True)
+            apply(True, prefs)
         except Exception:
             if old is None:
                 path.unlink(missing_ok=True)
             else:
                 atomic_write(path, old)
+            if terminal_changed and kitty_path is not None:
+                if old_kitty is None:
+                    kitty_path.unlink(missing_ok=True)
+                else:
+                    atomic_write(kitty_path, old_kitty)
             try:
-                apply(False)
+                if terminal_changed:
+                    signal_kitty()
+                if metrics:
+                    common.run(['oninix-theme', 'metrics-apply'], timeout=120)
+                if compositor == 'reload':
+                    common.run(oninix_hypr.argv('reload'), timeout=10)
+                elif compositor == 'eval':
+                    common.run(oninix_hypr.argv('eval', expression))
             except Exception:
                 pass
             raise
@@ -134,12 +192,8 @@ def appearance():
     wallpaper = wallpaper_command('wallpaper-config')
     directory = wallpaper.get('directory', '')
     wallpaper['directoryUrl'] = Path(directory).as_uri() if directory and Path(directory).is_absolute() else ''
-    for directory in sorted((repo / 'themes').iterdir()):
-        if not (directory / 'colors.toml').is_file():
-            continue
-        import tomllib
-        colors = tomllib.loads((directory / 'colors.toml').read_text())
-        palettes.append({'id': directory.name, 'mode': colors['mode'],
+    def append_palette(name, label, colors):
+        palettes.append({'id': name, 'title': label, 'local': bool(label), 'mode': colors['mode'],
                          'background': colors['background'],
                          'surface': colors.get('light_background', colors['background']),
                          'accent': colors['accent'],
@@ -147,6 +201,16 @@ def appearance():
                          'muted': colors.get('muted', colors['foreground']),
                          'warn': colors.get('yellow', colors['accent']),
                          'error': colors.get('red', colors['accent'])})
+    import tomllib
+    for path in sorted((repo / 'themes').glob('*/colors.toml')):
+        if path.is_file():
+            append_palette(path.parent.name, '', tomllib.loads(path.read_text()))
+    local = list(studio_palettes.catalog())
+    labels = Counter(label.casefold() for _, label, _ in local)
+    for name, label, colors in local:
+        if labels[label.casefold()] > 1:
+            label += ' · ' + name[-6:].upper()
+        append_palette(name, label, colors)
     schedule = json.loads(common.run(['oninix-theme-schedule', '--status']))
     metric_settings, metric_values = ui_metrics.resolve(desktop_preferences())
     return {'desktop': desktop_preferences(), 'metrics': {'settings': metric_settings, 'effective': metric_values},
@@ -224,6 +288,7 @@ BEOS_REPLICANTS = {'workspaces', 'pulse', 'ai', 'media', 'meeting', 'care', 'wea
 PLASMA_TRAY_ITEMS = {'notebook', 'shelf', 'tools', 'controls', 'network', 'volume', 'microphone',
                      'notifications', 'doctor', 'updates', 'resources', 'ai', 'media', 'weather', 'capture'}
 PANEL_ACTIONS = {
+    'panel-mode', 'dock-radius', 'dock-bar-radius', 'dock-bar-clock',
     'layout', 'panel-width', 'panel-height', 'panel-radius', 'panel-opacity', 'panel-background',
     'adaptive-panels', 'group-tone', 'group-strength', 'button-mode', 'button-tone', 'button-strength',
     'dock-visibility', 'dock-position', 'dock-icon-size', 'dock-magnify', 'dock-icon-style', 'dock-running', 'dock-shelf',
@@ -238,13 +303,98 @@ PANEL_ACTIONS = {
     'plasma-click-active', 'plasma-middle-click', 'plasma-clock-lines', 'plasma-peek', 'plasma-tray-inline',
 }
 
+def delete_palette(name):
+    import oninix_shell as shell
+
+    invalid = 'Check saved appearance settings before removing this palette.'
+
+    def uses(snapshot):
+        if not isinstance(snapshot, dict) or not isinstance(snapshot.get('files'), dict):
+            raise ValueError(invalid)
+        files = snapshot['files']
+        if any(files.get(k) is not None and not isinstance(files[k], str) for k in ('name', 'schedule.conf')):
+            raise ValueError(invalid)
+        if (files.get('name') or '').strip() == name:
+            return True
+        for line in (files.get('schedule.conf') or '').splitlines():
+            key, _, value = line.partition('=')
+            if key.strip() in ('light_palette', 'dark_palette') and value.strip() == name:
+                return True
+        return False
+
+    def metadata(path):
+        try:
+            data = json.loads(path.read_text())
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError):
+            raise ValueError(invalid) from None
+        if not isinstance(data, dict):
+            raise ValueError(invalid)
+        return data
+
+    if not studio_palettes.ID.fullmatch(name):
+        raise ValueError('Only local Studio palettes can be removed.')
+    with shell.change_lock(), studio_palettes.apply_lock() as state:
+        studio_palettes.load(name)
+        source = studio_palettes.directory() / (name[7:] + '.toml')
+        snapshot = shell.snapshot()
+        files = snapshot['files']
+        output = state / 'studio' / name
+        current = state / 'current'
+        if (files.get('name') or '').strip() == name or (
+                current.is_symlink() and current.resolve() == (output / 'out').resolve()):
+            raise ValueError('Apply another palette first.')
+        if uses(snapshot):
+            raise ValueError('Choose a different palette in Schedule first.')
+        for label, saved in metadata(state / 'looks.json').items():
+            if uses(saved):
+                raise ValueError(f'Update or remove “{label}” in Saved looks first.')
+        undo = state.parent / 'oninix/appearance-undo.json'
+        try:
+            undo_record = json.loads(undo.read_text())
+            clear_undo = not isinstance(undo_record, dict) or uses(undo_record.get('snapshot'))
+        except FileNotFoundError:
+            clear_undo = False
+        except ValueError:
+            clear_undo = True
+        except OSError:
+            raise ValueError('Could not read the previous appearance change.') from None
+        data = Path(os.environ.get('XDG_DATA_HOME') or Path.home()/'.local/share')
+        scheme = Path.home()/'.local/share/color-schemes'/f'OniNix-{name}.colors'
+        generated = [output, scheme]
+        for path in (data/'themes').glob(f'OniNix-{name}-*'):
+            if re.fullmatch(r'OniNix-' + name + r'-[0-9]+-(dark|light)', path.name):
+                generated.append(path)
+        if source.parent.is_symlink() or source.stat().st_nlink != 1:
+            raise ValueError('Check the local palette file before deleting it.')
+        try:
+            common.run(['gio', 'trash', '--', source])
+        except (OSError, subprocess.SubprocessError):
+            raise ValueError('Could not move the palette to Trash.') from None
+        if clear_undo:
+            try:
+                undo.unlink(missing_ok=True)
+            except OSError:
+                raise ValueError('Palette removed. Could not clear Undo.') from None
+        obsolete = [p for p in generated if p.exists() and p.resolve() == p]
+        if obsolete:
+            try:
+                common.run(['gio', 'trash', '--', *obsolete])
+            except (OSError, subprocess.SubprocessError):
+                raise ValueError('Palette removed. Some inactive theme files could not be moved to Trash.') from None
+
 def appearance_action(args):
     if not args:
         raise ValueError('Choose an appearance action')
     kind, *values = args
     repo = Path(__file__).resolve().parents[2]
     valid_palettes = {p.parent.name for p in (repo / 'themes').glob('*/colors.toml')}
-    if kind == 'desktop' and len(values) == 2:
+    if kind in {'palette', 'schedule-palette', 'wallpaper'}:
+        valid_palettes.update(name for name, _, _ in studio_palettes.catalog())
+    if kind == 'palette-delete' and len(values) == 1:
+        delete_palette(values[0])
+    elif kind == 'desktop' and len(values) == 2:
         set_desktop_preference(*values)
     elif kind == 'icons' and len(values) == 1 and values[0] in {'papirus', 'breeze', 'tela', 'colloid', 'fluent', 'retrosmart'}:
         common.run(['oninix-theme', 'icons', values[0]], timeout=120)
@@ -277,7 +427,7 @@ def appearance_action(args):
     elif kind == 'wallpaper-mode' and len(values) == 1 and values[0] in {'shared', 'variant'}:
         wallpaper_command('wallpaper-mode', *values)
     elif kind == 'panels' and len(values) == 1 and values[0] in {'flat', 'islands'}:
-        state = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state'))) / 'theme'
+        state = _state_dir() / 'theme'
         state.mkdir(parents=True, exist_ok=True)
         common.save(state / 'panels.json', {'style': values[0]})
     elif kind in PANEL_ACTIONS:
@@ -333,18 +483,26 @@ def appearance_action(args):
                 config['dockShelf'] = values[0] == 'on'
             elif kind == 'dock-opacity' and len(values) == 1 and values[0].isdigit() and 40 <= int(values[0]) <= 100:
                 config['dockOpacity'] = int(values[0])
+            elif kind == 'dock-radius' and len(values) == 1 and values[0].isdigit() and 0 <= int(values[0]) <= 24:
+                config['dockRadius'] = int(values[0])
             elif kind == 'dock-bar-style' and len(values) == 1 and values[0] in {'floating', 'full'}:
                 config['dockBarStyle'] = values[0]
             elif kind == 'dock-bar-height' and len(values) == 1 and values[0].isdigit() and 28 <= int(values[0]) <= 48:
                 config['dockBarHeight'] = int(values[0])
             elif kind == 'dock-bar-opacity' and len(values) == 1 and values[0].isdigit() and 40 <= int(values[0]) <= 100:
                 config['dockBarOpacity'] = int(values[0])
+            elif kind == 'dock-bar-radius' and len(values) == 1 and values[0].isdigit() and 0 <= int(values[0]) <= 24:
+                config['dockBarRadius'] = int(values[0])
             elif kind == 'dock-bar-background' and len(values) == 1 and values[0] in {'plain', 'accent', 'wallpaper'}:
                 config['dockBarBackground'] = values[0]
+            elif kind == 'panel-mode' and len(values) == 1 and values[0] in {'auto', 'laptop', 'desktop'}:
+                config['panelMode'] = values[0]
+            elif kind == 'dock-bar-clock' and len(values) == 1 and values[0] in {'center', 'right'}:
+                config['dockBarClock'] = values[0]
             elif kind == 'dock-adaptive-bar' and len(values) == 1 and values[0] in {'on', 'off'}:
                 config['dockAdaptiveBar'] = values[0] == 'on'
-            elif kind == 'dock-telemetry' and len(values) == 1 and values[0] in {'auto', 'quiet', 'full', 'compact'}:
-                config['dockTelemetry'] = values[0]
+            elif kind == 'dock-telemetry' and len(values) == 1 and values[0] in {'auto', 'quiet', 'full', 'hub', 'compact'}:
+                config['dockTelemetry'] = 'hub' if values[0] == 'compact' else values[0]
             elif kind == 'dock-glass-popups' and len(values) == 1 and values[0] in {'on', 'off'}:
                 config['dockGlassPopups'] = values[0] == 'on'
             elif kind == 'wallpaper-dim' and len(values) == 1 and values[0] in {'on', 'off'}:
@@ -420,10 +578,10 @@ def appearance_action(args):
             else:
                 raise ValueError('Invalid layout setting')
             config = {key: value for key, value in config.items() if key in {
-                'layout', 'panelWidth', 'panelHeight', 'panelRadius', 'panelOpacity', 'panelBackground',
+                'layout', 'panelMode', 'panelWidth', 'panelHeight', 'panelRadius', 'panelOpacity', 'panelBackground',
                 'adaptivePanels', 'groupStrength', 'groupTones', 'buttonMode', 'buttonTones', 'buttonStrength',
                 'dockVisibility', 'dockPosition', 'dockIconSize', 'dockMagnify', 'dockIconStyle', 'dockRunning', 'dockShelf',
-                'dockOpacity', 'dockBarStyle', 'dockBarHeight', 'dockBarOpacity', 'dockBarBackground',
+                'dockOpacity', 'dockRadius', 'dockBarStyle', 'dockBarHeight', 'dockBarOpacity', 'dockBarRadius', 'dockBarBackground', 'dockBarClock',
                 'dockAdaptiveBar', 'dockTelemetry', 'dockGlassPopups', 'wallpaperDimOnWindows', 'iconTint',
                 'beosMode', 'beosEdge', 'beosHeight', 'beosWidth', 'beosSurface', 'beosWindowList',
                 'beosExpandNew', 'beosSort', 'beosVisibility', 'beosReplicants',

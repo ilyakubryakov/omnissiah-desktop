@@ -223,10 +223,10 @@ PanelWindow {
             Rectangle { implicitWidth: 1; implicitHeight: Shared.DesktopStyle.px(14); color: Colors.selection; opacity: 0.7 }
 
             Seg {
-                visible: !!AppIcons.apps["dev.noctalia.luciole"]
+                visible: !!AppIcons.apps["folio"]
                 glyph: "\u{F024B}"
                 toolTip: "Files"
-                onClicked: PinnedApps.launch("dev.noctalia.luciole")
+                onClicked: PinnedApps.launch("folio")
             }
 
             StatusChip {
@@ -304,9 +304,10 @@ PanelWindow {
 
             Seg {
                 id: centerClock
-                label: Qt.formatDateTime(centerSystemClock.date, "ddd d · HH:mm")
+                label: Qt.formatDateTime(centerSystemClock.date, ShellPrefs.clockFormat)
                 onClicked: centerCalPopup.togglePinned()
-                SystemClock { id: centerSystemClock; precision: SystemClock.Minutes }
+                onRightClicked: ShellPrefs.nextClock()
+                SystemClock { id: centerSystemClock; precision: ShellPrefs.clockFormat.includes("ss") ? SystemClock.Seconds : SystemClock.Minutes }
                 BarPopup {
                     id: centerCalPopup
                     anchorItem: centerClock

@@ -35,6 +35,12 @@ def action(command, args):
     elif command == 'power-profile' and len(args) == 1 and args[0] in {'power-saver', 'balanced', 'performance'}:
         if not set_power_profile(args[0]):
             raise RuntimeError('Could not change the power profile')
+    elif command == 'battery-policy' and len(args) == 2 and args[0] in {'battery-profile', 'ac-profile', 'wifi-policy', 'blur-off'}:
+        run(['oninix-battery', 'policy-set', args[0], args[1]])
+    elif command == 'kbd-brightness' and len(args) == 1 and args[0].isdigit() and 0 <= int(args[0]) <= 100:
+        run(['brightnessctl', '-d', '*kbd*', 'set', args[0] + '%'])
+    elif command == 'vpn' and len(args) == 2:
+        network.set_nm_vpn(*args)
     elif command == 'brightness' and len(args) == 1 and args[0].isdigit() and 5 <= int(args[0]) <= 100:
         run(['brightnessctl', '-c', 'backlight', 'set', args[0] + '%'])
     elif command == 'mode' and len(args) == 1:
@@ -69,12 +75,10 @@ def action(command, args):
         run(['nmcli', 'radio', 'wifi', args[0]])
     elif command == 'wifi-scan' and not args:
         run(['nmcli', 'device', 'wifi', 'rescan'], timeout=20)
-    elif command == 'wifi-connect' and len(args) == 1:
-        network.wifi_connect(args[0], '' if sys.stdin.isatty() else sys.stdin.read().rstrip('\n'))
+    elif command == 'wifi-connect' and len(args) in (1, 2, 3):
+        network.wifi_connect(args[0], '' if sys.stdin.isatty() else sys.stdin.read().rstrip('\n'), *args[1:])
     elif command == 'wifi-forget' and len(args) == 1:
-        if args[0] not in {n['known'] for n in network.wifi()['networks'] if n['known']}:
-            raise ValueError('Saved network is unavailable')
-        run(['nmcli', 'connection', 'delete', 'uuid', args[0]])
+        network.wifi_forget(args[0])
     elif command == 'wifi-priority' and len(args) == 2:
         try:
             priority = int(args[1])
@@ -118,17 +122,16 @@ def action(command, args):
     elif command == 'notification-rule' and len(args) == 3:
         notes.set_rule(args[1], args[2], args[0])
         oninix_notify.tell('reloadRules')
-    elif command == 'notification-copy-code' and len(args) == 1 and oninix_notify.valid_reference(args[0]):
+    elif command == 'notification-copy-code' and len(args) == 1 and oninix_notify.BOUND_ID.fullmatch(args[0]):
         item = oninix_notify.lookup(args[0])
         if not item:
             raise ValueError('Notification is no longer available')
         text = re.sub(r'<[^>]*>', '', item.get('summary', '') + ' ' + item.get('body', ''))
-        if not re.search(r'verif|one.time|login|sign.in|authentic|security|код|подтвержд|вход', text, re.I):
-            raise ValueError('No verification code found')
-        code = re.search(r'\b\d{4,8}\b', text)
+        from oninix_store import verification_code
+        code = verification_code(text)
         if not code:
             raise ValueError('No verification code found')
-        subprocess.run(['wl-copy', '--sensitive'], input=code[0].encode(), check=True, timeout=6,
+        subprocess.run(['wl-copy', '--sensitive'], input=code.encode(), check=True, timeout=6,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=ENV)
     elif not settings.settings_action(command, args):
         raise ValueError('Unknown desktop action')
@@ -141,7 +144,10 @@ def main():
         if command == 'scanners-refresh' and not args:
             settings.scanners_refresh()
             return
-        if command == 'shell':
+        if command == 'mobile' and not args:
+            from . import mobile
+            result = mobile.request(sys.stdin.buffer.read(32768))
+        elif command == 'shell':
             result = shell.dispatch(args)
         elif command == 'appearance' and args and args[0] in (
                 appearance.PANEL_ACTIONS | {'palette', 'launchers', 'desktop', 'panels', 'icons'}):
@@ -161,6 +167,9 @@ def main():
         else:
             result = action(command, args)
         print(json.dumps(result))
+    except network.WifiAuthError as error:
+        print(json.dumps({'error': str(error), 'retryUuid': error.uuid}))
+        raise SystemExit(1)
     except Exception as error:
         message = str(error) if isinstance(error, (ValueError, RuntimeError)) else 'Service unavailable or action failed'
         print(json.dumps({'error': message}))

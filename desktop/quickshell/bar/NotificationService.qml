@@ -33,7 +33,14 @@ Singleton {
     onModesHeldChanged: rearm()
     readonly property var snapshot: ({ current: live, history: storeReady ? history : [], unread: unread, rules: rules,
         suggestions: storeReady ? suggestions : [], historyUnavailable: !storeReady, degraded: degraded, owner: "" })
-    readonly property var cards: Logic.popupCards(live.concat(restored), { dnd: dnd || modesHeld, gaming: popupGaming })
+    property var readingWires: null
+    onReadingWiresChanged: {
+        if (readingWires) holdLimit.restart()
+        else holdLimit.stop()
+        rearm()
+    }
+    Timer { id: holdLimit; interval: 30000; onTriggered: root.readingWires = null }
+    readonly property var cards: Logic.popupCards(Logic.duringRead(live, readingWires).concat(restored), { dnd: dnd || modesHeld, gaming: popupGaming })
 
     property var entries: ({})
     property string liveText: "[]"
@@ -431,7 +438,9 @@ Singleton {
     }
     function arm(entry) {
         const ttl = Logic.arrival(entry.row, entry.fullscreenAtArrival)
-        const hold = ttl > 0 && modesHeld && !entry.clockStarted
+        const reading = readingWires && !popupGaming && !dnd && !fullscreen
+            && Logic.duringRead([entry.row], readingWires).length === 0
+        const hold = ttl > 0 && (modesHeld || reading) && !entry.clockStarted
         if (entry.held && !hold) entry.shownSince = Date.now()
         entry.held = hold
         entry.expiresAt = ttl > 0 && !hold && !entry.residentInvoked ? Math.max(entry.received, entry.shownSince) + ttl : 0

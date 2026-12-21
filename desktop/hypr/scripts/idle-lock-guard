@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+ACTIVE_MODES = frozenset({'game', 'call'})
+TIMEOUT_SEC = 1.0
+
+def runtime_dir(env=None):
+    env = os.environ if env is None else env
+    raw = env.get('XDG_RUNTIME_DIR')
+    if raw:
+        return Path(raw)
+    return Path(f'/run/user/{os.getuid()}')
+
+def is_locked(rt_dir):
+    try:
+        if (rt_dir / 'oninix-desktop/locked').read_text().strip() != '1':
+            return False
+    except OSError:
+        return False
+    try:
+        state = subprocess.run(['hyprctl', 'locked'], text=True, capture_output=True, timeout=TIMEOUT_SEC)
+        return state.returncode != 0 or state.stdout.strip() != 'false'
+    except (OSError, subprocess.SubprocessError):
+        return True
+
+def active_mode_blocks(rt_dir):
+    path = rt_dir / 'oninix-desktop/mode.json'
+    try:
+        data = json.loads(path.read_text())
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    return isinstance(data, dict) and data.get('name') in ACTIVE_MODES
+
+def keep_awake_active(run=subprocess.run):
+    try:
+        res = run(
+            ['systemctl', '--user', 'is-active', '--quiet', 'oninix-keep-awake.service'],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=TIMEOUT_SEC,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return res.returncode == 0
+
+def systemd_idle_blocked(run=subprocess.run):
+    try:
+        res = run(
+            ['systemd-inhibit', '--list', '--json=short'],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT_SEC,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return True
+    if res.returncode != 0:
+        return True
+    try:
+        rows = json.loads(res.stdout or '[]')
+    except ValueError:
+        return True
+    if not isinstance(rows, list):
+        return True
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        what = str(row.get('what') or '').split(':')
+        mode = str(row.get('mode') or '')
+        if 'idle' in what and mode.startswith('block'):
+            return True
+    return False
+
+def _workspace_key(ws):
+    if not isinstance(ws, dict):
+        return None
+    ws_id = ws.get('id')
+    if isinstance(ws_id, int) and not isinstance(ws_id, bool) and ws_id != 0:
+        return ('id', ws_id)
+    addr = ws.get('address')
+    if isinstance(addr, str) and addr:
+        return ('address', addr)
+    name = ws.get('name')
+    if isinstance(name, str) and name:
+        return ('name', name)
+    return None
+
+def visible_inhibitor(run=subprocess.run):
+    def query(subcmd):
+        res = run(
+            ['hyprctl', subcmd, '-j'],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT_SEC,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(f'hyprctl {subcmd} failed')
+        data = json.loads(res.stdout or '[]')
+        if not isinstance(data, list):
+            raise ValueError(f'hyprctl {subcmd} returned non-list')
+        return data
+
+    try:
+        monitors = query('monitors')
+        clients = query('clients')
+    except (OSError, subprocess.SubprocessError, ValueError, RuntimeError):
+        return True
+
+    visible = set()
+    for mon in monitors:
+        if not isinstance(mon, dict) or mon.get('disabled'):
+            continue
+        for field in ('activeWorkspace', 'specialWorkspace'):
+            key = _workspace_key(mon.get(field))
+            if key is not None:
+                visible.add(key)
+
+    if not visible:
+        return False
+
+    for client in clients:
+        if not isinstance(client, dict):
+            continue
+        if not client.get('mapped', True) or client.get('hidden', False):
+            continue
+        fs = client.get('fullscreen')
+        fullscreen = fs is True or (isinstance(fs, int) and fs & 2)
+        if not (fullscreen or client.get('inhibitingIdle')):
+            continue
+        key = _workspace_key(client.get('workspace'))
+        if key is not None and key in visible:
+            return True
+    return False
+
+def can_lock(rt_dir=None, run=subprocess.run, allow_locked=False):
+    rt = runtime_dir() if rt_dir is None else Path(rt_dir)
+    locked = is_locked(rt)
+    if locked and not allow_locked:
+        return False
+    if active_mode_blocks(rt):
+        return False
+    if keep_awake_active(run=run):
+        return False
+    if systemd_idle_blocked(run=run):
+        return False
+    if not locked and visible_inhibitor(run=run):
+        return False
+    return True
+
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else list(argv)
+    allow_locked = False
+    for arg in args:
+        if arg == '--allow-locked':
+            allow_locked = True
+        else:
+            return 2
+    return 0 if can_lock(allow_locked=allow_locked) else 1
+
+if __name__ == '__main__':
+    sys.exit(main())

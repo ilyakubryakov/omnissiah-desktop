@@ -25,7 +25,11 @@ end
 bind("SUPER + Return", app("kitty"), "terminal")
 bind("SUPER + space", hl.dsp.exec_cmd("oninix-launcher"), "launcher: apps, AI agents, projects, documents")
 bind("SUPER + D", hl.dsp.exec_cmd("oninix-shell ipc call launchpad toggle"), "launchpad: apps in folders")
-bind("SUPER + E", app("luciole"), "files")
+bind("SUPER + E", app("folio"), "files")
+bind("SUPER + K", hl.dsp.exec_cmd("oninix-shell ipc call commands toggle"), "command palette")
+for _, key in ipairs({ "SUPER + P", "SUPER + SHIFT + D", "XF86Display" }) do
+    bind(key, hl.dsp.exec_cmd("oninix-shell ipc call displays toggle"), "displays: quick layout switcher (extend / mirror / external / laptop)")
+end
 bind("SUPER + N", hl.dsp.exec_cmd("oninix-shell ipc call notebook toggle"), "notebook: notes, calculator and timers")
 bind("SUPER + SHIFT + N", hl.dsp.exec_cmd("oninix-shell ipc call notebook capture"), "notebook: add selected text to the open note")
 bind("SUPER + Y", hl.dsp.exec_cmd("oninix-shell ipc call shelf toggle"), "shelf: drop box for files, pictures and text")
@@ -183,7 +187,22 @@ for _, kv in ipairs(require("prefs").lines("capture")) do
 end
 bind((capture.key:gsub("%+", " + ")), hl.dsp.exec_cmd(scripts .. "shot.sh"), "capture: area / screen / video (bar menu), to clipboard")
 bind((capture.key_save:gsub("%+", " + ")), hl.dsp.exec_cmd(scripts .. "shot.sh save"), "capture and save to ~/Pictures/Screenshots")
-bind("Print", hl.dsp.exec_cmd("grim - | wl-copy"), "screenshot to clipboard")
+bind("Print", hl.dsp.exec_cmd(scripts .. "shot.sh instant"), "capture focused display to clipboard and shelf")
+local function capture_chord(chord)
+	local keys = {}
+	local aliases = { CONTROL = "CTRL", WIN = "SUPER", LOGO = "SUPER", META = "SUPER", MOD4 = "SUPER" }
+	for key in chord:upper():gmatch("[^+%s]+") do keys[#keys + 1] = aliases[key] or key end
+	table.sort(keys)
+	return table.concat(keys, "+")
+end
+local function extra_capture(chord, action, label)
+	local key = capture_chord(chord)
+	if key ~= capture_chord(capture.key) and key ~= capture_chord(capture.key_save) then
+		bind(chord, action, label)
+	end
+end
+extra_capture("CTRL + Print", hl.dsp.exec_cmd(scripts .. "capture.sh --editor"), "capture: open screenshot editor")
+extra_capture("CTRL + SHIFT + Print", hl.dsp.exec_cmd(scripts .. "capture.sh --scroll"), "capture: scrolling screenshot")
 bind("SUPER + Print", hl.dsp.exec_cmd(scripts .. "capture.sh colour"), "pick a colour")
 bind("SUPER + ALT + Print", hl.dsp.exec_cmd(scripts .. "capture.sh text"), "text from a region (OCR)")
 bind("SUPER + CTRL + Print", hl.dsp.exec_cmd(scripts .. "capture.sh qr"), "QR code from a region")
@@ -192,9 +211,14 @@ bind("SUPER + SHIFT + Print", hl.dsp.exec_cmd(scripts .. "screenrecord.sh region
 
 local locked = { locked = true }
 local held = { locked = true, repeating = true }
-hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+"), held)
-hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"), held)
-hl.bind("XF86AudioMute", hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"), locked)
+local function output_key(action, fallback)
+    local call = 'oninix-shell ipc call volume adjust '
+    local physical = [[wpctl inspect @DEFAULT_AUDIO_SINK@ | grep -Eq 'node[.]name = "(alsa|bluez)_output[.]']]
+    return hl.dsp.exec_cmd('test "$(' .. call .. action .. ')" = ok || { ' .. physical .. ' && ' .. fallback .. '; }')
+end
+hl.bind("XF86AudioRaiseVolume", output_key("up", "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+"), held)
+hl.bind("XF86AudioLowerVolume", output_key("down", "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"), held)
+hl.bind("XF86AudioMute", output_key("mute", "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"), locked)
 hl.bind("XF86AudioMicMute", hl.dsp.exec_cmd("wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"), locked)
 hl.bind("XF86AudioPlay", hl.dsp.exec_cmd("playerctl play-pause"), locked)
 hl.bind("XF86AudioPause", hl.dsp.exec_cmd("playerctl play-pause"), locked)
@@ -202,6 +226,6 @@ hl.bind("XF86AudioNext", hl.dsp.exec_cmd("playerctl next"), locked)
 hl.bind("XF86AudioPrev", hl.dsp.exec_cmd("playerctl previous"), locked)
 
 if os.getenv("ONINIX_LAPTOP") == "1" then
-    bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("brightnessctl -c backlight set +5%"), "brightness up", { repeating = true, locked = true })
-    bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("brightnessctl -c backlight -n 5 set 5%-"), "brightness down", { repeating = true, locked = true })
+    bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("brightnessctl -c backlight -q set +5% && oninix-shell ipc call osd brightness"), "brightness up", { repeating = true, locked = true })
+    bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("brightnessctl -c backlight -q --min-value=5 set 5%- && oninix-shell ipc call osd brightness"), "brightness down", { repeating = true, locked = true })
 end

@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+import colorsys
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+import tomllib
+
+from PIL import Image, ImageFilter, ImageOps
+
+THEMES = Path(__file__).resolve().parents[1] / 'themes'
+sys.path.insert(0, str(THEMES))
+import studio_palettes as studio
+from studio_palettes import HEX, ROLES, contrast, lum, rgb
+
+HUES = dict(red=0, yellow=52, green=122, cyan=182, blue=222, magenta=307)
+MOODS = {'soft': 0.48, 'vivid': 0.82, 'muted': 0.24}
+
+def color(h, l, s):
+    return '#' + ''.join(f'{round(c * 255):02x}' for c in colorsys.hls_to_rgb(h % 1, l, s))
+
+def readable(hue, light, saturation, background):
+    end = 0 if lum(background) > .179 else 1
+    for i in range(41):
+        candidate = color(hue, light + (end-light)*i/40, saturation)
+        if contrast(candidate, background) >= 4.5:
+            return candidate
+    raise ValueError('Choose a different background')
+
+def validate(colors):
+    if not isinstance(colors, dict) or set(colors) - ROLES or not all(
+            isinstance(c, str) and HEX.fullmatch(c) for c in colors.values()):
+        raise ValueError('Invalid palette color')
+
+def derive(image, mode, mood, locked):
+    validate(locked)
+    if 'background' in locked and (lum(locked['background']) > .179) != (mode == 'light'):
+        raise ValueError('Unlock the background before changing Light or Dark')
+    if mood not in MOODS:
+        raise ValueError('Unknown mood')
+    sample = image.copy()
+    sample.thumbnail((144, 144))
+    quantized = sample.quantize(12).convert('RGB')
+    clusters = sorted(quantized.getcolors(12), reverse=True)
+    tones = [(n, *colorsys.rgb_to_hls(*(c/255 for c in t))) for n, t in clusters]
+    _, hue, _, sat = max(tones, key=lambda t: math.sqrt(t[0]) * t[3] * (1 - abs(2*t[2] - 1)))
+    dark = mode == 'dark'
+    amount = MOODS[mood]
+    bg = locked.get('background', color(tones[0][1], .105 if dark else .945, amount * .24))
+    palette = dict(background=bg, foreground=readable(hue, .9 if dark else .17, amount*.2, bg),
+                   accent=readable(hue, .69 if dark else .34, amount if sat > .04 else amount*.24, bg))
+    for role, degrees in HUES.items():
+        anchor = degrees / 360
+        nearest = min(tones, key=lambda t: abs((t[1]-anchor+.5) % 1-.5) + .1*(1-t[3]))
+        delta = (nearest[1]-anchor+.5) % 1-.5
+        hue = anchor + max(-.04, min(.04, delta))*.6
+        palette[role] = readable(hue, .69 if dark else .34, amount, bg)
+    return {**palette, **locked}
+
+def closest(colors, mode):
+    scores = []
+    for path in sorted(THEMES.glob('*/colors.toml')):
+        try:
+            p = tomllib.loads(path.read_text())
+        except (ValueError, OSError):
+            continue
+        if p.get('mode') != mode or not all(HEX.fullmatch(str(p.get(k, '')))
+                                             for k in ('foreground', 'background', 'accent')):
+            continue
+        distance = sum(w * sum((a-b)**2 for a, b in zip(rgb(colors[k]), rgb(p[k])))
+                       for k, w in (('background', 2), ('accent', 3), ('foreground', 1)))
+        scores.append((distance, path.parent.name))
+    return min(scores)[1] if scores else ''
+
+def preview(opts, mode):
+    path = Path(opts.get('path') or '')
+    blur = opts.get('blur', 0)
+    if type(blur) is not int or not 0 <= blur <= 20:
+        raise ValueError('Invalid blur radius')
+    if not path.is_absolute() or not path.is_file() or path.stat().st_size > 64*1024*1024:
+        raise ValueError('Choose a local wallpaper up to 64 MiB')
+    with Image.open(path, formats=['PNG', 'JPEG', 'WEBP']) as source:
+        if source.width * source.height > 40000000:
+            raise ValueError('Choose a wallpaper up to 40 megapixels')
+        source.thumbnail((640, 400))
+        image = ImageOps.exif_transpose(source).convert('RGB')
+    image.info.clear()
+    colors = derive(image, mode, opts.get('mood', 'soft'), opts.get('locked', {}))
+    if blur:
+        image = image.filter(ImageFilter.GaussianBlur(blur))
+    runtime = os.environ.get('XDG_RUNTIME_DIR')
+    if not runtime or not Path(runtime).is_absolute():
+        raise ValueError('A user runtime directory is required for previews')
+    directory = Path(runtime) / 'oninix-palette'
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=directory, prefix='preview-', suffix='.png', delete=False) as out:
+        image.save(out, format='PNG')
+    files = []
+    for item in directory.glob('preview-*.png'):
+        try:
+            files.append((item.lstat().st_mtime_ns, item))
+        except FileNotFoundError:
+            continue
+    for _, old in sorted(files, reverse=True)[36:]:
+        if old != Path(out.name):
+            old.unlink(missing_ok=True)
+    minimum = min(contrast(colors['background'], v) for k, v in colors.items() if k != 'background')
+    info = 'Preview only' if minimum >= 4.5 else 'Unlock low-contrast colors to export'
+    return dict(colors=colors, mode=mode, contrast=round(minimum, 2), nearest=closest(colors, mode),
+                preview=Path(out.name).as_uri(), message=info)
+
+def export(opts, mode):
+    colors = opts.get('colors')
+    validate(colors)
+    studio.validate(colors, mode)
+    label = studio.title(opts.get('title', '')) if opts['op'] == 'save' else ''
+    name = studio.BASE[mode]
+    full = tomllib.loads((THEMES / name / 'colors.toml').read_text())
+    full.update(colors, cursor=colors['accent'], white=colors['foreground'])
+    for k in HUES:
+        full['bright_' + k] = colors[k]
+    data = ''.join(f'{k} = {json.dumps(v)}\n' for k, v in full.items()).encode()
+    if tomllib.loads(data.decode()) != full:
+        raise ValueError('The installed theme has unsupported fields')
+    if label:
+        data = f'# Studio: {label}\n'.encode() + data
+    digest = hashlib.sha256(data).hexdigest()[:16]
+    if opts['op'] in ('favorite', 'save'):
+        dest = studio.directory()
+    else:
+        downloads = Path.home()/'Downloads'
+        config = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config')/'user-dirs.dirs'
+        if config.is_file():
+            match = re.search(r'^XDG_DOWNLOAD_DIR="([^"\\]+)"', config.read_text(), re.M)
+            if match:
+                selected = Path(match[1].replace('$HOME/', str(Path.home())+'/'))
+                if selected.is_absolute():
+                    downloads = selected
+        dest = downloads/'OniNix Palettes'
+    dest.mkdir(parents=True, mode=0o700, exist_ok=True)
+    target = dest / f'{mode}-{digest}.toml'
+    with tempfile.NamedTemporaryFile(dir=dest, delete=False) as temp:
+        temp.write(data)
+    try:
+        try:
+            os.link(temp.name, target)
+        except FileExistsError:
+            if target.is_symlink() or not target.is_file() or target.stat().st_size != len(data) or target.read_bytes() != data:
+                raise ValueError('Destination already exists')
+    finally:
+        Path(temp.name).unlink(missing_ok=True)
+    if opts['op'] == 'save':
+        theme_id = 'studio-' + target.stem
+        label, _ = studio.load(theme_id)
+        return {'message': f'Saved {label} in Palette on this device.', 'id': theme_id}
+    return {'message': 'Saved ' + str(target)}
+
+def request(opts):
+    if not isinstance(opts, dict) or opts.get('mode') not in ('light', 'dark'):
+        raise ValueError('Choose Light or Dark')
+    mode, op = opts['mode'], opts.get('op')
+    if op == 'preview':
+        return preview(opts, mode)
+    if op in ('favorite', 'save'):
+        with studio.apply_lock():
+            return export(opts, mode)
+    if op == 'export':
+        return export(opts, mode)
+    raise ValueError('Unknown operation')
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    try:
+        print(json.dumps(dict(ok=True, **request(json.loads(sys.stdin.readline(16384))))))
+    except (TypeError, ValueError, OSError, Image.DecompressionBombError) as error:
+        print(json.dumps(dict(ok=False, error=str(error) if isinstance(error, ValueError)
+                              else 'Could not read the image or write the palette')))

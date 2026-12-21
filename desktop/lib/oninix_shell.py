@@ -22,10 +22,13 @@ PAGES = ('quick', 'audio', 'network', 'displays', 'devices', 'power', 'session',
          'notifications')
 LAYOUT = {'top': list(GROUPS[:3]), 'bottom': list(GROUPS[3:]), 'hidden': []}
 ITEMS = {'launchers': ['applications', 'notebook'],
-         'status': ['tray', 'recording', 'awake', 'capture', 'network', 'battery',
+         'status': ['tray', 'recording', 'awake', 'displays', 'capture', 'network', 'battery',
                     'microphone', 'volume', 'notifications', 'clock', 'controls']}
 APP_ITEM = re.compile(r'app:[\w.+-]{1,200}')
-DESKTOP_CARDS = {'today': True, 'visualizer': False}
+EXTRA_CARDS = ('continue', 'attention', 'playing', 'devices', 'network', 'focus', 'deliveries', 'note', 'guitar')
+CARD_MODES = ('normal', 'work', 'music', 'call', 'game')
+DESKTOP_CARDS = {'today': True, 'visualizer': False, 'health': False,
+                 **dict.fromkeys(EXTRA_CARDS, False)}
 CARD_GEOMETRY = ('x', 'y', 'width', 'height')
 LAUNCHPAD = {'width': 600, 'height': 600}
 LAUNCHPAD_RANGE = (300, 950)
@@ -36,19 +39,23 @@ NOTIFICATION_POPUPS = {'placement': 'top-right', 'screen': 'main', 'order': 'edg
 AI_CHIP_PROVIDERS = ('codex', 'claude', 'google')
 AI_CHIP_WINDOWS = ('max', 'short', 'long')
 AI_CHIP = {'pinned': [], 'window': 'max'}
+HUB_PIN_IDS = ('resources', 'weather', 'care')
 DEFAULT = {'version': 1, 'favorites': list(TILES[:6]),
            'layouts': {'primary': deepcopy(LAYOUT), 'secondary': deepcopy(LAYOUT)},
            'items': deepcopy(ITEMS),
-           'desktopCards': DESKTOP_CARDS.copy(),
+           'desktopCards': DESKTOP_CARDS.copy(), 'desktopCardSets': {},
            'desktopCardLayouts': {key: {'locked': True} for key in DESKTOP_CARDS},
            'launchpad': LAUNCHPAD.copy(),
+           'clock': {'format': 0, 'sunday': False},
+           'tray': {},
            'notificationPopups': NOTIFICATION_POPUPS.copy(),
            'aiChip': AI_CHIP.copy(),
+           'hubPins': [],
            'ui': {'last': 'quick', 'scroll': {}}}
 LOOK_FILES = ('name', 'shell.json', 'panels.json', 'desktop.conf', 'icons.conf', 'launchers.json', 'schedule.conf')
 
 def state():
-    return Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state'))
+    return Path(os.environ.get('XDG_STATE_HOME') or str(Path.home() / '.local/state'))
 
 def read(path, default):
     try:
@@ -105,6 +112,17 @@ def validate_launchpad(value):
         raise ValueError('Invalid Launchpad size')
     return value
 
+def clock_patch(value):
+    if (not isinstance(value, dict) or not value or set(value) - {'format', 'sunday'}
+            or ('format' in value and (type(value['format']) is not int or value['format'] not in range(4)))
+            or ('sunday' in value and type(value['sunday']) is not bool)):
+        raise ValueError('Invalid clock preference')
+    return value
+
+def valid_tray_id(key):
+    return (isinstance(key, str) and 0 < len(key) <= 160 and key.isprintable() and key != '__proto__'
+            and not re.fullmatch(r'(?:chrome_status_icon|electron)[_-]?[0-9]*', key, re.I))
+
 def notification_popup_patch(value):
     if not isinstance(value, dict) or not value or set(value) - set(NOTIFICATION_POPUPS):
         raise ValueError('Invalid notification popup setting')
@@ -153,6 +171,12 @@ def preferences():
     if isinstance(cards, dict):
         result['desktopCards'].update({key: cards[key] for key in DESKTOP_CARDS
                                        if isinstance(cards.get(key), bool)})
+    sets = value.get('desktopCardSets')
+    if isinstance(sets, dict):
+        for mode, flags in sets.items():
+            if mode in CARD_MODES and isinstance(flags, dict):
+                result['desktopCardSets'][mode] = {
+                    key: flags[key] for key in DESKTOP_CARDS if isinstance(flags.get(key), bool)}
     layouts = value.get('desktopCardLayouts')
     if isinstance(layouts, dict):
         for key, layout in result['desktopCardLayouts'].items():
@@ -169,6 +193,14 @@ def preferences():
         result['launchpad'] = validate_launchpad(value.get('launchpad'))
     except ValueError:
         pass
+    try:
+        result['clock'].update(clock_patch(value.get('clock')))
+    except ValueError:
+        pass
+    tray = value.get('tray')
+    if isinstance(tray, dict):
+        result['tray'] = {key: mode for key, mode in tray.items()
+                          if valid_tray_id(key) and mode in ('pinned', 'hidden')}
     popups = value.get('notificationPopups')
     if isinstance(popups, dict):
         for key in NOTIFICATION_POPUPS:
@@ -185,6 +217,9 @@ def preferences():
                 result['aiChip'].update(ai_chip_patch({key: chip[key]}))
             except (KeyError, ValueError):
                 pass
+    hub_pins = value.get('hubPins')
+    if isinstance(hub_pins, list):
+        result['hubPins'] = [pin for pin in HUB_PIN_IDS if pin in hub_pins]
     ui = value.get('ui', {})
     if isinstance(ui, dict):
         if ui.get('last') in PAGES:
@@ -232,23 +267,82 @@ def apply_snapshot(value):
         raise ValueError('Invalid palette name')
     layouts = {role: validate_layout(value.get('layouts', {})[role]) for role in ('primary', 'secondary')}
     items = validate_items(value['items']) if 'items' in value else None
-    for name, text in files.items():
-        path = look_path(name)
-        if text is None:
-            path.unlink(missing_ok=True)
-        else:
-            atomic(path, text)
-    prefs = preferences()
-    prefs['layouts'] = layouts
-    if items is not None:
-        prefs['items'] = items
-    save_preferences(prefs)
-    if files != before['files']:
-        subprocess.run(['oninix-theme'] + (['set', palette] if palette else []), check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
-    if files.get('desktop.conf') != before['files'].get('desktop.conf'):
-        oninix_hypr.run('reload', check=True, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=10)
+    from oninix_desktop import appearance as desktop_appearance
+    kitty_path = desktop_appearance.kitty_appearance_path()
+    old_kitty = kitty_path.read_bytes() if kitty_path.exists() else None
+    before_prefs = preferences()
+    kitty_written = False
+    theme_attempted = False
+    try:
+        for name, text in files.items():
+            path = look_path(name)
+            if text is None:
+                path.unlink(missing_ok=True)
+            else:
+                atomic(path, text)
+        prefs = preferences()
+        prefs['layouts'] = layouts
+        if items is not None:
+            prefs['items'] = items
+        save_preferences(prefs)
+        if files != before['files']:
+            theme_attempted = True
+            subprocess.run(['oninix-theme'] + (['set', palette] if palette else []), check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+        desired_prefs = desktop_appearance.desktop_preferences()
+        desired_kitty = desktop_appearance.kitty_appearance_text(desired_prefs).encode()
+        desktop_changed = files.get('desktop.conf') != before['files'].get('desktop.conf')
+        if desktop_changed or (old_kitty is not None and old_kitty != desired_kitty):
+            desktop_appearance.apply_kitty_appearance(desired_prefs)
+            kitty_written = True
+        if desktop_changed:
+            oninix_hypr.run('reload', check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=10)
+    except Exception:
+        for name, text in before['files'].items():
+            path = look_path(name)
+            if text is None:
+                path.unlink(missing_ok=True)
+            else:
+                atomic(path, text)
+        save_preferences(before_prefs)
+        if theme_attempted:
+            old_palette = (before['files'].get('name') or '').strip()
+            try:
+                subprocess.run(['oninix-theme'] + (['set', old_palette] if old_palette else []),
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+            except Exception:
+                pass
+        if kitty_written:
+            if old_kitty is None:
+                kitty_path.unlink(missing_ok=True)
+            else:
+                atomic(kitty_path, old_kitty)
+            desktop_appearance.signal_kitty()
+        raise
+
+def recent_projects():
+    home = Path.home()
+    base = (home / 'Projects').resolve()
+    registry = read(home / '.config/Code/User/project-manager/projects.json', [])
+    result = {}
+    if not isinstance(registry, list):
+        return []
+    for row in registry[:1000]:
+        location = row.get('rootPath') if isinstance(row, dict) else None
+        if not isinstance(location, str) or not location.startswith(('$home/', str(home) + '/')):
+            continue
+        try:
+            path = Path(location.replace('$home/', str(home) + '/', 1)).resolve()
+            if not path.is_relative_to(base) or path == base or (path / '.git').is_symlink():
+                continue
+            stamps = [item.stat().st_mtime for item in (path / '.git/HEAD', path / '.git/index', path / '.git/logs/HEAD')
+                      if item.is_file() and not item.is_symlink()]
+            if stamps:
+                result[str(path)] = max(stamps)
+        except (OSError, ValueError, RuntimeError):
+            continue
+    return [{'path': path, 'name': Path(path).name} for path in sorted(result, key=result.get, reverse=True)[:6]]
 
 def data():
     looks = read(state() / 'theme/looks.json', {})
@@ -259,8 +353,32 @@ def data():
             'undo': bool(undo.get('snapshot')), 'undoLabel': undo.get('label', ''),
             'devices': read(state() / 'oninix/work-mode-devices.json', {})}
 
+def application_versions():
+    roots = [os.getenv('XDG_DATA_HOME') or str(Path.home() / '.local/share')]
+    roots += (os.getenv('XDG_DATA_DIRS') or '/run/current-system/sw/share:/usr/local/share:/usr/share').split(':')
+    seen, versions = set(), {}
+    for root in dict.fromkeys(roots):
+        if not root or not os.path.isabs(root):
+            continue
+        for desktop in (Path(root) / 'applications').glob('*.desktop'):
+            if desktop.stem in seen:
+                continue
+            seen.add(desktop.stem)
+            try:
+                output = desktop.resolve(strict=True).relative_to('/nix/store').parts[0]
+            except (OSError, RuntimeError, ValueError, IndexError):
+                continue
+            match = re.fullmatch(r'[a-z0-9]{32}-.+?-(\d+\.\d+[A-Za-z0-9.+_~]*)(?:-[A-Za-z0-9.+_~-]+)?', output)
+            if match:
+                versions[desktop.stem] = match[1][:64]
+    return versions
+
 def dispatch(args):
     command = args[0] if args else 'data'
+    if command == 'recent-projects' and len(args) == 1:
+        return {'projects': recent_projects()}
+    if command == 'app-versions' and len(args) == 1:
+        return {'versions': application_versions()}
     if command == 'data' and len(args) <= 1:
         return data()
     if len(args) != 2:
@@ -299,11 +417,25 @@ def dispatch(args):
             prefs['items'] = validate_items(value)
             save_preferences(prefs)
             remember(before, 'Panel icons moved')
+        elif command == 'desktop-card-set':
+            if (not isinstance(value, dict) or value.get('mode') not in CARD_MODES
+                    or not isinstance(value.get('enabled'), bool)):
+                raise ValueError('Invalid desktop card set')
+            mode = value['mode']
+            if value['enabled']:
+                prefs['desktopCardSets'].setdefault(mode, prefs['desktopCards'].copy())
+            else:
+                prefs['desktopCardSets'].pop(mode, None)
+            save_preferences(prefs)
         elif command == 'desktop-card':
             if (not isinstance(value, dict) or value.get('id') not in tuple(DESKTOP_CARDS)
                     or not isinstance(value.get('enabled'), bool)):
                 raise ValueError('Invalid desktop card setting')
-            prefs['desktopCards'][value['id']] = value['enabled']
+            mode = value.get('mode')
+            if mode is not None and (mode not in CARD_MODES or mode not in prefs['desktopCardSets']):
+                raise ValueError('Desktop card set changed, refresh before editing')
+            target = prefs['desktopCards'] if mode is None else prefs['desktopCardSets'][mode]
+            target[value['id']] = value['enabled']
             save_preferences(prefs)
         elif command == 'desktop-card-layout':
             if not isinstance(value, dict) or value.get('id') not in tuple(DESKTOP_CARDS):
@@ -318,6 +450,18 @@ def dispatch(args):
             save_preferences(prefs)
         elif command == 'launchpad-size':
             prefs['launchpad'] = validate_launchpad(value)
+            save_preferences(prefs)
+        elif command == 'clock':
+            prefs['clock'].update(clock_patch(value))
+            save_preferences(prefs)
+        elif command == 'tray':
+            if (not isinstance(value, dict) or set(value) != {'id', 'mode'}
+                    or not valid_tray_id(value['id']) or value['mode'] not in ('normal', 'hidden', 'pinned')):
+                raise ValueError('Invalid tray preference')
+            if value['mode'] == 'normal':
+                prefs['tray'].pop(value['id'], None)
+            else:
+                prefs['tray'][value['id']] = value['mode']
             save_preferences(prefs)
         elif command == 'notification-popups':
             prefs['notificationPopups'].update(notification_popup_patch(value))
@@ -335,6 +479,17 @@ def dispatch(args):
             else:
                 pins.discard(value['id'])
             prefs['aiChip']['pinned'] = [pin for pin in AI_CHIP_PROVIDERS if pin in pins]
+            save_preferences(prefs)
+        elif command == 'hub-pin':
+            if (not isinstance(value, dict) or set(value) != {'id', 'enabled'}
+                    or value['id'] not in HUB_PIN_IDS or not isinstance(value['enabled'], bool)):
+                raise ValueError('Invalid Status Hub pin')
+            pins = set(prefs['hubPins'])
+            if value['enabled']:
+                pins.add(value['id'])
+            else:
+                pins.discard(value['id'])
+            prefs['hubPins'] = [pin for pin in HUB_PIN_IDS if pin in pins]
             save_preferences(prefs)
         elif command == 'devices':
             if not isinstance(value, dict) or value.get('mode') not in ('work', 'call', 'game', 'music'):

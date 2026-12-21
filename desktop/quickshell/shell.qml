@@ -80,7 +80,13 @@ ShellRoot {
 
     Binding { target: Shared.DesktopStyle; property: "fullscreen"; value: (Hypr.active.fullscreen || 0) >= 2 }
 
-    AudioOsd { dictationOsd: voiceOsd }
+    AudioOsd { id: audioOsd; dictationOsd: voiceOsd }
+    IpcHandler {
+        target: "osd"
+        function brightness(): void {
+            audioOsd.refreshBrightness()
+        }
+    }
     DictationOsd { id: voiceOsd }
     WindowSwitcher {}
     ColorPicker {}
@@ -97,9 +103,46 @@ ShellRoot {
     DesktopPanel { id: desktop; cal: agenda; onCalendarRequested: calendar.toggle(); onGuideRequested: cheat.open(); onToolRequested: tool => shell.openTool(tool) }
     CheatPanel { id: cheat; screenTarget: Shared.Screens.main }
     QuickKeys { id: quickKeys }
+    ToolOverlay {
+        id: commands
+        Connections { target: SessionLock; function onLockedChanged() { if (SessionLock.locked) commands.close() } }
+        title: "Command palette"
+        cardWidth: Shared.DesktopStyle.px(960)
+        cardHeight: Shared.DesktopStyle.px(690)
+        Loader {
+            id: commandLoader
+            Layout.fillWidth: true
+            Layout.preferredHeight: commands.viewportHeight
+            active: commands.opened
+            sourceComponent: CommandPalette {
+                onDismiss: commands.close()
+                onNavigate: (page, target) => desktop.show(page, target)
+                onMeeting: jobId => { calendar.opened = false; notebook.openMeeting(jobId) }
+            }
+        }
+    }
+    IpcHandler {
+        target: "commands"
+        function toggle(): bool {
+            if (SessionLock.locked || Shared.StationMode.gaming) return true
+            if (commands.opened) { commands.close(); return true }
+            commands.open()
+            if (commands.opened) calendar.opened = false
+            return commands.opened
+        }
+    }
+    DisplaySwitcher {
+        id: displaySwitcher
+        onSettingsRequested: { DesktopData.controlTab = "displays"; shell.openPanel("controls") }
+    }
     IpcHandler {
         target: "keys"
         function toggle(): void { quickKeys.toggle() }
+    }
+    IpcHandler {
+        target: "displays"
+        function toggle(): void { displaySwitcher.toggle() }
+        function show(): void { displaySwitcher.open() }
     }
     IpcHandler {
         target: "shelf"
@@ -107,8 +150,24 @@ ShellRoot {
     }
     ToolOverlay {
         id: windowsTool
-        title: "Windows"
+        title: "Expose"
+        cardWidth: Shared.DesktopStyle.px(1440)
+        cardHeight: Shared.DesktopStyle.px(880)
         Loader { Layout.fillWidth: true; active: windowsTool.opened; sourceComponent: WindowOverview { onChosen: windowsTool.close() } }
+    }
+    IpcHandler {
+        target: "expose"
+        function toggle(): void { windowsTool.toggle() }
+        function open(): void { windowsTool.open() }
+        function close(): void { windowsTool.close() }
+        function gestureUp(): void {
+            if (launchpad.opened) launchpad.close()
+            else windowsTool.toggle()
+        }
+        function gestureDown(): void {
+            if (windowsTool.opened) windowsTool.close()
+            else launchpad.toggle()
+        }
     }
     ToolOverlay {
         id: clipboardTool
@@ -151,6 +210,7 @@ ShellRoot {
         function onNotificationsRequested() { notifications.show() }
         function onNotificationsToggleRequested() { notifications.toggle() }
         function onNotificationSettingsRequested(target) { desktop.show("notification-settings", target) }
+        function onDisplaySwitcherToggleRequested() { displaySwitcher.toggle() }
     }
 
     Variants {

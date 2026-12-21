@@ -1,7 +1,9 @@
 
 local M = {}
 local ROOTS = "/nix/var/nix/gcroots/oninix-titlebars/"
-local STATE = (os.getenv("XDG_STATE_HOME") or (os.getenv("HOME") .. "/.local/state")) .. "/oninix/"
+local state_dir = os.getenv("XDG_STATE_HOME")
+if not state_dir or state_dir == "" then state_dir = os.getenv("HOME") .. "/.local/state" end
+local STATE = state_dir .. "/oninix/"
 local QUARANTINE = STATE .. "titlebars-quarantine"
 local ENABLED = "/etc/oninix/titlebars-enabled"
 local LOADED = STATE .. "titlebars-loaded"
@@ -70,8 +72,9 @@ local function plugin_path()
     local key = exe:match("^/nix/store/([^/]+)/")
     if not key or not key:match("^[%w%.%-_+]+$") then return nil end
     local so = read("readlink -f '" .. ROOTS .. key .. "/lib/omarchy-hyprland-titlebars/titlebars.so' 2>/dev/null")
-    local expected = ((slurp(ENABLED) or ""):match("^[^\n]*\n([^\n]+)") or "")
-    if so == expected and exists(so) then return so end
+    local expected_key, expected_plugin = (slurp(ENABLED) or ""):match("^([^\n]+)\n([^\n]+)")
+    if not expected_key or (key == expected_key and so ~= expected_plugin) then return nil end
+    if so:match("^/nix/store/[%w%.%-_+]+/[%w%.%-_/+]+$") and exists(so) then return so end
     return nil
 end
 
@@ -175,8 +178,6 @@ function M.setup()
     local pal = ONINIX_PALETTE or {}
     local window = 'window = "address:%WINDOW%"'
 
-    local state_dir = os.getenv("XDG_STATE_HOME") or (os.getenv("HOME") .. "/.local/state")
-    if state_dir == "" then state_dir = os.getenv("HOME") .. "/.local/state" end
     local env_effects = os.getenv("ONINIX_HYPR_EFFECTS")
     local effects = (env_effects == "omarchy" or env_effects == "haiku" or env_effects == "breeze") and env_effects or "classic"
     local desktop_conf = slurp(state_dir .. "/theme/desktop.conf") or ""

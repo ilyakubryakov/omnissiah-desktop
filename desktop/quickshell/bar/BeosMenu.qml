@@ -132,7 +132,7 @@ PanelWindow {
     }
 
     readonly property var desktopTools: [
-        { title: "Files", glyph: "\u{F024B}", cmd: ["oninix-app", "luciole"] },
+        { title: "Files", glyph: "\u{F024B}", cmd: ["oninix-app", "folio"] },
         { title: "Control Center", glyph: "\u{F0493}", action: () => root.openPanel("controls") },
         { title: "Notebook & Meetings", glyph: "\u{F03EB}", action: () => root.openPanel("notebook") },
         { title: "Launchpad Grid", glyph: "\u{F003B}", action: () => root.openPanel("launchpad") },

@@ -18,7 +18,7 @@ ColumnLayout {
         : cal.broken.length ? "Sync failed: " + cal.broken.join(", ") + " · saved events"
         : ""
     spacing: Shared.DesktopStyle.space3
-    SystemClock { id: clock; precision: SystemClock.Minutes }
+    SystemClock { id: clock; precision: SystemClock.Minutes; enabled: root.visible }
     CardHeader {
         glyph: "\u{F00F0}"; title: "Up next"
         UiButton { subtle: true; size: "small"; text: "Calendar"; glyph: "\u{F0142}"; onClicked: root.calendarRequested() }

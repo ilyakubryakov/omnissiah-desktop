@@ -1,11 +1,13 @@
 pragma Singleton
 import QtQuick
+import "LaunchpadLogic.js" as Launch
 import Quickshell
 import Quickshell.Io
 
 Singleton {
     id: root
     property var data: ({family: "papirus", icons: {}, families: []})
+    readonly property var searchIndex: Launch.applicationIndex(apps)
     readonly property var apps: {
         const out = {}
         for (const e of DesktopEntries.applications.values) if (!e.noDisplay) out[e.id] = e

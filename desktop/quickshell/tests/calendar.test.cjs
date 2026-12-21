@@ -34,3 +34,13 @@ assert.deepEqual(Array.from(today.allday, entry => entry.title), ['all day']);
 assert.deepEqual(Array.from(today.events, entry => entry.state), ['past', 'now', 'next']);
 assert.equal(cal.today([ongoing], Date.parse(ongoing.e)).done, true);
 console.log('Calendar: exclusive boundaries, point events, ongoing priority, duration and DST passed');
+
+assert.equal(cal.isoWeek(new Date(2021, 0, 1)), 53);
+assert.equal(cal.isoWeek(new Date(2021, 0, 4)), 1);
+assert.equal(cal.isoWeek(new Date(2024, 11, 31)), 1);
+assert.equal(cal.isoWeek(new Date(2026, 9, 25)), 43);
+assert.equal(cal.shiftMonth(new Date(2024, 1, 29), 12).toDateString(), new Date(2025, 1, 28).toDateString());
+assert.equal(cal.shiftMonth(new Date(2024, 2, 31), -1).toDateString(), new Date(2024, 1, 29).toDateString());
+const december = new Date(2026, 11, 1);
+assert.equal(cal.shiftMonth(new Date(2026, 10, 30), 1, december).toDateString(), new Date(2027, 0, 30).toDateString());
+assert.equal(cal.shiftMonth(new Date(2027, 0, 2), -1, december).toDateString(), new Date(2026, 10, 2).toDateString());

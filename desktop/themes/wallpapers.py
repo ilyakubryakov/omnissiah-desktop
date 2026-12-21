@@ -12,6 +12,8 @@ import tomllib
 from urllib.parse import unquote, urlsplit
 import zlib
 
+import studio_palettes
+
 REPO = Path(__file__).resolve().parent.parent
 STATE = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state'))) / 'theme'
 CONFIG = STATE / 'wallpapers.json'
@@ -22,12 +24,17 @@ ANSI = ['dark_background', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 
         'muted', 'bright_red', 'bright_green', 'bright_yellow', 'bright_blue',
         'bright_magenta', 'bright_cyan', 'bright_white']
 
+def palette_colors(palette):
+    if palette.startswith('studio-'):
+        return studio_palettes.load(palette)[1]
+    if palette not in {p.parent.name for p in (REPO / 'themes').glob('*/colors.toml')}:
+        raise ValueError('Unknown palette')
+    return tomllib.loads((REPO / 'themes' / palette / 'colors.toml').read_text())
+
 def palette_mode(palette):
     if palette in {'light', 'dark'}:
         return palette
-    if palette not in {p.parent.name for p in (REPO / 'themes').glob('*/colors.toml')}:
-        raise ValueError('Unknown palette')
-    return tomllib.loads((REPO / 'themes' / palette / 'colors.toml').read_text())['mode']
+    return palette_colors(palette)['mode']
 
 def existing(value):
     return bool(value) and Path(value).is_file()
@@ -100,7 +107,7 @@ def png(path, width, height, rows):
                      + chunk(b'IDAT', zlib.compress(raw, 6)) + chunk(b'IEND', b''))
 
 def fallback(palette):
-    colors = tomllib.loads((REPO / 'themes' / palette / 'colors.toml').read_text())
+    colors = palette_colors(palette)
     art = EMBLEM.read_text(encoding='utf-8')
     width, height, scale = 5120, 2160, 20
     key = hashlib.sha256(f'v1:{width}x{height}:{scale}:{colors}:{art}'.encode()).hexdigest()[:16]

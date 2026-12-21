@@ -1,8 +1,11 @@
 { lib, stdenvNoCC, python3, bash, makeWrapper, quickshell, wl-clipboard
+, networkmanager, networkmanager-openvpn, glib
 , fetchurl, imagemagick, qt6, monoIcons ? true, softwareRendering ? false } :
 let
   python = python3.withPackages (ps: with ps; [
     babel
+    dbus-next
+    pygobject3
     google-auth
     google-auth-oauthlib
     icalendar
@@ -51,6 +54,12 @@ stdenvNoCC.mkDerivation {
       ln -s ${imagemagick}/bin/magick "$out/libexec/mono-icons-magick"
     ''}
     for tool in $share/bin/*; do
+      if [ "$(basename "$tool")" = oninix-vpn-import ]; then
+        makeWrapper "$tool" "$out/bin/oninix-vpn-import" \
+          --set GI_TYPELIB_PATH "${networkmanager}/lib/girepository-1.0:${glib.out}/lib/girepository-1.0" \
+          --set ONINIX_OPENVPN_PLUGIN "${networkmanager-openvpn}"
+        continue
+      fi
       if [ "$(basename "$tool")" = oninix-theme ]; then
         makeWrapper "$tool" "$out/bin/oninix-theme" \
           --prefix PATH : "${lib.makeBinPath [ python bash ]}" \

@@ -41,6 +41,8 @@ class Tree(unittest.TestCase):
             patch.object(sc, 'BACKLIGHT', self.root / 'bl'), patch.object(sc, 'EPP', self.root / 'epp'),
             patch.object(sc, 'FRAMEWORK_TOOL', self.root / 'no-framework-tool'),
             patch.object(helper, 'ATTRIBUTES', str(self.attrs)), patch.object(helper, 'POWER_SUPPLY', str(self.ps)),
+            patch.object(helper, 'DMI_VENDOR', str(self.root / 'sys_vendor')),
+            patch.object(sc, 'DMI_VENDOR', self.root / 'sys_vendor'),
             patch.object(helper, 'NET', str(self.net)),
             patch.object(helper, 'FRAMEWORK_TOOL', str(self.root / 'no-framework-tool')),
         ]
@@ -81,6 +83,19 @@ class HelperTest(Tree):
             code = helper.main(list(argv))
         return code, ''.join(out), ''.join(err)
 
+    def test_only_selected_wireless_device_is_updated(self):
+        for interface in ('wlan0', 'wlan1'):
+            (self.net / interface / 'wireless').mkdir(parents=True)
+        with patch.object(helper, 'IW', '/bin/iw'), patch.object(helper.subprocess, 'run') as command:
+            command.return_value.returncode = 0
+            code, out, _ = self.run_helper('wifi-powersave', 'off', 'wlan1')
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out)['interfaces'], ['wlan1'])
+            self.assertEqual(command.call_args.args[0], ['/bin/iw', 'dev', 'wlan1', 'set', 'power_save', 'off'])
+            for interface in ('eth0', 'wlan0/../wlan1', '', '--help'):
+                self.assertNotEqual(self.run_helper('wifi-powersave', 'on', interface)[0], 0)
+            self.assertEqual(command.call_count, 1)
+
     def test_set_mode_writes_only_known_value(self):
         attr = self.hp()
         code, out, _ = self.run_helper('set-mode', 'Maximize Battery Health Management')
@@ -115,6 +130,63 @@ class HelperTest(Tree):
             self.assertEqual(self.run_helper('set-threshold', bad)[0], 2, bad)
         self.assertEqual(self.run_helper('set-threshold', '80')[0], 0)
         self.assertEqual((self.ps / 'BAT0' / 'charge_control_end_threshold').read_text(), '80')
+
+    def test_dell_charge_types_and_start_threshold_order(self):
+        put(self.root / 'sys_vendor', 'Dell Inc.\n')
+        bat = self.ps / 'BAT0'
+        put(bat / 'charge_types', '[Standard] Adaptive Fast Custom\n')
+        put(bat / 'charge_control_start_threshold', '95\n')
+        put(bat / 'charge_control_end_threshold', '100\n')
+        writes = []
+        real_write = helper.write
+        with patch.object(helper, 'write', side_effect=lambda p, v: writes.append((os.path.basename(p), v)) or real_write(p, v)):
+            code, out, _ = self.run_helper('set-threshold', '80')
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)['value'], 80)
+        self.assertEqual(writes, [
+            ('charge_types', 'Custom'),
+            ('charge_control_start_threshold', '75'),
+            ('charge_control_end_threshold', '80'),
+        ])
+        put(bat / 'charge_types', 'Standard Adaptive Fast [Custom]\n')
+        put(bat / 'charge_control_start_threshold', '75\n')
+        put(bat / 'charge_control_end_threshold', '80\n')
+        writes.clear()
+        with patch.object(helper, 'write', side_effect=lambda p, v: writes.append((os.path.basename(p), v)) or real_write(p, v)):
+            code, _, _ = self.run_helper('set-threshold', '100')
+        self.assertEqual(code, 0)
+        self.assertEqual(writes, [
+            ('charge_control_end_threshold', '100'),
+            ('charge_control_start_threshold', '95'),
+        ])
+        put(bat / 'charge_types', '[Long Life] Adaptive Fast Custom\n')
+        put(bat / 'charge_control_start_threshold', '95\n')
+        put(bat / 'charge_control_end_threshold', '100\n')
+        writes.clear()
+        def fail_end(p, v):
+            writes.append((os.path.basename(p), v))
+            if os.path.basename(p) == 'charge_control_end_threshold':
+                raise OSError('EIO')
+            return real_write(p, v)
+        with patch.object(helper, 'write', side_effect=fail_end):
+            code, _, _ = self.run_helper('set-threshold', '80')
+        self.assertEqual(code, 2)
+        self.assertEqual(writes, [
+            ('charge_types', 'Custom'),
+            ('charge_control_start_threshold', '75'),
+            ('charge_control_end_threshold', '80'),
+            ('charge_control_start_threshold', '95'),
+            ('charge_types', 'Long Life'),
+        ])
+        put(self.root / 'sys_vendor', 'LENOVO\n')
+        put(bat / 'charge_types', '[Standard] Custom\n')
+        put(bat / 'charge_control_start_threshold', '95\n')
+        put(bat / 'charge_control_end_threshold', '100\n')
+        writes.clear()
+        with patch.object(helper, 'write', side_effect=lambda p, v: writes.append((os.path.basename(p), v)) or real_write(p, v)):
+            code, _, _ = self.run_helper('set-threshold', '80')
+        self.assertEqual(code, 0)
+        self.assertEqual(writes, [('charge_control_end_threshold', '80')])
 
     def test_threshold_absent(self):
         self.assertEqual(self.run_helper('set-threshold', '80')[0], 2)
@@ -162,11 +234,183 @@ class HelperTest(Tree):
         self.assertEqual(calls, [['/fake/iw', 'dev', 'wlp0s20f3', 'set', 'power_save', 'off']])
         self.assertEqual(self.run_helper('wifi-powersave', 'maybe')[0], 2)
 
+    def test_wifi_auto_context_honors_networkmanager_overrides(self):
+        put(self.net / 'wlan0/device/vendor', '0x8086')
+        put(self.net / 'wlan0/device/device', '0xe440')
+        for pref in ('1', '2 (disable)', '3', 'ignore', 'disable', 'enable', ''):
+            with patch.object(sc.subprocess, 'check_output', side_effect=['fixture-uuid', pref]):
+                self.assertIsNone(sc.wifi_auto_context('wlan0'))
+        with patch.object(sc.subprocess, 'check_output', side_effect=['fixture-uuid', 'default']):
+            ctx = sc.wifi_auto_context('wlan0')
+            self.assertTrue(ctx['be211'])
+            self.assertNotIn('fixture-uuid', str(ctx))
+
     def test_usage(self):
         self.assertEqual(self.run_helper()[0], 2)
         self.assertEqual(self.run_helper('set-mode')[0], 2)
 
 class LibTest(Tree):
+    def dell(self):
+        bat = self.ps / 'BAT0'
+        put(self.root / 'sys_vendor', 'Dell Inc.')
+        put(bat / 'serial_number', 'test-pack-1')
+        put(bat / 'charge_types', 'Standard [Adaptive] Fast Custom')
+        put(bat / 'charge_control_start_threshold', '60')
+        put(bat / 'charge_control_end_threshold', '80')
+        _, run = self.fake_helper()
+        for p in self.with_helper(run):
+            p.start()
+            self.addCleanup(p.stop)
+
+        def write(path, value):
+            if Path(path).name == 'charge_types':
+                value = 'Standard Adaptive Fast Custom'.replace(value, '[' + value + ']')
+            put(Path(path), value)
+        p = patch.object(helper, 'write', write)
+        p.start()
+        self.addCleanup(p.stop)
+        return bat
+
+    def test_dell_cancel_and_reboot_expiry_restore_exact_policy(self):
+        self.dell()
+        original = helper.dell_policy()
+        for cancel in (True, False):
+            sc.top_up_start(now=0)
+            self.assertEqual(helper.dell_policy(), dict(original, mode='Custom', start=95, end=100))
+            self.assertEqual(sc._load_state()['top_up']['applied'], helper.dell_policy())
+            if cancel:
+                self.assertTrue(sc.top_up_cancel()['ok'])
+            else:
+                self.assertEqual(sc.top_up_tick({'percent': 50}, now=90000)['reason'], 'expired')
+            self.assertEqual(helper.dell_policy(), original)
+
+    def test_dell_manual_changes_or_replacement_keep_new_policy(self):
+        bat = self.dell()
+        for field, value in [('charge_control_start_threshold', '90'), ('charge_types', '[Standard] Custom'),
+                             ('serial_number', 'test-pack-2')]:
+            put(bat / 'charge_types', 'Standard [Adaptive] Fast Custom')
+            put(bat / 'charge_control_start_threshold', '60')
+            put(bat / 'charge_control_end_threshold', '80')
+            sc.top_up_start()
+            put(bat / field, value)
+            changed = helper.dell_policy()
+            self.assertEqual(sc.top_up_cancel()['reason'], 'changed')
+            self.assertEqual(helper.dell_policy(), changed)
+
+    def test_dell_refused_restore_is_retryable(self):
+        self.dell()
+        original = helper.dell_policy()
+        sc.top_up_start()
+        write = helper.write
+        def refuse(path, value):
+            if value == 'Adaptive':
+                raise OSError('refused')
+            write(path, value)
+        with patch.object(helper, 'write', refuse):
+            self.assertFalse(sc.top_up_cancel()['ok'])
+            self.assertEqual(sc.read()['top_up']['applied'], helper.dell_policy())
+        self.assertTrue(sc.top_up_cancel()['ok'])
+        self.assertEqual(helper.dell_policy(), original)
+
+    def test_dell_adaptive_is_not_an_active_cap_and_survives_nested_top_up(self):
+        bat = self.dell()
+        put(bat / 'charge_control_start_threshold', '50')
+        put(bat / 'charge_control_end_threshold', '90')
+        original = helper.dell_policy()
+        self.assertIsNone(sc.read()['limit'])
+        self.assertFalse(sc.read()['limited'])
+        preview = sc.set_limit(True, dry_run=True)
+        self.assertEqual(preview['command'][2], 'dell-policy')
+        self.assertEqual(json.loads(preview['command'][4]), dict(original, mode='Custom', start=75, end=80))
+        self.assertNotIn('saved_limit', sc._load_state())
+        sc.set_limit(True)
+        self.assertEqual(sc.read()['limit'], 80)
+        self.assertEqual(sc.read()['restore_mode'], 'Adaptive')
+        sc.top_up_start()
+        with self.assertRaises(sc.ChargeError):
+            sc.set_limit(False)
+        sc.top_up_cancel()
+        self.assertEqual(helper.dell_policy(), dict(original, mode='Custom', start=75, end=80))
+        preview = sc.set_limit(False, dry_run=True)
+        self.assertEqual(json.loads(preview['command'][4]), original)
+        self.assertEqual(sc.read()['restore_mode'], 'Adaptive')
+        sc.set_limit(False)
+        self.assertEqual(helper.dell_policy(), original)
+
+    def test_dell_80_refused_before_any_change_drops_stale_record(self):
+        self.dell()
+        with patch.object(sc, '_exchange_policy', side_effect=sc.ChargeError('refused')), self.assertRaises(sc.ChargeError):
+            sc.set_limit(True)
+        self.assertNotIn('saved_limit', sc._load_state())
+
+    def test_dell_80_toggle_preserves_custom_threshold_pair(self):
+        bat = self.dell()
+        put(bat / 'charge_types', 'Adaptive [Custom]')
+        put(bat / 'charge_control_start_threshold', '50')
+        put(bat / 'charge_control_end_threshold', '90')
+        original = helper.dell_policy()
+        sc.set_limit(True)
+        self.assertEqual(helper.dell_policy(), dict(original, start=75, end=80))
+        sc.set_limit(False)
+        self.assertEqual(helper.dell_policy(), original)
+
+    def test_dell_top_up_availability_follows_mode_before_dormant_thresholds(self):
+        bat = self.dell()
+        for mode in ('Fast', 'Standard', 'Trickle'):
+            put(bat / 'charge_types', f'[{mode}] Custom')
+            self.assertFalse(sc.read()['once'])
+            with self.assertRaises(sc.ChargeError):
+                sc.top_up_start()
+        put(bat / 'charge_control_end_threshold', '100')
+        put(bat / 'charge_types', '[Custom] Adaptive')
+        self.assertFalse(sc.read()['once'])
+        put(bat / 'charge_types', 'Custom [Adaptive]')
+        original = helper.dell_policy()
+        self.assertTrue(sc.read()['once'])
+        dry = sc.top_up_start(dry_run=True)
+        self.assertEqual(dry['command'][2], 'dell-policy')
+        self.assertEqual(json.loads(dry['command'][3]), original)
+        self.assertIsNone(sc.read()['top_up'])
+        sc.top_up_start()
+        self.assertEqual(helper.dell_policy()['mode'], 'Custom')
+        sc.top_up_cancel()
+        self.assertEqual(helper.dell_policy(), original)
+
+    def test_dell_helper_rechecks_policy_and_only_accepts_known_modes(self):
+        bat = self.dell()
+        original = helper.dell_policy()
+        for target in [dict(original, mode='Unknown'), dict(original, start=80),
+                       dict(original, end=101), dict(original, battery='other')]:
+            with self.assertRaises(helper.Refused):
+                helper.change_dell_policy(original, target)
+        self.assertEqual(helper.dell_policy(), original)
+        put(bat / 'charge_control_start_threshold', '55')
+        with self.assertRaises(helper.Refused):
+            helper.change_dell_policy(original, dict(original, mode='Custom', start=95, end=100))
+        self.assertEqual(helper.dell_policy()['start'], 55)
+
+    def test_failed_mode_rollback_never_discards_record_on_matching_end(self):
+        self.dell()
+        original = helper.dell_policy()
+        write = helper.write
+
+        def partial(path, value):
+            if value in ('95', 'Adaptive'):
+                raise OSError('refused')
+            write(path, value)
+        with patch.object(helper, 'write', partial), self.assertRaises(sc.ChargeError):
+            sc.top_up_start()
+        self.assertEqual(helper.dell_policy(), dict(original, mode='Custom'))
+        self.assertEqual(sc.read()['top_up']['original'], original)
+
+    def test_legacy_dell_record_requires_manual_policy_review_only_once(self):
+        self.dell()
+        original = helper.dell_policy()
+        sc._save_state({'top_up': {'kind': 'threshold', 'restore': 80, 'wrote': 100, 'deadline': 0}})
+        self.assertFalse(sc.top_up_tick(now=1)['ok'])
+        self.assertIsNone(sc.top_up_tick(now=2))
+        self.assertEqual(helper.dell_policy(), original)
+
     def fake_helper(self, attr=None, pending=False):
         calls = []
 

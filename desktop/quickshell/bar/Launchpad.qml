@@ -18,8 +18,32 @@ PanelWindow {
     property int selected: 0
     property int folderSelected: 0
     property bool keyboardSelection: false
+    property int heldModifiers: 0
+    property var versions: ({})
+    property bool versionsDirty: true
+    function requestVersions() {
+        if (!opened || !versionsDirty || versionRead.running) return
+        versionsDirty = false
+        versionRead.running = true
+    }
+    Process {
+        id: versionRead
+        command: [DesktopData.helper, "shell", "app-versions"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try { root.versions = JSON.parse(text).versions || ({}) }
+                catch (_) { root.versions = ({}) }
+            }
+        }
+        onExited: (code, status) => {
+            if (code !== 0) root.versionsDirty = true
+            else if (root.versionsDirty) Qt.callLater(root.requestVersions)
+        }
+    }
+    onAppsChanged: { versionsDirty = true; Qt.callLater(requestVersions) }
     onOpenFolderChanged: {
         folderSelected = 0
+        folderGrid.savedOffset = 0
         if (openFolder !== "") search.forceActiveFocus()
     }
     property var st: ({ root: [], folders: {} })
@@ -62,27 +86,10 @@ PanelWindow {
         { name: "System", cats: ["System", "Settings", "Monitor", "Security", "Utility", "FileManager", "HardwareSettings"] }
     ]
 
-    readonly property var apps: {
-        const m = {}
-        for (const e of DesktopEntries.applications.values)
-            if (!e.noDisplay) m[e.id] = e
-        return m
-    }
+    readonly property var apps: AppIcons.apps
     readonly property var rootItems: st.root.filter(k => k.startsWith("folder:")
         ? !!st.folders[k.slice(7)] : !!apps[k.slice(4)])
-    readonly property var results: {
-        const q = query.trim().toLowerCase()
-        if (q === "") return []
-        const score = e => {
-            const n = (e.name || "").toLowerCase()
-            if (n.startsWith(q)) return 0
-            if (n.includes(q)) return 1
-            const extra = [e.genericName, e.comment, e.id].concat(e.keywords || []).join(" ").toLowerCase()
-            return extra.includes(q) ? 2 : -1
-        }
-        return Object.values(apps).map(e => ({ e: e, s: score(e) })).filter(r => r.s >= 0)
-            .sort((a, b) => a.s - b.s || a.e.name.localeCompare(b.e.name)).map(r => "app:" + r.e.id)
-    }
+    readonly property var results: Logic.search(AppIcons.searchIndex, query)
 
     function folderApps(fid) {
         const f = st.folders[fid]
@@ -143,7 +150,8 @@ PanelWindow {
         onLoaded: {
             try {
                 const d = JSON.parse(text())
-                root.st = { root: Array.isArray(d.root) ? d.root : [], folders: d.folders || {} }
+                const next = { root: Array.isArray(d.root) ? d.root : [], folders: d.folders || {} }
+                if (JSON.stringify(root.st) !== JSON.stringify(next)) root.st = next
             } catch (_) {
                 root.st = { root: [], folders: {} }
                 root.seeding = true
@@ -200,6 +208,9 @@ PanelWindow {
     }
 
     function dropTarget(px, py) {
+        const slot = pinSlot.mapFromItem(null, px, py)
+        if (pinSlot.visible && Logic.inside(slot.x, slot.y, pinSlot.width, pinSlot.height))
+            return { where: "pin", target: "panel" }
         if (openFolder !== "") {
             const p = folderGrid.mapFromItem(null, px, py)
             if (!Logic.inside(p.x, p.y, folderGrid.width, folderGrid.height))
@@ -243,6 +254,10 @@ PanelWindow {
         if (!key || t.where === "cancel" || t.target === key) return
         const s = clone()
         const id = key.slice(key.indexOf(":") + 1)
+        if (t.where === "pin") {
+            if (key.startsWith("app:") && !PinnedApps.contains(id)) PinnedApps.toggle(id)
+            return
+        }
         if (t.where === "out" || t.where === "folder") {
             const f = s.folders[openFolder]
             if (!f) return
@@ -279,11 +294,15 @@ PanelWindow {
         query = ""; openFolder = ""; selected = 0; keyboardSelection = false; drag = ""; hover = null
         dragOut = false; liveSize = null
         opened = true
+        grid.cancelFlick()
+        grid.positionViewAtBeginning()
+        requestVersions()
         store.reload()
         search.forceActiveFocus()
     }
     function close() {
         if (!opened) return
+        heldModifiers = 0
         opened = false; drag = ""; hover = null; dragOut = false
         commitSize()
     }
@@ -383,7 +402,13 @@ PanelWindow {
                             color: Colors.muted
                             font: search.font
                         }
-                        Keys.onPressed: e => root.handleKey(e)
+                        onActiveFocusChanged: if (!activeFocus) root.heldModifiers = 0
+                        Keys.onPressed: e => {
+                            const bit = root.modifierBit(e.key)
+                            if (bit) root.heldModifiers |= bit
+                            root.handleKey(e)
+                        }
+                        Keys.onReleased: e => root.heldModifiers &= ~root.modifierBit(e.key)
                     }
                 }
                 Rectangle {
@@ -563,6 +588,14 @@ PanelWindow {
 
                 GridView {
                     id: folderGrid
+                    property real savedOffset: 0
+                    onMovementEnded: savedOffset = contentY - originY
+                    onModelChanged: Qt.callLater(restoreOffset)
+                    function restoreOffset() {
+                        root.folderSelected = Math.max(0, Math.min(root.folderSelected, count - 1))
+                        contentY = originY + Math.max(0, Math.min(savedOffset, contentHeight - height))
+                        if (root.keyboardSelection && count) positionViewAtIndex(root.folderSelected, GridView.Contain)
+                    }
                     anchors.top: folderBar.bottom
                     anchors.topMargin: Shared.DesktopStyle.px(12)
                     anchors.bottom: parent.bottom
@@ -630,6 +663,24 @@ PanelWindow {
             }
         }
 
+        Rectangle {
+            id: pinSlot
+            visible: root.drag.startsWith("app:") && PinnedApps.loaded
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: Shared.DesktopStyle.space2
+            width: pinLabel.implicitWidth + Shared.DesktopStyle.px(48)
+            height: Shared.DesktopStyle.px(44)
+            radius: Shared.DesktopStyle.radiusCard
+            color: Colors.background
+            border.color: root.hover?.where === "pin" ? Colors.accent : Colors.outline
+            UiLabel {
+                id: pinLabel
+                anchors.centerIn: parent
+                text: PinnedApps.contains(root.drag.slice(4)) ? "Already pinned" : "Drop to pin to panel"
+            }
+        }
+
         LaunchpadIcon {
             visible: root.drag.startsWith("app:")
             x: root.dragPos.x - width / 2
@@ -654,8 +705,12 @@ PanelWindow {
         }
     }
 
+    function modifierBit(key) {
+        return key === Qt.Key_Alt ? Qt.AltModifier : key === Qt.Key_Control ? Qt.ControlModifier :
+            key === Qt.Key_Shift ? Qt.ShiftModifier : 0
+    }
     function handleKey(e) {
-        if (e.key === Qt.Key_Escape) {
+        if (e.key === Qt.Key_Escape || (e.key === Qt.Key_Backspace && !e.isAutoRepeat && e.modifiers === Qt.NoModifier && !query && openFolder)) {
             if (openFolder !== "") openFolder = ""
             else if (query !== "") query = ""
             else close()
@@ -668,9 +723,15 @@ PanelWindow {
             const index = inFolder ? folderSelected : selected
             if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) {
                 const key = model[Math.min(index, model.length - 1)]
-                if (key) activate(key)
-            } else if ([Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down].includes(e.key)) {
-                const step = { [Qt.Key_Left]: -1, [Qt.Key_Right]: 1, [Qt.Key_Up]: -cols, [Qt.Key_Down]: cols }[e.key]
+                if (key && !e.isAutoRepeat) {
+                    if (key.startsWith("app:") && (e.modifiers & Qt.AltModifier)) PinnedApps.toggle(key.slice(4))
+                    else if (key.startsWith("app:") && (e.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)))
+                        Quickshell.execDetached(["wl-copy", "--", (e.modifiers & Qt.ControlModifier) ? apps[key.slice(4)].name : key.slice(4)])
+                    else activate(key)
+                }
+            } else if ([Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_PageUp, Qt.Key_PageDown].includes(e.key)) {
+                const page = cols * Math.max(1, Math.floor(view.height / view.cellHeight))
+                const step = { [Qt.Key_PageUp]: -page, [Qt.Key_PageDown]: page, [Qt.Key_Left]: -1, [Qt.Key_Right]: 1, [Qt.Key_Up]: -cols, [Qt.Key_Down]: cols }[e.key]
                 const next = Math.max(0, Math.min(model.length - 1, index + step))
                 if (inFolder) folderSelected = next
                 else selected = next

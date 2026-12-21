@@ -48,12 +48,22 @@ PanelWindow {
         if (NotebookData.dirty) editing = true
         Qt.callLater(() => content.forceActiveFocus())
     }
+    function openMeeting(id) {
+        NotebookData.save(false)
+        page = "meetings"
+        settings = false
+        if (!opened) toggle()
+        if (!meetingLoader.item || !id) return
+        MeetingsData.detail = ({})
+        MeetingsData.call({op: "detail", id: id})
+        meetingLoader.item.reviewing = true
+    }
     IpcHandler {
         target: "notebook"
         function toggle(): void { root.toggle() }
         function close(): void { root.opened = false }
         function capture(): void { selection.running = true }
-        function meetings(): void { NotebookData.save(false); root.page = "meetings"; root.settings = false; if (!root.opened) root.toggle() }
+        function meetings(): void { root.openMeeting("") }
     }
     Timer { id: conceal; interval: Shared.DesktopStyle.slow }
     property string captureNote: ""
@@ -97,20 +107,31 @@ PanelWindow {
                 RowLayout {
                     Layout.fillWidth: true; spacing: Shared.DesktopStyle.space2
                     Repeater {
-                        model: [{id:"notes",name:"Notes",icon:"\u{F039A}"},{id:"calculate",name:"Calc",icon:"\u{F00EC}"},{id:"time",name:"Time",icon:"\u{F0150}"},{id:"meetings",name:"Meet",icon:"\u{F036C}"}]
+                        model: [{id:"notes",name:"Notes",icon:"\u{F039A}"},{id:"omacalc",name:"Calc",icon:"\u{F00EC}"},{id:"time",name:"Time",icon:"\u{F0150}"},{id:"meetings",name:"Meet",icon:"\u{F036C}"}]
                         UiButton {
                             required property var modelData
                             Layout.fillWidth: true
                             text: modelData.name; glyph: modelData.icon; selected: root.page === modelData.id
-                            onClicked: { NotebookData.save(false); root.page = modelData.id; root.settings = false }
+                            Accessible.name: modelData.id === "omacalc" ? "Open OMACalc" : modelData.name
+                            onClicked: {
+                                NotebookData.save(false)
+                                if (modelData.id === "omacalc") {
+                                    Quickshell.execDetached(["oninix-app", "omacalc"])
+                                    if (!root.pinned) root.opened = false
+                                    return
+                                }
+                                root.page = modelData.id
+                                root.settings = false
+                            }
                         }
                     }
                 }
                 UiLabel { visible: root.captureNote !== ""; text: root.captureNote; color: Colors.muted; Layout.fillWidth: true; font.pixelSize: Shared.DesktopStyle.px(12) }
                 UiLabel { visible: NotebookData.error !== ""; text: NotebookData.error; color: Colors.red; wrapMode: Text.Wrap; Layout.fillWidth: true; font.pixelSize: Shared.DesktopStyle.px(12) }
                 Loader {
+                    id: meetingLoader
                     Layout.fillHeight: true; Layout.fillWidth: true; Layout.minimumHeight: 0
-                    sourceComponent: root.settings ? settingsPage : root.page === "notes" ? notesPage : root.page === "calculate" ? calculatorPage : root.page === "meetings" ? meetingsPage : timePage
+                    sourceComponent: root.settings ? settingsPage : root.page === "notes" ? notesPage : root.page === "meetings" ? meetingsPage : timePage
                 }
                 RowLayout {
                     Layout.fillWidth: true
@@ -259,35 +280,6 @@ PanelWindow {
                     MouseArea { id: cardMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { NotebookData.select(modelData.id); root.editing = true } }
                 }
                 UiLabel { anchors.centerIn: parent; width: parent.width - Shared.DesktopStyle.px(24); horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap; visible: !NotebookData.notes.length; text: NotebookData.available ? "A small thought, a checklist, a draft.\nCreate your first quick note." : "Choose your Obsidian vault in Settings."; color: Colors.muted }
-            }
-        }
-    }
-    Component {
-        id: calculatorPage
-        ColumnLayout {
-            spacing: Shared.DesktopStyle.space4
-            UiLabel { text: "A little room to think"; color: Colors.dim }
-            CalendarField { id: expression; Layout.fillWidth: true; placeholderText: "(125 + 75) * 1.21"; text: NotebookData.expression; onTextEdited: NotebookData.expression = text; onAccepted: NotebookData.calculate() }
-            Rectangle {
-                Layout.fillWidth: true; implicitHeight: answer.implicitHeight + Shared.DesktopStyle.px(32)
-                color: Colors.lightBackground; radius: Shared.DesktopStyle.radiusCard
-                UiLabel { id: answer; anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: Shared.DesktopStyle.cardPadding } text: NotebookData.result || "="; font.pixelSize: Shared.DesktopStyle.px(28); color: Colors.accent; wrapMode: Text.WrapAnywhere }
-            }
-            UiLabel { visible: NotebookData.calcError !== ""; text: NotebookData.calcError; Layout.fillWidth: true; wrapMode: Text.Wrap; color: Colors.red; font.pixelSize: Shared.DesktopStyle.px(12) }
-            RowLayout {
-                UiButton { text: "Calculate"; glyph: "\u{F00EC}"; selected: true; onClicked: NotebookData.calculate() }
-                UiButton { text: "Copy"; enabled: NotebookData.result !== ""; onClicked: NotebookData.call({op:"copy",text:NotebookData.result}) }
-            }
-            UiLabel { text: "+  −  ×  ÷  %  ^  ·  sqrt()  abs()  pi  e"; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.px(12) }
-            ListView {
-                Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: Shared.DesktopStyle.space2
-                model: NotebookData.history
-                delegate: UiButton {
-                    required property var modelData
-                    width: ListView.view.width
-                    text: modelData.expression + " = " + modelData.result
-                    onClicked: { expression.text = modelData.expression; NotebookData.expression = modelData.expression; NotebookData.result = modelData.result }
-                }
             }
         }
     }

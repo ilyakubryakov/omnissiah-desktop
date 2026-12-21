@@ -66,3 +66,12 @@ function today(events, now) {
     }
     return {date, now, allday, events: timed, next: current || next, done: timed.length > 0 && !current && !next}
 }
+function isoWeek(date) {
+    const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()))
+    d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7))
+    return 1 + Math.floor((d.getTime() - Date.UTC(d.getUTCFullYear(), 0, 1)) / 604800000)
+}
+function shiftMonth(date, delta, displayed = date) {
+    const last = new Date(displayed.getFullYear(), displayed.getMonth() + delta + 1, 0)
+    return new Date(last.getFullYear(), last.getMonth(), Math.min(date.getDate(), last.getDate()))
+}

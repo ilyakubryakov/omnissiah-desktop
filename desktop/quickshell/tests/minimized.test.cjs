@@ -10,7 +10,7 @@ const apps = {
   'com.google.Chrome': { startupClass: 'google-chrome' },
   'org.telegram.desktop': { startupClass: '' },
   'md.obsidian.Obsidian': { startupClass: '' },
-  'dev.noctalia.luciole': { startupClass: '' },
+  'folio': { startupClass: '' },
   'thunderbird': { startupClass: 'thunderbird' },
 };
 const win = (address, cls, ws, focus) => ({ address, class: cls, workspace: ws === 'min' ? { id: -99, name: 'special:minimized' } : { id: ws, name: String(ws) }, focusHistoryID: focus });
@@ -21,7 +21,7 @@ assert.equal(m.appId(win('0x2', 'obsidian', 1, 0), index), 'md.obsidian.Obsidian
 assert.equal(m.appId(win('0x3', 'sample-client', 1, 0), index), 'class:sample-client');
 assert.equal(m.matches('com.google.Chrome', win('0x1', 'google-chrome', 1, 0), apps), true);
 assert.equal(m.matches('google-chrome', win('0x1', 'google-chrome', 1, 0), apps), true);
-assert.equal(m.matches('dev.noctalia.luciole', win('0x1', 'google-chrome', 1, 0), apps), false);
+assert.equal(m.matches('folio', win('0x1', 'google-chrome', 1, 0), apps), false);
 assert.equal(m.matches('class:sample-client', win('0x3', 'Sample-Client', 1, 0), apps), true);
 assert.equal(m.matches('constructor', win('0x4', '', 1, 0), apps), false);
 

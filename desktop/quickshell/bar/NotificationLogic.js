@@ -128,9 +128,10 @@ function links(body) {
 
 function verificationCode(summary, body) {
     var text = plainText(summary + " " + body)
-    if (!/verif|one.time|login|sign.in|authentic|security|код|подтвержд|вход/i.test(text)) return ""
-    var match = text.match(/\b\d{4,8}\b/)
-    return match ? match[0] : ""
+    if (!/\b(?:verif|one.time|login|sign.in|authentic|security|patvirtin|prisijung)|\b(?:kodas|otp|2fa|mfa|auth)\b|(?:^|[^а-я])(?:код(?:а|ом|ы)?(?:$|[^а-я])|подтвержд|вход(?:а|у|ом)?(?:$|[^а-я]))|\bcode\b/i.test(text.replace(/\b(?:vs code|claude code|code review)\b/ig, ""))) return ""
+    text = text.replace(/\+\d(?:[\d -]*\d)?/g, " ")
+    const matches = (text.match(/\b(?:\d{3}[ -]\d{3}|\d{4,8})\b/g) || []).map(x => x.replace(/[ -]/g, ""))
+    return new Set(matches).size === 1 ? matches[0] : ""
 }
 
 var POPUP_PLACEMENTS = ["top-left", "top-center", "top-right", "bottom-left", "bottom-right"]
@@ -291,6 +292,19 @@ function popupCards(rows, state) {
     return out
 }
 
+function duringRead(rows, wires) {
+    if (!wires) return rows
+    return rows.filter(n => wires.has(n.wire) || n.tier === "critical" || n.urgency === "critical" || n.tier === "important")
+}
+
+function toastSelection(slots, current, step) {
+    const choices = slots.filter(s => s && !s.isLeaving && !s.place.hidden &&
+        (s.place.front || s.deckOpen) && s.maskActive).sort((a, b) => a.y - b.y)
+    if (!choices.length) return null
+    const index = choices.findIndex(s => s.cardKey === current)
+    return choices[index < 0 ? 0 : (index + step + choices.length) % choices.length]
+}
+
 function historyRow(r) { return Object.assign({}, r, {id: r.row, wire: 0, live: false}) }
 
 function modeNames(dnd, gaming, fullscreen) {
@@ -331,7 +345,7 @@ function cardDeeds(n, live, compact, canDiagnose) {
         out.push({id: "link:" + url, kind: "link", label: "Open link", url: url, accessible: "Open " + url})
     })
     var code = verificationCode(summary, body)
-    if (code !== "") {
+    if (live && code !== "") {
         out.push({id: "code", kind: "code", label: "Copy code", code: code, accessible: "Copy code"})
     }
     if (live && n.actions) {

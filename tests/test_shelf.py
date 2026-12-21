@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / 'desktop/lib'))
 import oninix_shelf as shelf
 
 FAKES = {
+    'omasnap': '[ "$1" = --file ] && [ -n "$FAKE_SWAPPY_SKIP" ] || cp "$2" "$ONINIX_SHELF_OUTPUT"',
     'hyprctl': 'echo "[{\\"activeWorkspace\\": {\\"id\\": ${FAKE_WS:-1}}}]"',
     'wl-copy': 'echo "$*" > "$FAKE_LOG/wl-copy.args"; cat > "$FAKE_LOG/wl-copy.data"',
     'notify-send': 'exit 0',
@@ -194,6 +195,28 @@ class TextAndDropTest(ShelfCase):
         self.assertEqual(Path(row['path']).read_bytes(), b'\x89PNG data')
         with self.assertRaises(shelf.ShelfError):
             shelf.dispatch(['add', '--data', 'application/zip'], stdin=io.BytesIO(b'PK'))
+
+class NewActions(ShelfCase):
+    def test_screenshot_bytes_and_collection_survive_pin(self):
+        result = shelf.dispatch(['add', '--origin', 'screenshot', '--data', 'image/png'], stdin=io.BytesIO(b'pixels'))
+        row = result['added'][0]
+        self.assertEqual(row['origin'], 'screenshot')
+        shelf.dispatch(['collect', '--name', 'Research', row['id']])
+        pinned = self.items()[0]
+        self.assertTrue(pinned['pinned'])
+        self.assertEqual(pinned['collection'], 'Research')
+        self.assertEqual(Path(pinned['path']).read_bytes(), b'pixels')
+        shelf.unpin([row['id']])
+        self.assertIsNone(self.items()[0]['collection'])
+
+    def test_conversion_keeps_source_and_inherits_privacy(self):
+        row = shelf.add_paths([str(self.file('Picture.png', b'original'))], copy=True, sensitive=True)[0]
+        with patch('oninix_shelf_actions.generate', side_effect=lambda op, src, dest: dest.write_bytes(b'converted')):
+            new = shelf.dispatch(['convert', row['id'], '--format', 'webp'])['item']
+        self.assertEqual(new['sources'], [row['id']])
+        self.assertTrue(new['sensitive'])
+        self.assertEqual(Path(row['path']).read_bytes(), b'original')
+        self.assertEqual(Path(new['path']).read_bytes(), b'converted')
 
 class ExportTest(ShelfCase):
 

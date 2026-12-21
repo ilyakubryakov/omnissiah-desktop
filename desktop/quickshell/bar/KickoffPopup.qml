@@ -107,7 +107,7 @@ PanelWindow {
     })
 
     readonly property var placeActions: [
-        { title: "Files", glyph: "\u{F024B}", cmd: ["oninix-app", "luciole"] },
+        { title: "Files", glyph: "\u{F024B}", cmd: ["oninix-app", "folio"] },
         { title: "Home", subtitle: root.homeDir, glyph: "\u{F02DC}", path: root.homeDir }
     ].concat(Plasma.userDirPlaces(root.homeDir, root.userDirsText, root.userDirEnv))
 
@@ -153,7 +153,7 @@ PanelWindow {
         Qt.callLater(() => {
             if (item.action) item.action()
             else if (item.cmd) Quickshell.execDetached(item.cmd)
-            else if (item.path) Quickshell.execDetached(["oninix-app", "luciole", item.path])
+            else if (item.path) Quickshell.execDetached(["oninix-app", "folio", item.path])
         })
     }
 

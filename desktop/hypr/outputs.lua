@@ -1,4 +1,5 @@
-local state = os.getenv("XDG_STATE_HOME") or (os.getenv("HOME") .. "/.local/state")
+local state = os.getenv("XDG_STATE_HOME")
+if not state or state == "" then state = os.getenv("HOME") .. "/.local/state" end
 local function read_ini(file, section_pattern)
     local list, by_name, current = {}, {}, nil
     if not file then return list, by_name end
@@ -21,14 +22,39 @@ local function read_ini(file, section_pattern)
 end
 local roles, by_name = read_ini(io.open("/etc/oninix/monitors.conf", "r") or io.open(os.getenv("HOME") .. "/.config/oninix/monitors.conf", "r"), "^%[([%w_]+)%]$")
 local _, saved = read_ini(io.open(state .. "/oninix/monitors.conf", "r"), "^%[(.+)%]$")
+local clamshell, split = true, false
+for _, pair in ipairs(require("prefs").lines("displays-prefs")) do
+    local key, value = pair[1], pair[2]:lower()
+    if key == "clamshell" then clamshell = value ~= "false" and value ~= "off" and value ~= "0" end
+    if key == "workspaces" then split = value == "split" end
+end
 local by_output = {}
 for _, role in ipairs(roles) do by_output[role.output] = role end
 
 local tv_output = by_name.tv and by_name.tv.output
-local internal = os.getenv("ONINIX_LAPTOP") == "1" and by_name.main and by_name.main.output or nil
+local laptop = os.getenv("ONINIX_LAPTOP") == "1"
+local internal = laptop and by_name.main and by_name.main.output or nil
+local function detect_panel()
+    if not laptop or internal then return end
+    local ok, monitors = pcall(hl.get_monitors)
+    for _, m in ipairs(ok and monitors or {}) do
+        if m.name:match("^eDP") or m.name:match("^LVDS") then
+            internal = m.name
+            return
+        end
+    end
+    for _, entry in pairs(saved) do
+        local name = entry.output
+        if type(name) == "string" and (name:match("^eDP") or name:match("^LVDS")) then
+            internal = name
+            return
+        end
+    end
+end
+detect_panel()
 local lid_closed = false
 local lid_state_path
-if internal then
+if laptop then
     local paths = io.popen("printf '%s\\n' /proc/acpi/button/lid/*/state")
     if paths then
         lid_state_path = paths:read("*l")
@@ -42,15 +68,20 @@ local function read_lid()
     file:close()
     return value:match("closed") ~= nil
 end
-if internal then
+if laptop then
     lid_closed = read_lid() == true
 end
-local function external_monitor(preferred)
-    if not internal then return nil end
+local custom, applied = {}, {}
+local function usable(m)
+    if not m or m.name == tv_output or (m.width or 0) <= 0 or (m.height or 0) <= 0 or (m.scale or 0) <= 0 then return false end
+    local rule = custom[m.name]
+    return not (rule and (rule.disabled or rule.mirror))
+end
+local function other_monitor(exclude, preferred, skip_panel)
     local ok, list = pcall(hl.get_monitors)
     local first = nil
     for _, m in ipairs(ok and list or {}) do
-        if m.name ~= internal and m.name ~= tv_output then
+        if m.name ~= exclude and (not skip_panel or m.name ~= internal) and usable(m) then
             if m.name == preferred then return m end
             if not first or m.name < first.name then first = m end
         end
@@ -100,7 +131,7 @@ local function resolve(key, by_desc, desc_of)
     if last and (desc_of[last] == nil or desc_of[last] == desc) then return last end
     return nil
 end
-local SETTINGS = { "mode", "position", "scale", "transform", "vrr", "disabled", "sdrbrightness" }
+local SETTINGS = { "mode", "position", "scale", "transform", "vrr", "disabled", "sdrbrightness", "sdrsaturation" }
 local function custom_rules()
     local by_desc, desc_of = live_monitors()
     local rules = {}
@@ -110,7 +141,13 @@ local function custom_rules()
             local rule = {}
             for k, v in pairs(by_output[name] or {}) do rule[k] = v end
             for _, k in ipairs(SETTINGS) do if entry[k] ~= nil then rule[k] = entry[k] end end
-            if entry.hdr == true then rule.cm, rule.bitdepth = "hdr", 10 end
+            if entry.hdr == true and not name:match("^eDP") and not name:match("^LVDS") then
+                rule.cm, rule.bitdepth = entry.cm == "edid" and "hdredid" or "hdr", 10
+            elseif entry.cm == "wide" then
+                rule.cm, rule.bitdepth = "wide", 10
+            elseif entry.cm == "edid" or entry.cm == "srgb" or entry.cm == "auto" then
+                rule.cm = entry.cm
+            end
             if type(entry.mirror) == "string" and entry.mirror ~= "" then
                 rule.mirror = resolve(entry.mirror, by_desc, desc_of)
             end
@@ -127,7 +164,7 @@ local function primary_name()
     return resolve(p.display, by_desc, desc_of)
 end
 
-local custom, applied = custom_rules(), {}
+custom = custom_rules()
 local function signature(rule)
     local parts = {}
     for k, v in pairs(rule) do parts[#parts + 1] = k .. "=" .. tostring(v) end
@@ -135,7 +172,18 @@ local function signature(rule)
     return table.concat(parts, ";")
 end
 local function set_monitor(rule)
-    if rule.output == internal and lid_closed and external_monitor() then rule = { output = internal, disabled = true } end
+    if internal and rule.output == internal then
+        local external = other_monitor(internal)
+        if external and clamshell and lid_closed then
+            rule = { output = internal, disabled = true }
+        elseif not external and (rule.disabled or rule.mirror) then
+            local fallback = { output = internal, mode = "preferred", position = "auto", scale = 1 }
+            for key, value in pairs(rule) do
+                if key ~= "disabled" and key ~= "mirror" then fallback[key] = value end
+            end
+            rule = fallback
+        end
+    end
     if rule.disabled then rule = { output = rule.output, disabled = true } end
     local sig = signature(rule)
     if applied[rule.output] == sig then return end
@@ -161,30 +209,40 @@ end
 
 local function main_monitor()
     local primary = primary_name()
-    local external = external_monitor(primary)
-    if external then return external end
-    local main = (primary and hl.get_monitor(primary)) or (by_name.main and hl.get_monitor(by_name.main.output))
-    if main then return main end
+    if internal then
+        local external = other_monitor(internal, primary)
+        if external then return external end
+        local panel = hl.get_monitor(internal)
+        if panel then return panel end
+    end
+    for _, name in ipairs({primary or "", by_name.main and by_name.main.output or "", by_name.vm and by_name.vm.output or ""}) do
+        local m = name ~= "" and hl.get_monitor(name)
+        if usable(m) then return m end
+    end
     local ok, list = pcall(hl.get_monitors)
     for _, monitor in ipairs(ok and list or {}) do
-        if monitor.name ~= tv_output then return monitor end
+        if usable(monitor) then return monitor end
     end
 end
-local bound_main, tv_geometry = nil, nil
+local bound_main, bound_second, tv_geometry
 local function reconcile(main)
-    if bound_main ~= main.name then
+    local secondary = split and other_monitor(main.name, nil, clamshell and lid_closed) or nil
+    local second_name = secondary and secondary.name
+    if bound_main ~= main.name or bound_second ~= second_name then
+        local function destination(n) return n >= 6 and secondary or main end
         for i = 1, 10 do
-            hl.workspace_rule({ workspace = tostring(i), monitor = main.name, default = i == 1 })
+            hl.workspace_rule({ workspace = tostring(i), monitor = destination(i).name, default = i == 1 or (i == 6 and secondary ~= nil) })
         end
-        if internal and main.name ~= internal then
-            for _, ws in ipairs(hl.get_workspaces()) do
-                local n = tonumber(ws.name)
-                if not ws.special and n and n >= 1 and n <= 10 and ws.monitor and ws.monitor.name == internal then
-                    hl.dispatch(hl.dsp.workspace.move({ workspace = ws, monitor = main }))
+        for _, ws in ipairs(hl.get_workspaces()) do
+            local n = tonumber(ws.name)
+            if not ws.special and n and n >= 1 and n <= 10 and ws.monitor and ws.monitor.name ~= tv_output then
+                local target = destination(n)
+                if ws.monitor.name ~= target.name then
+                    hl.dispatch(hl.dsp.workspace.move({ workspace = ws, monitor = target }))
                 end
             end
         end
-        bound_main = main.name
+        bound_main, bound_second = main.name, second_name
     end
     local tv = by_name.tv and hl.get_monitor(by_name.tv.output)
     if tv and not (custom[tv.name] and custom[tv.name].position) then
@@ -213,26 +271,55 @@ local function reconcile_displays()
 end
 local function apply_lid()
     if not internal then return end
-    set_monitor(custom[internal] or by_name.main)
+    set_monitor(custom[internal] or by_name.main or {output = internal, mode = "preferred", position = "auto", scale = 1})
 end
-hl.on("monitor.added", function()
-    local ok, err = pcall(refresh_custom)
-    if not ok then print("Display settings will retry: " .. tostring(err)) end
-    apply_lid()
-    reconcile_displays()
-end)
-if internal then
-    hl.on("monitor.removed", function() apply_lid(); reconcile_displays() end)
+local generation = 0
+local function topology_changed()
+    generation = generation + 1
+    local current = generation
+    local function settle(attempt)
+        if generation ~= current then return end
+        detect_panel()
+        local ok, err = pcall(refresh_custom)
+        if not ok then print("Display settings will retry: " .. tostring(err)) end
+        apply_lid()
+        reconcile_displays()
+        local ready, list = pcall(hl.get_monitors)
+        ready = ready and list and #list > 0 and ok
+        if ready then
+            for _, m in ipairs(list) do
+                if m.name ~= tv_output and not (custom[m.name] and custom[m.name].disabled)
+                    and ((m.width or 0) <= 0 or (m.height or 0) <= 0 or (m.scale or 0) <= 0) then
+                    ready = false
+                end
+            end
+        end
+        if attempt == 0 or (not ready and attempt < 6) then
+            hl.timer(function() settle(attempt + 1) end, {timeout = 200 * 2 ^ attempt, type = "oneshot"})
+        elseif ready and laptop then
+            hl.exec_cmd("oninix-display auto-profile --reload")
+        end
+    end
+    settle(0)
+end
+hl.on("hyprland.start", topology_changed)
+hl.on("monitor.added", topology_changed)
+hl.on("monitor.removed", topology_changed)
+if laptop then
+    local function change_lid(closed)
+        lid_closed = closed
+        apply_lid()
+        reconcile_displays()
+    end
     hl.timer(function()
         local closed = read_lid()
-        if closed ~= nil then lid_closed = closed end
-        apply_lid()
+        if closed ~= nil and closed ~= lid_closed then change_lid(closed) end
     end, { timeout = 1000, type = "repeat" })
-    hl.bind("switch:on:Lid Switch", function() lid_closed = true; apply_lid(); reconcile_displays() end, { locked = true })
-    hl.bind("switch:off:Lid Switch", function() lid_closed = false; apply_lid(); reconcile_displays() end, { locked = true })
+    hl.bind("switch:on:Lid Switch", function() change_lid(true) end, { locked = true })
+    hl.bind("switch:off:Lid Switch", function() change_lid(false) end, { locked = true })
 end
-hl.on("config.reloaded", reconcile_displays)
-hl.on("monitor.removed", reconcile_displays)
+hl.on("config.reloaded", function() apply_lid(); reconcile_displays() end)
+apply_lid()
 reconcile_displays()
 
 local function fit_control_station()

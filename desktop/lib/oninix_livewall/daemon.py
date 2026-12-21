@@ -59,6 +59,13 @@ def file_stamp(path):
     except OSError:
         return None
 
+def selection_stamp():
+    try:
+        info = wall_state.CONFIG.stat()
+        return getattr(info, 'st_ino', 0), getattr(info, 'st_mtime_ns', info.st_mtime)
+    except OSError:
+        return None
+
 def wallpaper_stamp():
     theme = wall_state.STATE_DIR / 'theme'
     return tuple(file_stamp(p) for p in (theme / 'name', theme / 'current', theme / 'wallpapers.json',
@@ -117,6 +124,8 @@ def _daemon_loop(ticks=None, *, underlays=None):
     static_failed = None
 
     def show_image(path):
+        if chosen is not None and selection_stamp() != chosen[2]:
+            return False
         previous = underlays.get(output, ())
         underlays[output] = (*previous, path)
         if not wall_frames.show_image(output, path):
@@ -162,6 +171,9 @@ def _daemon_loop(ticks=None, *, underlays=None):
             underlay, underlay_path = ('still', str(path)), str(path)
             wall_frames.prune_cache({path})
 
+    last_idle_window_check = -1e9
+    previous_hold = ''
+    poster_key = None
     while ticks is None or ticks > 0:
         if ticks is not None:
             ticks -= 1
@@ -195,7 +207,14 @@ def _daemon_loop(ticks=None, *, underlays=None):
         monitors_changed = output_stamp()
         topology |= bool(seen & OUTPUT_EVENTS) or monitors_changed != monitor_stamp
         monitor_stamp = monitors_changed
-        refresh |= topology or (last_mode != 'static' and bool(seen & WINDOW_EVENTS))
+        window_event = last_mode != 'static' and bool(seen & WINDOW_EVENTS)
+        if window_event and (renderer is None or renderer.paused or renderer.unloaded):
+            now_win = time.monotonic()
+            if now_win - last_idle_window_check < 2.0:
+                window_event = False
+            else:
+                last_idle_window_check = now_win
+        refresh |= topology or window_event
         if topology:
             new_output = wall_status.main_output()
             if new_output != output:
@@ -218,11 +237,10 @@ def _daemon_loop(ticks=None, *, underlays=None):
                           or (underlay == 'static' and static_seen[0] != wallpaper_stamp()))
                 and wall_frames.image_shown(output) not in {underlay_path, None}):
             underlay = None
+        stamp = selection_stamp()
         config = wall_config.read_config()
-        try:
-            stamp = wall_state.CONFIG.stat().st_mtime
-        except OSError:
-            stamp = 0
+        if selection_stamp() != stamp:
+            continue
         if chosen != (config['mode'], config['item'], stamp):
             chosen = (config['mode'], config['item'], stamp)
             refresh = True
@@ -230,10 +248,27 @@ def _daemon_loop(ticks=None, *, underlays=None):
                 active_choice = (config['mode'], config['item'])
                 chosen_at = time.monotonic()
             fresh = wall_library.find_item(config['item']) if config['mode'] == 'live' and config['item'] else None
+            if selection_stamp() != stamp:
+                chosen = None
+                continue
             if renderer and (not fresh or fresh['id'] != renderer.item['id']):
                 stop_renderer()
             item, failures = fresh, 0
         state, error = 'stopped', ''
+        hold = 'manual' if config.get('paused') else ''
+        battery_mode = config.get('battery', 'play')
+        if config['mode'] == 'live' and battery_mode != 'play' and wall_session.on_battery():
+            if battery_mode == 'poster':
+                hold = 'poster'
+            elif not hold:
+                hold = 'battery'
+        if hold != previous_hold:
+            refresh = True
+            if reason in ('manual', 'battery', 'poster'):
+                reason = ''
+            previous_hold = hold
+        if not hold or topology or config['mode'] != 'live':
+            poster_key = None
         if config['mode'] != last_mode:
             static_seen[0] = None
             static_failed = None
@@ -255,6 +290,13 @@ def _daemon_loop(ticks=None, *, underlays=None):
             stop_renderer()
             show_still(item, wall_config.placement_of(config, item['id']), wall_config.property_args(item, config))
             state, reason, waiting_vram = 'unloaded', 'game', False
+        elif hold == 'poster' or (hold and renderer is None):
+            stop_renderer()
+            key = (chosen, output)
+            if poster_key != key or not underlay or verify_tick == 0:
+                show_still(item, wall_config.placement_of(config, item['id']), wall_config.property_args(item, config))
+                poster_key = key
+            state, reason, waiting_vram = ('unloaded' if hold == 'poster' else 'paused'), hold, False
         else:
             placement = wall_config.placement_of(config, item['id'])
             deferred_start = False
@@ -286,6 +328,8 @@ def _daemon_loop(ticks=None, *, underlays=None):
                 stop_renderer()
             if renderer is None and failures < 3:
                 show_still(item, placement, properties)
+                if selection_stamp() != stamp:
+                    continue
                 if not wall_session.game_mode():
                     try:
                         frame = None if item['type'] == 'video' else wall_frames.frame_path(item, output, placement, properties)
@@ -311,6 +355,8 @@ def _daemon_loop(ticks=None, *, underlays=None):
                         reason = wall_session.pause_reason(wall_session.hypr('monitors', 'all'), wall_session.hypr('clients'), output)
                     except (OSError, ValueError, subprocess.SubprocessError):
                         pass
+            if hold and reason not in ('locked', 'dpms'):
+                reason = hold
             if renderer:
                 renderer.configure(placement, properties)
                 if renderer.unloaded:
@@ -346,13 +392,14 @@ def _daemon_loop(ticks=None, *, underlays=None):
                         and renderer.frame is not None and wall_frames.frame_failed(renderer.frame)
                         and time.monotonic() - CAPTURE_TRIED.get(renderer.frame.name, -CAPTURE_RETRY) >= CAPTURE_RETRY
                         and time.monotonic() - chosen_at < CAPTURE_WINDOW
-                        and renderer.ran >= START_GRACE and reason not in {'locked', 'dpms'}
+                        and renderer.ran >= START_GRACE and not hold and reason not in {'locked', 'dpms'}
                         and not wall_session.game_mode() and not wall_session.screen_locked()):
                     want = (config['mode'], config['item'])
 
                     def cancelled():
                         now = wall_config.read_config()
-                        return (wall_session.game_mode() or wall_session.screen_locked() or (now['mode'], now['item']) != want
+                        return (selection_stamp() != stamp or wall_session.game_mode() or wall_session.screen_locked()
+                                or (now['mode'], now['item']) != want
                                 or wall_gpu.llm_active()
                                 or wall_session.pause_reason(wall_session.hypr('monitors', 'all'), [], output) == 'dpms')
                     result = wall_overlay.overlay_capture(renderer.item, output, renderer.placement, renderer.properties,
@@ -393,6 +440,8 @@ def _daemon_loop(ticks=None, *, underlays=None):
                    and wall_session.screen_locked() != (reason == 'locked'))
         shown = 'gpu' if state == 'waiting' else reason
         current = {'state': state, 'reason': shown if state in {'paused', 'unloaded', 'waiting'} else '', 'error': error, 'output': output}
+        if selection_stamp() != stamp:
+            continue
         if current != last_status:
             wall_config.write_json(wall_state.STATUS, current)
             detail = f' ({current["reason"]})' if current['reason'] else ''

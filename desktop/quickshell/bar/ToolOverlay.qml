@@ -7,6 +7,7 @@ import "../shared" as Shared
 
 PanelWindow {
     id: root
+    readonly property real viewportHeight: flick.height
     property string title: ""
     property bool opened: false
     readonly property bool gaming: Shared.StationMode.gaming
@@ -25,7 +26,7 @@ PanelWindow {
     function close() { opened = false }
     function toggle() { opened ? close() : open() }
     screen: Shared.Screens.main
-    visible: opened && !gaming && screen !== null
+    visible: opened && !gaming && Shared.Screens.main !== null
     anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Ignore
     color: "transparent"

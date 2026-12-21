@@ -13,7 +13,18 @@
 
 ![BeOS / Haiku desktop style on OniNix](docs/screenshots/beos-haiku.png)
 
-This is the desktop I work in every day, packed as a NixOS distribution. Four live-switchable desktop styles (Classic twin panels, Omarchy Dock, BeOS / Haiku Deskbar with yellow title tabs, and KDE Plasma 6 Breeze), Control Station, Luciole native file manager, local dictation, and a machine spirit that proposes system changes with a diff and an undo. Under it sits NixOS: system rebuilds keep earlier generations, and if something goes sideways I can boot a retained one from GRUB. No heroics.
+OniNix puts a Hyprland desktop and a graphical installer on one live NixOS image. Try the desktop first. Switch from twin panels to a Haiku-style Deskbar, pin a window above your work and change the palette without signing out.
+
+## New in 0.5
+
+![Reviewing a disk plan before installation](docs/screenshots/installer-summary.png)
+
+- **Read the plan before you write.** Choose a whole disk or partitions you prepared yourself. The installer lists what gets erased, what stays and which device will boot. Type the action and device to confirm.
+- **Pick a layout on first login after a fresh install.** On upgrades, launch `oninix-welcome` manually. Try Classic, Omarchy Dock, BeOS / Haiku or Plasma Breeze. Control Station lets you change panels and window effects independently later.
+- **Work with files and screenshots.** Press `Super+E` for Folio, `Ctrl+Print` for the Omasnap editor and `Super+Y` for the Shelf.
+- **Find a command.** Press `Super+K` and type what you want to do.
+
+The download links below follow the latest **published** release. For a build from this branch, see [Or build it](#or-build-it).
 
 ## Try it now
 
@@ -78,9 +89,10 @@ For first-run troubleshooting, see the [dictation status on a VM without GPU acc
 
 - Four live-switchable desktop styles: Classic (two panels with islands that join when windows fill the screen), Omarchy Dock (NixOS-marked top bar with Quiet telemetry and a compact Dock on the bottom, left or right), BeOS / Haiku (vertical Deskbar with live replicants, window list and yellow Haiku window title tabs), and KDE Plasma 6 Breeze (floating panel, Kickoff menu and system tray drawer). Panel and compositor styles are independent.
 - Tiling or floating per workspace: a floating workspace works like a classic desktop, with windows at a comfortable size, shadows and titlebars (animated left-aligned Pin button, close, maximize, minimize to the panel).
-- Luciole 1.1.0 as the default native Wayland file manager and FileChooser portal: live-themed by the active palette, built-in media/PDF preview, and native KDE Connect SFTP phone browsing in the sidebar.
-- Capture and colour tools: screenshots pop a live bottom-left thumbnail toast with one-click Save or Satty annotation, optional palette-themed backdrops, and a fullscreen zoomable GPU ColorPicker loupe with 1 px / 10 px keyboard nudge.
+- Folio handles folders and file dialogs. Open a file from the Shelf or drop several there to keep them handy between apps.
+- `Print` copies the focused display to both the clipboard and the Shelf. Remove sensitive captures from both. You can take a scrolling screenshot with `Ctrl+Shift+Print` or sample a color with `Super+Print`.
 - Live wallpapers from Wallpaper Engine's Steam Workshop with the Gaming set: browse, customize and place them; they pause under your windows, step aside in Game mode and when another app needs the video memory.
+- Auto-lock respects visible fullscreen windows, visible Wayland idle requests and systemd idle blockers. A maximized editor or a background D-Bus ScreenSaver request alone will not keep the session unlocked.
 - Control Center keeps everyday toggles and sound one chord away. Tools puts capture, clipboard and workspace actions on the bar. Control Station is the searchable home for deeper settings, including agent accounts, active idle/sleep inhibitor locks, saved Wi-Fi priority, manual Night Light warmth, and notifications.
 - Square or Soft panel corners, separate app-window corners, Retrosmart (Haiku-inspired 3D isometric), Papirus and Breeze icon themes, and palette tint for Launchpad, Dock and pinned icons. The Dock can use generated monochrome app icons.
 - A resizable Launchpad, a searchable launcher, clipboard history with previews, a file Shelf, and Alt+Tab across workspaces.
@@ -96,13 +108,17 @@ For first-run troubleshooting, see the [dictation status on a VM without GPU acc
 |---|---|
 | ![Control Station](docs/screenshots/control-station.png) | ![KDE Plasma 6 Breeze desktop style](docs/screenshots/plasma-breeze.png) |
 
-| Luciole file manager | Floating titlebars with Pin button |
+| Folio file manager | Floating titlebars with Pin button |
 |---|---|
-| ![Luciole themed in OniNix palette](docs/screenshots/luciole.png) | ![Floating workspace with titlebars and Pin](docs/screenshots/floating.png) |
+| ![Folio on OniNix](docs/screenshots/folio.png) | ![Floating workspace with titlebars and Pin](docs/screenshots/floating.png) |
 
-| Screenshot thumbnail toast | Satty annotation editor |
+| Welcome to OniNix | Command palette |
 |---|---|
-| ![Bottom-left screenshot thumbnail toast](docs/screenshots/screenshot-toast.png) | ![Satty screenshot annotation](docs/screenshots/satty-editor.png) |
+| ![First login layout choices](docs/screenshots/welcome.png) | ![Search commands with Super+K](docs/screenshots/commands.png) |
+
+| Palette Studio | Prepared partitions |
+|---|---|
+| ![Edit colors in Palette Studio](docs/screenshots/palette-studio.png) | ![Select prepared partitions](docs/screenshots/prepared.png) |
 
 | GPU ColorPicker loupe | Icon themes (Papirus, Breeze, Retrosmart) |
 |---|---|
@@ -143,22 +159,13 @@ For first-run troubleshooting, see the [dictation status on a VM without GPU acc
 
 The screenshots use a demo account. [Encrypted boot](docs/screenshots/luks-unlock.png) · [Boot splash](docs/screenshots/plymouth.png).
 
-## Why not just Omarchy
+## Desktop apps
 
-Omarchy is great. It inspired a lot of this and I'm not ashamed. It has Btrfs snapshots and dictation too. So here is what I wanted that it doesn't do:
+I like the small, focused apps from the [Omarchy team](https://github.com/omacom). OniNix packages Folio, Omasnap, Omaview, Omacalc and other tools with Nix. Omasnap sends captures to the Shelf, so you can drag a screenshot straight into another app. See [NOTICE](NOTICE) for upstream credits and licenses.
 
-| | Omarchy | OniNix |
-|---|---|---|
-| Base | Arch Linux | NixOS: the whole system is one config you can read |
-| Going back | Btrfs snapshots (systemd-boot on newer UEFI installs; Limine on BIOS and older installs) | Retained system generations in GRUB, packages and config together |
-| Changing the system | Menus, scripts, the package manager | Ask the machine spirit, read the diff, apply or don't |
-| Settings | Omarchy menu and dotfiles | Control Station, with search |
-| Dictation | Superwhisper, local model optional | Local Whisper, sized to your hardware by a benchmark |
-| Windows | Tiling, scrolling, and floating workspaces with titlebars in 4.6 | Floating or tiling per workspace, animated Pin button, Haiku yellow tabs, and the titlebars plugin loaded only when it matches the running Hyprland |
-| Wallpapers | Static images | Static, or live from Wallpaper Engine's Workshop, paused under your windows |
-| Look | Lots of themes | Four desktop styles, Retrosmart/Papirus/Breeze icons, live palettes and Mechanicus from GRUB to the lock screen |
+### External monitor brightness on laptops
 
-[Omarchy snapshots](https://omarchy.org/manual/system-snapshots/) · [Omarchy dictation](https://omarchy.org/news/2026/11/omarchy-4-5/)
+DDC controls appear for detected monitors when laptop power support is enabled and your account has access to the matching I2C device. Enabling `hardware.i2c.enable` in your machine configuration adds `ddcutil` on that profile. Device access stays under your local policy. On the desktop layer, the host distribution supplies both the tool and device permissions.
 
 ## Agents and the harness
 
@@ -236,7 +243,7 @@ Replace `sdX` with your stick (and replace `oninix-latest-x86_64.iso` with the b
 
 ### Boot and install
 
-Boot the stick in UEFI mode with Secure Boot disabled. The live desktop has an **Install OniNix** button. Have an internet connection and an available target disk of at least 32 GB.
+Boot the stick in UEFI mode with Secure Boot disabled. Click **Install OniNix** on the live desktop or run `oninix-install-gui`. For the terminal wizard, run `oninix-installer`. Have an internet connection and an available target disk of at least 32 GB.
 
 I tested the base desktop with two x86-64 CPU cores, 2 GiB of RAM and a graphics adapter that Hyprland can use through DRM/KMS. I use 2 GiB as the minimum and recommend 4 GiB for installation and running several apps. The installer filled swap at 2 GiB, and the system killed a process under memory pressure at 1 GiB.
 
@@ -253,15 +260,19 @@ The installer has two modes. Pick one first.
 - **Erase a whole disk:** it wipes the disk you picked, writes a new partition table, makes a 1 GB boot partition and one btrfs partition with the subvolumes `@`, `@home` and `@nix`, and can encrypt it with LUKS. It does all of that itself, on the one disk you reviewed, without any storage tool that works across disks. I refuse a disk that carries LVM, RAID, ZFS, bcache or Windows dynamic-disk data, a filesystem that spans another disk, or anything stacked on it, because wiping it could damage other disks. Clear such a disk in GParted first.
 - **Use prepared partitions:** I use this to keep Windows or another system. You create one new, empty, unformatted partition yourself (steps below) and pick it as the root. I format only that partition as btrfs, with the same subvolumes. I mount the existing EFI system partition at `/boot/efi` and never format it. `/boot` stays on the root filesystem, because the Windows EFI partition is usually only 100 MB. I check the free space on the EFI partition before I touch anything. GRUB's files are written once, at the end, into their own folder `EFI/OniNix-xxxxxxxx`. I register exactly one firmware entry for that folder myself and refuse to continue if another EFI partition already has an entry with a matching name, so I never replace the boot folder or firmware entry of another install. The root and the EFI partition have to be on the same disk in this version, because some firmware cannot start GRUB from another disk without the boot menu. Cross-disk installs are planned for later. OniNix then becomes the first firmware boot entry. Windows stays reachable from the firmware boot menu. The GRUB menu may also list it (through os-prober), but I do not promise that.
 
-Before it does anything, it prints a plan: the disk with its model, serial number and size, every partition and what happens to it, and a Plan ID. The Plan ID also covers the boot session and every answer you gave, so a saved ID is useless after a reboot or a changed answer. Partitions that are not selected are listed as untouched. It asks before it does anything. Just before the first write it reads the disks again and refuses if anything differs from the plan. It opens the disk by its kernel sequence number, keeps that handle open and checks it before and after every tool run. That is a strong check, not a lock: the write guarantee assumes the disk is not unplugged or replaced while the install runs, and virtual devices that can be hot-replaced are not supported in this version. While it works I stop the desktop's automounting and refuse to start if a partition editor (GParted, cfdisk) is still running. Only one installer session can run at a time.
+Before writing, the installer shows the disk model, serial number and size, every partition and what happens to it, and a Plan ID. The Plan ID also covers the boot session and the installation settings and disk identities, so a saved ID is useless after a reboot or a changed answer. Partitions that are not selected are listed as untouched. In the graphical wizard, read the plan, tick the warning and type the exact action and device shown. Back clears that confirmation. Just before the first write it reads the disks again and refuses if anything differs from the plan. It opens the disk by its kernel sequence number, keeps that handle open and checks it before and after every tool run. That is a strong check, not a lock: the write guarantee assumes the disk is not unplugged or replaced while the install runs, and virtual devices that can be hot-replaced are not supported in this version. While it works I stop the desktop's automounting and refuse to start if a partition editor (GParted, cfdisk) is still running. The installer holds an exclusive lock during each backend operation.
 
 The installer works out which disk it booted from (the boot stick records it early, before Copy to RAM) and leaves that disk alone. The exact rules: a recorded boot disk is excluded by its disk sequence number even if its size looks different, and an incomplete or inconsistent record counts as "could not tell". If it cannot tell and the session runs from the medium, it refuses, because erasing the medium would kill the running installer. If it cannot tell and the session runs from RAM (Copy to RAM), it hides every removable or USB disk and every disk with an ISO signature, and for any other disk you have to type the last 4 characters of its serial number. That is an override: the screen says plainly that the chosen disk will be erased even if the ISO file lives on it, and I cannot protect you from a wrong confirmation.
 
-The install writes a small record (`/var/lib/oninix/install.json`, root only, mode 0600) with the identities of the new filesystems. If the last step (writing the boot loader) fails, I do not tear anything down. The new system stays installed and mounted, and I offer to retry. Later you can boot the OniNix USB stick again (the installer lives only there) and run `oninix-installer --repair-boot ROOT_UUID` (the filesystem UUID of the installed btrfs root, for an unencrypted install) to write only the boot loader. It inspects the root read-only without replaying the btrfs log first, and refuses a root that has no matching record or whose partitions (root, LUKS, EFI: UUIDs, PARTUUIDs, type) do not match it. A retained target has to be unmounted first. For an encrypted install, unlock the volume first and give the UUID of the btrfs inside. No reformatting is ever needed.
+The install writes a small record (`/var/lib/oninix/install.json`, root only, mode 0600) with the identities of the new filesystems. If the last step (writing the boot loader) fails, I do not tear anything down. The new system stays installed and mounted. The terminal wizard offers a retry. The graphical wizard reports the repair command. Later you can boot the OniNix USB stick again (the installer lives only there) and run `oninix-installer --repair-boot ROOT_UUID` (the filesystem UUID of the installed btrfs root, for an unencrypted install) to write only the boot loader. It inspects the root read-only without replaying the btrfs log first, and refuses a root that has no matching record or whose partitions (root, LUKS, EFI: UUIDs, PARTUUIDs, type) do not match it. A retained target has to be unmounted first. For an encrypted install, unlock the volume first and give the UUID of the btrfs inside. No reformatting is ever needed.
 
-The live system also has **GParted** (with NTFS, FAT, ext4, btrfs and exFAT tools) and `cfdisk`. The prepared-partitions screen can open GParted or `cfdisk` for you and then rescans the disks.
+The live system also has **GParted** (with NTFS, FAT, ext4, btrfs and exFAT tools) and `cfdisk`. Open GParted from the live launcher or run `sudo cfdisk` in a terminal. Close the editor and click **Rescan** in the graphical installer.
 
-There is a non-interactive backend as well, for a graphical front end later. `oninix-installer --inventory` prints the disks as JSON. `oninix-installer --plan answers.json` prints the plan as JSON with its `digest` and touches nothing. `oninix-installer --apply answers.json --plan-digest DIGEST` runs it, prints one progress line at a time, and refuses unless the plan built from the current disks has exactly that digest. Passwords are never in the answers file: it names files under `/run` (`password_file`, `luks_file`) that must be regular files of mode 0600 owned by root with a single line. I read them without following symlinks and delete them right after reading.
+The graphical wizard passes passwords to the installer through a private input pipe. It checks the network and the reviewed plan again before writing. Shut down when the installation finishes, remove the USB stick and start the machine.
+
+On first sign-in, **Welcome to OniNix** offers a panel layout and matching effects, shows a few shortcuts and opens Control Station. Choose **Later** to defer setup. Launch `oninix-welcome` to revisit it. Desktop choices belong to your user profile. The wizard leaves `/etc/nixos/settings.nix` alone.
+
+For automation, the command line also accepts JSON. `oninix-installer --inventory` prints the disks as JSON. `oninix-installer --plan answers.json` prints the plan as JSON with its `digest` and touches nothing. `oninix-installer --apply answers.json --plan-digest DIGEST` runs it, prints one progress line at a time, and refuses unless the plan built from the current disks has exactly that digest. Passwords are never in the answers file: it names files under `/run` (`password_file`, `luks_file`) that must be regular files of mode 0600 owned by root with a single line. I read them without following symlinks and delete them right after reading.
 
 Your machine config lives in `/etc/nixos`: `settings.nix` is yours (and the spirit's), the rest is generated.
 
@@ -274,8 +285,8 @@ This is the manual dual boot. I never resize or move anything for you, so you pr
 3. Suspend BitLocker protection in Windows. Keep it suspended until the last step, across the firmware changes and the reboots in between.
 4. Still in Windows: turn off Fast Startup (Control Panel, Power Options, Choose what the power buttons do), open Disk Management, right-click the big Windows volume and choose **Shrink Volume**. Free at least 32 GB, more if you want room to work. Leave the space unallocated.
 5. Shut Windows down completely, right before you boot the OniNix stick: hold Shift while you click Shut down, or run `shutdown /s /t 0`. Do not hibernate and do not restart into the stick. A half-closed Windows volume must not be touched from Linux.
-6. Boot the OniNix stick in UEFI mode with Secure Boot off and start **Install OniNix**. Choose **Use prepared partitions**, then **Open GParted** (or **Open cfdisk on a disk**). Create one partition in the freed space of type Linux filesystem and leave it **unformatted**. Do not touch the Windows partitions or the EFI partition. I refuse a partition that already holds a filesystem or any other signature: delete it and create it again unformatted.
-7. Back in the installer, choose the partitions: the new one as root, and the existing EFI system partition (vfat, about 100 MB). Read the plan and confirm twice.
+6. Boot the OniNix stick in UEFI mode with Secure Boot off and start **Install OniNix**. Open **GParted** from the live launcher and verify the target disk. Create one partition in the freed space of type Linux filesystem and leave it **unformatted**. Do not touch the Windows partitions or the EFI partition. I refuse a partition that already holds a filesystem or any other signature: delete it and create it again unformatted.
+7. Close GParted. In the installer click **Rescan**, choose **Use prepared partitions** and select the new one as root, and the existing EFI system partition (vfat, about 100 MB). Read the plan and confirm twice.
 8. After the install, start Windows for the first time from the firmware boot menu (**Windows Boot Manager**), not from GRUB, and resume BitLocker protection there.
 
 The GRUB menu may list a Windows entry, but I do not promise that it always appears. If it is missing, or the firmware starts OniNix first and you want Windows, open the firmware boot menu (often F12, F9 or Esc at power-on) and pick **Windows Boot Manager**. Windows keeps its own boot files on the EFI partition, and I never change them.
@@ -361,7 +372,10 @@ I can also set `oninix.hardware.autoMount = true;` to mount removable media auto
 | Super + / | Shortcuts you use every day |
 | Super + Shift + H | Every shortcut |
 | Alt + Tab | Switch windows |
-| Super + E | Luciole file manager |
+| Super + E | Folio file manager |
+| Super + K | Command palette |
+| Ctrl + Print | Omasnap editor |
+| Ctrl + Shift + Print | Scrolling screenshot |
 | Super + Return | Terminal |
 | Super + Shift + Space | Float or tile the current workspace |
 | Super + Alt + V | Pin or unpin the active floating window |

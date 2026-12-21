@@ -6,6 +6,8 @@ import Quickshell.Io
 QtObject {
     id: root
     readonly property string directory: Quickshell.env("XDG_RUNTIME_DIR") + "/oninix-power"
+    readonly property var sleepCommand: ["systemctl", Quickshell.env("ONINIX_LAPTOP") === "1" ? "sleep" : "suspend"]
+    readonly property var hibernateCommand: ["systemctl", "hibernate"]
     property bool onBattery: false
     property bool policyScreenOn: true
     property bool desktopDpmsOn: true

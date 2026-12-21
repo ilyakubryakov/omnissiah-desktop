@@ -88,6 +88,8 @@ Item {
     }
 
     Text {
+        id: titleLabel
+        textFormat: Text.PlainText
         anchors.top: art.bottom
         anchors.topMargin: Shared.DesktopStyle.px(10)
         anchors.horizontalCenter: parent.horizontalCenter
@@ -100,18 +102,53 @@ Item {
         font.pixelSize: Shared.DesktopStyle.textLabel
     }
 
+    Text {
+        visible: tile.selected && !tile.isFolder && text !== ""
+        anchors.top: titleLabel.bottom
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: titleLabel.width
+        horizontalAlignment: Text.AlignHCenter
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        text: pad.heldModifiers & Qt.AltModifier ? (PinnedApps.contains(tile.itemId) ? "Enter to unpin" : "Enter to pin")
+            : pad.heldModifiers & Qt.ControlModifier ? "Enter to copy name"
+            : pad.heldModifiers & Qt.ShiftModifier ? "Enter to copy ID" : pad.versions[tile.itemId] || ""
+        font.family: Colors.textFont
+        font.pixelSize: Shared.DesktopStyle.textMicro
+        color: Colors.muted
+    }
+    PointHandler {
+        id: directPointer
+        acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Stylus | PointerDevice.Airbrush
+    }
     MouseArea {
         id: mouse
         anchors.fill: parent
         hoverEnabled: true
-        preventStealing: true
+        property bool armed: false
+        preventStealing: armed
         cursorShape: Qt.PointingHandCursor
         property point start
         property bool moved: false
-        onPressed: m => { start = Qt.point(m.x, m.y); moved = false }
+        onPressed: m => {
+            start = Qt.point(m.x, m.y)
+            moved = false
+            armed = !directPointer.active && m.source === Qt.MouseEventNotSynthesized && pad.canDrag
+        }
+        onPressAndHold: if (pad.canDrag && !armed) {
+            armed = true
+            moved = true
+            pad.beginDrag(tile.key)
+            const p = mapToItem(null, mouseX, mouseY)
+            pad.moveDrag(p.x, p.y)
+        }
+        onCanceled: {
+            if (moved && pad.drag === tile.key) pad.beginDrag("")
+            armed = false
+        }
         onPositionChanged: m => {
-            if (!pressed) return
-            if (!moved && pad.canDrag && Math.hypot(m.x - start.x, m.y - start.y) > 8) {
+            if (!pressed || !armed) return
+            if (!moved && pad.canDrag && Math.hypot(m.x - start.x, m.y - start.y) > Shared.DesktopStyle.px(8)) {
                 moved = true
                 pad.beginDrag(tile.key)
             }
@@ -121,6 +158,7 @@ Item {
             }
         }
         onReleased: m => {
+            armed = false
             if (!moved) return
             const p = mapToItem(null, m.x, m.y)
             pad.endDrag(p.x, p.y)

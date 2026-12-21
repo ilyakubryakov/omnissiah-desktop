@@ -1,4 +1,5 @@
 import QtQuick
+import "BatteryLogic.js" as Battery
 import QtQuick.Effects
 import QtQuick.Layouts
 import Quickshell
@@ -185,9 +186,93 @@ Item {
         Seg {
             id: batterySeg
             readonly property var battery: (DesktopData.controls.laptop || {}).battery
-            glyph: battery && battery.status === "Charging" ? "\u{F089F}" : "\u{F008E}"
-            label: root.vertical ? "" : (battery ? battery.percent + "%" : "--")
-            tint: battery && battery.percent <= 15 && battery.status === "Discharging" ? Colors.red : Colors.foreground
+            readonly property var info: Battery.iconState(battery)
+            readonly property color groundColor: root.bar && root.bar.barSurface !== undefined
+                ? root.bar.barSurface
+                : root.bar && root.bar.panelBase !== undefined
+                    ? root.bar.panelBase
+                    : !ShellLayout.isDock && !ShellLayout.isBeos && !ShellLayout.isPlasma
+                        ? ShellLayout.groupSurface(batterySeg.accentGroup)
+                        : ShellLayout.panelSurface
+            function readable(c, minRatio) {
+                const ground = batterySeg.groundColor
+                if (Colors.contrast(c, ground) >= minRatio) return c
+                for (let step = 1; step <= 10; step++) {
+                    const candidate = Colors.mix(c, Colors.foreground, step / 10)
+                    if (Colors.contrast(candidate, ground) >= minRatio) return candidate
+                }
+                return Colors.best([Colors.foreground, Colors.bright, Colors.background], ground)
+            }
+            readonly property color fillColor: info.level === "charging" ? readable(Colors.green, 3.0)
+                : info.level === "low" ? readable(Colors.red, 3.0)
+                : info.level === "warn" ? readable(Colors.yellow, 3.0)
+                : batterySeg.glyphColor
+            readonly property color shellColor: info.level === "normal" ? Qt.alpha(batterySeg.glyphColor, 0.72) : fillColor
+            label: root.vertical || !DesktopData.batteryPercent ? "" : info.label
+            toolTip: info.label + " · Right-click to " + (DesktopData.batteryPercent ? "hide" : "show") + " percentage"
+            onRightClicked: DesktopData.batteryPercent = !DesktopData.batteryPercent
+            tabular: true
+            tint: info.level === "low" ? readable(Colors.red, 4.5)
+                : info.level === "warn" ? readable(Colors.yellow, 4.5)
+                : Colors.foreground
+            preserveTint: info.level === "low" || info.level === "warn"
+            iconComponent: Component {
+                GridLayout {
+                    columns: root.vertical ? 1 : 2
+                    rowSpacing: Shared.DesktopStyle.px(1)
+                    columnSpacing: Shared.DesktopStyle.px(2)
+                    Item {
+                        Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
+                        implicitWidth: shell.width + Shared.DesktopStyle.px(1) + nub.width
+                        implicitHeight: shell.height
+                        Rectangle {
+                            id: shell
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Shared.DesktopStyle.px(22)
+                            height: Shared.DesktopStyle.px(12)
+                            radius: width * 0.14
+                            color: "transparent"
+                            border.width: 1
+                            border.color: batterySeg.shellColor
+                            Item {
+                                id: track
+                                anchors.fill: parent
+                                anchors.margins: Shared.DesktopStyle.gapHair
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.top: parent.top
+                                    anchors.bottom: parent.bottom
+                                    width: batterySeg.info.valid && batterySeg.info.fraction > 0
+                                        ? Math.max(1, track.width * batterySeg.info.fraction)
+                                        : 0
+                                    radius: shell.width * 0.06
+                                    color: batterySeg.fillColor
+                                    Behavior on width { NumberAnimation { duration: Shared.DesktopStyle.glide; easing.type: Easing.OutCubic } }
+                                    Behavior on color { ColorAnimation { duration: Shared.DesktopStyle.control } }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            id: nub
+                            anchors.left: shell.right
+                            anchors.leftMargin: Shared.DesktopStyle.px(1)
+                            anchors.verticalCenter: shell.verticalCenter
+                            width: Shared.DesktopStyle.gapHair
+                            height: Shared.DesktopStyle.px(5)
+                            radius: width / 2
+                            color: batterySeg.shellColor
+                        }
+                    }
+                    UiIcon {
+                        visible: batterySeg.info.charging
+                        Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
+                        text: "\u{F140B}"
+                        size: Shared.DesktopStyle.textSmall
+                        color: batterySeg.fillColor
+                    }
+                }
+            }
             onClicked: powerPopup.togglePinned()
             BarPopup {
                 id: powerPopup
@@ -350,9 +435,10 @@ Item {
         id: clock
         Seg {
             id: clockSeg
-            label: Qt.formatDateTime(systemClock.date, "ddd d · HH:mm")
+            label: Qt.formatDateTime(systemClock.date, ShellPrefs.clockFormat)
             onClicked: calendarPopup.togglePinned()
-            SystemClock { id: systemClock; precision: SystemClock.Minutes }
+            onRightClicked: ShellPrefs.nextClock()
+            SystemClock { id: systemClock; precision: ShellPrefs.clockFormat.includes("ss") ? SystemClock.Seconds : SystemClock.Minutes }
             BarPopup {
                 id: calendarPopup
                 anchorItem: clockSeg

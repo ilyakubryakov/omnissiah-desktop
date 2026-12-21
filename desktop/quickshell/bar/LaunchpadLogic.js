@@ -36,3 +36,27 @@ function columns(gridWidth, minCell, most) {
 function cellWidth(gridWidth, count) {
     return Math.max(1, Math.floor(gridWidth / Math.max(1, count)))
 }
+
+function applicationIndex(apps) {
+    return Object.values(apps).map(e => {
+        const name = e.name || e.id
+        const words = name.replace(/([a-zа-я])([A-ZА-Я])/g, "$1 $2").split(/[\s._+\-\/]+/).filter(Boolean)
+        const initials = words.length > 1 ? words.map(w => w[0]).join("").toLowerCase() : ""
+        const text = [name, e.id, e.genericName, e.comment].concat(Array.from(e.keywords || []), Array.from(e.categories || [])).join(" ").toLowerCase()
+        return {key: "app:" + e.id, id: e.id.toLowerCase(), name: name.toLowerCase(), initials: initials, text: text}
+    })
+}
+function search(index, raw) {
+    const q = raw.trim().toLowerCase()
+    if (!q) return []
+    const words = q.split(/\s+/)
+    const matches = []
+    for (const app of index) {
+        if (!words.every(w => app.text.includes(w) || (w.length > 1 && app.initials.startsWith(w)))) continue
+        const rank = app.id === q ? 0 : app.name === q ? 1 : app.name.startsWith(q) ? 2 :
+            app.initials === q ? 3 : app.id.startsWith(q) ? 4 : app.name.includes(q) ? 5 : 6
+        matches.push({app: app, rank: rank})
+    }
+    return matches.sort((a, b) => a.rank - b.rank || a.app.name.length - b.app.name.length ||
+        a.app.name.localeCompare(b.app.name) || a.app.key.localeCompare(b.app.key)).map(r => r.app.key)
+}

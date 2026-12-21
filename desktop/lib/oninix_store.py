@@ -7,6 +7,7 @@ import sqlite3
 import sys
 import time
 import uuid
+import re
 
 KEEP_DAYS = 21
 HISTORY_LIMIT = 30
@@ -14,6 +15,50 @@ BUSY_MS = 2000
 SCHEMA_VERSION = 3
 PERSISTED_MODES = ('do-not-disturb',)
 CLOSE_REASONS = ('expired', 'dismissed', 'closed', 'server-gone', 'superseded', 'unknown')
+_OTP = re.compile(r'\b(?:verif|one.time|login|sign.in|authentic|security|patvirtin|prisijung)|\b(?:kodas|otp|2fa|mfa|auth)\b|(?:^|[^\u0430-\u044f])(?:\u043a\u043e\u0434(?:\u0430|\u043e\u043c|\u044b)?(?:$|[^\u0430-\u044f])|\u043f\u043e\u0434\u0442\u0432\u0435\u0440\u0436\u0434|\u0432\u0445\u043e\u0434(?:\u0430|\u0443|\u043e\u043c)?(?:$|[^\u0430-\u044f]))|(?<!vs )(?<!claude )\bcode\b(?!\s+review\b)', re.I)
+_OTP_NUMBER = re.compile(r'(?<!\d)(?:\d{3}[ -]\d{3}|\d{4,8})(?!\d)')
+
+def verification_code(text):
+    if not _OTP.search(text):
+        return ''
+    text = re.sub(r'\+\d(?:[\d -]*\d)?', ' ', text)
+    numbers = {n.replace(' ', '').replace('-', '') for n in re.findall(r'\b(?:\d{3}[ -]\d{3}|\d{4,8})\b', text)}
+    return numbers.pop() if len(numbers) == 1 else ''
+
+def _object(raw):
+    try:
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else None
+    except (TypeError, ValueError):
+        return None
+
+def logged_action_key(key):
+    return 'default' if key == 'default' else '<action>'
+
+def redact_sensitive(value):
+    text = str(value)
+    if not _OTP.search(text):
+        return text
+    return _OTP_NUMBER.sub('[REDACTED]', text)
+
+def protected(summary, body):
+    if _OTP.search(summary + ' ' + body):
+        return tuple(_OTP_NUMBER.sub('[REDACTED]', field) for field in (summary, body))
+    return summary, body
+
+def protected_actions(actions, summary, body):
+    if not isinstance(actions, dict):
+        return {}
+    context = summary + ' ' + body
+    if '[REDACTED]' in context:
+        return {}
+    for key, label in actions.items():
+        if not isinstance(label, str):
+            return {}
+        text = context + ' ' + key + ' ' + label
+        if _OTP.search(text) and _OTP_NUMBER.search(text):
+            return {}
+    return {key: redact_sensitive(label) for key, label in actions.items()}
 
 SCHEMA = """
 CREATE TABLE server_epoch (
@@ -117,9 +162,11 @@ def _row(record):
         actions = json.loads(record['actions'] or '{}')
     except ValueError:
         actions = {}
+    summary, body = protected(record['summary'], record['body'] or '')
+    actions = protected_actions(actions, summary, body)
     return {
         'row': record['row_id'], 'epoch': record['server_epoch'], 'wire': record['wire_id'],
-        'app_name': record['app'], 'summary': record['summary'], 'body': record['body'] or '',
+        'app_name': record['app'], 'summary': summary, 'body': body,
         'urgency': record['urgency'], 'actions': actions if isinstance(actions, dict) else {},
         'category': record['category'], 'desktop_entry': record['desktop_entry'],
         'app_icon': record['app_icon'], 'tier': record['tier'],
@@ -170,7 +217,7 @@ class Store:
     @contextlib.contextmanager
     def _file_lock(self, exclusive=False):
         lock = self.path.with_name(self.path.name + '.recovery.lock')
-        flags = (os.O_CREAT | os.O_RDWR) if self.create else os.O_RDONLY
+        flags = (os.O_CREAT | os.O_RDWR) if not self.readonly else os.O_RDONLY
         descriptor = os.open(lock, flags | os.O_NOFOLLOW, 0o600)
         try:
             operation = (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB
@@ -390,6 +437,7 @@ class Store:
             return None
         limits = {'app_name': 256, 'summary': 512, 'body': 16384, 'category': 256, 'desktop_entry': 256, 'app_icon': 256}
         fields = {key: str(note.get(key) or '')[:limit] for key, limit in limits.items()}
+        fields['summary'], fields['body'] = protected(fields['summary'], fields['body'])
         urgency = note.get('urgency') if note.get('urgency') in ('low', 'normal', 'critical') else 'normal'
         actions = note.get('actions') if isinstance(note.get('actions'), dict) else {}
         action_labels = {}
@@ -400,6 +448,7 @@ class Store:
             action_labels[sk] = str(v)[:128]
             if len(action_labels) >= 16:
                 break
+        action_labels = protected_actions(action_labels, fields['summary'], fields['body'])
         actions = json.dumps(action_labels, ensure_ascii=False)
         stamp = note.get('received_ms')
         known_stamp = type(stamp) is int and 0 < stamp <= 1 << 53
@@ -457,7 +506,7 @@ class Store:
                                (epoch, int(wire))).fetchone()
             if found:
                 skey = str(key)
-                meta = {'key': '<oversized>', 'oversized': True} if len(skey) > 64 else {'key': skey}
+                meta = {'key': '<oversized>', 'oversized': True} if len(skey) > 64 else {'key': logged_action_key(skey)}
                 self._event(db, found[0], 'action', now, meta)
         return bool(found)
 
@@ -530,6 +579,52 @@ class Store:
                        'AND epoch != (SELECT MAX(epoch) FROM server_epoch)')
         return removed
 
+    def privacy_scrub(self, *, write=False):
+        count = 0
+        if write:
+            self.db.execute('PRAGMA secure_delete = ON')
+        with self._write() if write else contextlib.nullcontext(self.db) as db:
+            def patch(table, key, column, old, new):
+                nonlocal count
+                if old == new:
+                    return
+                count += 1
+                if write:
+                    identifier = 'row_id' if table == 'notification' else 'event_id'
+                    db.execute(f'UPDATE {table} SET {column} = ? WHERE {identifier} = ?', (new, key))
+
+            for row in db.execute("""SELECT e.event_id, e.attrs, b.body, b.actions, n.summary,
+                                     n.row_id, n.body_event FROM notification_event e
+                                     JOIN notification_body b USING (event_id)
+                                     JOIN notification n ON n.row_id = e.notification_id"""):
+                key, raw, body, labels, summary, rid, current = row
+                existing, actions = _object(raw), _object(labels)
+                attrs = dict(existing or {})
+                title, clean = protected(str(attrs.get('summary') or summary), body or '')
+                if key == current:
+                    current_title, _ = protected(summary, body or '')
+                    _, clean = protected(summary, clean)
+                    patch('notification', rid, 'summary', summary, current_title)
+                if 'summary' in attrs:
+                    attrs['summary'] = title
+                for table, field, original, value in (
+                        ('notification_event', 'attrs', raw, attrs),
+                        ('notification_body', 'actions', labels, protected_actions(actions, title, clean))):
+                    before = existing if field == 'attrs' else actions
+                    if before is not None and before != value:
+                        patch(table, key, field, original, json.dumps(value, ensure_ascii=False))
+                patch('notification_body', key, 'body', body, clean)
+            for key, raw in db.execute("SELECT event_id, attrs FROM notification_event WHERE kind = 'action'"):
+                attrs = _object(raw)
+                if attrs and 'key' in attrs and not attrs.get('oversized'):
+                    safe = logged_action_key(attrs['key'])
+                    if attrs['key'] != safe:
+                        attrs['key'] = safe
+                        patch('notification_event', key, 'attrs', raw, json.dumps(attrs, ensure_ascii=False))
+        if write and count:
+            self.db.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
+        return count
+
     def modes(self, now=None):
         now = time.time() if now is None else now
         out = {}
@@ -567,14 +662,17 @@ class Store:
             after = self.cursor(consumer) if consumer else 0
         result = []
         for r in self.db.execute(
-                """SELECT e.event_id, e.kind, e.at, e.attrs, n.row_id, n.server_epoch, n.wire_id, b.body
+                """SELECT e.event_id, e.kind, e.at, e.attrs, n.row_id, n.server_epoch, n.wire_id, n.summary, b.body
                    FROM notification_event e JOIN notification n ON n.row_id = e.notification_id
                    JOIN notification_body b ON b.event_id = e.event_id
                    WHERE e.event_id > ? ORDER BY e.event_id LIMIT ?""", (int(after), int(limit))):
-            attrs = json.loads(r['attrs'])
+            attrs = _object(r['attrs']) or {}
+            title, body = protected(str(attrs.get('summary') or r['summary'] or ''), r['body'] or '')
+            if 'summary' in attrs:
+                attrs['summary'] = title
             meta = {key: attrs.get(key) for key in ('app', 'entry', 'summary', 'urgency', 'tier')}
             result.append({'event': r['event_id'], 'kind': r['kind'], 't': r['at'], 'row': r['row_id'],
-                           'epoch': r['server_epoch'], 'id': r['wire_id'], 'body': r['body'],
+                           'epoch': r['server_epoch'], 'id': r['wire_id'], 'body': body,
                            'metadata_available': all(value is not None for value in meta.values()), **meta})
         return result
 

@@ -48,19 +48,24 @@ class NoctaliaAdditionsTest(unittest.TestCase):
             {'who': 'WeakLock', 'what': 'sleep', 'why': 'Transfer', 'mode': 'block-weak'},
         ]
         hypr_clients = [
-            {'class': 'mpv', 'title': 'Movie.mkv', 'inhibitingIdle': True},
+            {'class': 'mpv', 'title': 'Movie.mkv', 'workspace': {'id': 1}, 'inhibitingIdle': True},
+            {'class': 'hidden', 'workspace': {'id': 2}, 'inhibitingIdle': True},
+            {'class': 'max', 'workspace': {'id': 1}, 'fullscreen': 1},
+            {'class': 'game', 'workspace': {'id': 1}, 'fullscreen': 2},
             {'class': 'kitty', 'title': 'shell', 'inhibitingIdle': False},
         ]
 
         def fake_run(argv, **_kw):
             if argv[0] == 'systemd-inhibit':
                 return json.dumps(systemd_rows).encode()
+            if 'monitors' in argv:
+                return b'[{"activeWorkspace":{"id":1}}]'
             return json.dumps(hypr_clients).encode()
 
         with patch.object(desktop_settings, 'run', side_effect=fake_run):
             items = desktop_settings.idle_inhibitors()
         by_who = {i['who']: i for i in items}
-        self.assertEqual(set(by_who), {'Game mode', 'mpv', 'OniNix', 'WeakLock'})
+        self.assertEqual(set(by_who), {'Game mode', 'game', 'mpv', 'OniNix', 'WeakLock'})
         self.assertEqual(by_who['OniNix']['what'], 'idle')
         self.assertEqual(by_who['Game mode']['what'], 'sleep:idle')
         self.assertEqual(by_who['WeakLock']['mode'], 'block-weak')

@@ -483,7 +483,7 @@ for (const toolLabel of ['Windows', 'Clipboard', 'Keyboard shortcuts', 'Diagnost
     assert.ok(toolsPanelSrc.includes(`label: "${toolLabel}"`), `ToolsPanel missing ${toolLabel}`);
 }
 for (const bar of ['BarWindow.qml', 'OmarchyTopBar.qml']) {
-    assert.match(readBar(bar), /PinnedApps\.launch\("dev\.noctalia\.luciole"\)/);
+    assert.match(readBar(bar), /PinnedApps\.launch\("folio"\)/);
 }
 
 assert.doesNotMatch(beosMenuSrc, /clipboardOpen\s*=\s*true/);
@@ -534,7 +534,7 @@ assert.doesNotMatch(kickoffSrc, /"dolphin"/);
 for (const snippet of [
     'root.openPanel("controls")',
     'root.openPanel("notebook")',
-    'luciole',
+    'folio',
     'PinnedApps.toggle',
     'root.openPanel("launchpad")',
     'DesktopData.shelfToggleRequested()',

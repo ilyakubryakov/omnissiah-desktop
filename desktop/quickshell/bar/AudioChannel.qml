@@ -27,6 +27,7 @@ ColumnLayout {
             objectName: root.microphone ? "microphoneLevel" : "outputLevel"
             Layout.fillWidth: true
             from: 0; to: 1; stepSize: 0.01
+            wheelEnabled: false
             enabled: !!root.audio
             tint: root.audio?.muted ? Colors.muted : Colors.accent
             Accessible.name: root.title + " volume"

@@ -36,5 +36,6 @@ orange = "#b8703a"
 
 chrome_ink  = "#ffffff"
 chrome_tint = "#000000"
+status_urgent = "#d65f4c"
 shadow = "#000000"
 claude_brand = "#d97757"

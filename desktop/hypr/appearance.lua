@@ -19,6 +19,8 @@ local prefs = {
     effects_blur = "glass",
     effects_dim = "subtle",
     effects_squircle = "on",
+    blur_strength = "default",
+    terminal_blur = "on",
 }
 local file = io.open(state .. "/theme/desktop.conf", "r")
 if file then
@@ -27,6 +29,9 @@ if file then
         if key and prefs[key] ~= nil then prefs[key] = value end
     end
     file:close()
+end
+if not live and prefs.terminal_blur == "off" then
+    hl.window_rule({ match = { class = "(?i)^kitty$" }, no_blur = true })
 end
 
 local function bounded(key)
@@ -41,7 +46,7 @@ local function on_battery()
     if not f then return false end
     local body = f:read("a") or ""
     f:close()
-    return body:find('"on_battery"%s*:%s*true') ~= nil
+    return body:find('"on_battery"%s*:%s*true') ~= nil and body:find('"blur_off"%s*:%s*false') == nil
 end
 
 local corners = prefs.window_corners
@@ -69,6 +74,18 @@ local light_bg = pal.light_background or "34261e"
 local shadow_hex = pal.shadow or "000000"
 local battery_save = on_battery()
 
+local function apply_blur_strength(base_cfg)
+    if not base_cfg.enabled then return base_cfg end
+    if prefs.blur_strength == "soft" then
+        return { enabled = true, size = 4, passes = 2, vibrancy = 0.08, noise = 0.01, contrast = 0.96, new_optimizations = true }
+    elseif prefs.blur_strength == "glass" then
+        return { enabled = true, size = 7, passes = 3, vibrancy = 0.18, noise = 0.015, contrast = 0.94, new_optimizations = true }
+    elseif prefs.blur_strength == "strong" then
+        return { enabled = true, size = 11, passes = 4, vibrancy = 0.22, noise = 0.018, contrast = 0.90, new_optimizations = true }
+    end
+    return base_cfg
+end
+
 if omarchy then
     local squircle = prefs.effects_squircle ~= "off"
     local rounding = squircle and math.max(10, metrics.radius_window) or (soft and metrics.radius_window or 0)
@@ -80,9 +97,9 @@ if omarchy then
     local inactive_border = "rgba(" .. light_bg .. "aa)"
     local blur_mode = prefs.effects_blur
     local blur_enabled = (not battery_save) and (blur_mode ~= "off")
-    local blur_cfg = blur_mode == "soft"
+    local blur_cfg = apply_blur_strength(blur_mode == "soft"
         and { enabled = blur_enabled, size = 5, passes = 2, vibrancy = 0.08, noise = 0.01, contrast = 0.96, new_optimizations = true }
-        or { enabled = blur_enabled, size = 7, passes = 3, vibrancy = 0.18, noise = 0.015, contrast = 0.94, new_optimizations = true }
+        or { enabled = blur_enabled, size = 7, passes = 3, vibrancy = 0.18, noise = 0.015, contrast = 0.94, new_optimizations = true })
     local dim_on = prefs.effects_dim == "subtle"
     local anim_mode = prefs.effects_anim
     local anim_on = anim_mode ~= "off"
@@ -200,7 +217,7 @@ elseif breeze then
                 render_power = 3,
                 color = "rgba(" .. shadow_hex .. "5c)",
             } or nil,
-            blur = {
+            blur = apply_blur_strength({
                 enabled = blur_enabled,
                 size = 5,
                 passes = 2,
@@ -208,7 +225,7 @@ elseif breeze then
                 noise = 0.01,
                 contrast = 0.96,
                 new_optimizations = true,
-            },
+            }),
         },
         group = {
             groupbar = {
@@ -247,7 +264,7 @@ else
             dim_inactive = false,
             dim_strength = 0.0,
             shadow = not live and { enabled = soft, range = 16, render_power = 3, color = "rgba(" .. shadow_hex .. "59)" } or nil,
-            blur = {
+            blur = apply_blur_strength({
                 enabled = not battery_save,
                 size = 6,
                 passes = 3,
@@ -255,7 +272,7 @@ else
                 noise = 0.0117,
                 contrast = 0.8916,
                 new_optimizations = true,
-            },
+            }),
         },
         group = {
             groupbar = {

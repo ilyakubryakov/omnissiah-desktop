@@ -114,11 +114,13 @@ sha256sum --ignore-missing -c SHA256SUMS</pre>
     <p class="sub">A demo desktop and the UEFI installer.</p>
     <div class="gallery">
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/control-station.png" alt="Control Station on the OniNix desktop"><figcaption>Control Station: switch desktop styles live and search all system settings</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/plasma-breeze.png" alt="KDE Plasma 6 Breeze panel and Kickoff"><figcaption>KDE Plasma 6 Breeze style with Kickoff menu and Breeze titlebars</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/luciole.png" alt="Luciole native Wayland file manager"><figcaption>Luciole 1.1.0 themed live by the active palette with PDF and media previews</figcaption></figure>
+      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/plasma-breeze.png" alt="KDE Plasma 6 Breeze panel and Folio"><figcaption>KDE Plasma 6 Breeze style with a floating panel and Breeze titlebars</figcaption></figure>
+      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/folio.png" alt="Folio file manager"><figcaption>Open Folio with Super + E</figcaption></figure>
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/floating.png" alt="Floating workspace with Pin button"><figcaption>Floating titlebars with an animated left-aligned Pin button</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/screenshot-toast.png" alt="Bottom-left screenshot thumbnail toast"><figcaption>Live bottom-left screenshot thumbnail toast with one-click Save and Edit</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/satty-editor.png" alt="Satty screenshot annotation editor"><figcaption>Built-in Satty annotation editor with clipboard and Shelf workflow</figcaption></figure>
+      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/welcome.png" alt="Welcome to OniNix"><figcaption>Choose a panel layout and matching effects at first sign-in</figcaption></figure>
+      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/commands.png" alt="OniNix command palette"><figcaption>Search commands with Super + K</figcaption></figure>
+      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/palette-studio.png" alt="Palette Studio"><figcaption>Preview a custom palette</figcaption></figure>
+      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/prepared.png" alt="Select prepared partitions"><figcaption>Reuse an existing EFI partition</figcaption></figure>
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/color-picker.png" alt="Zoomable GPU ColorPicker loupe"><figcaption>Fullscreen zoomable ColorPicker loupe with 1 px keyboard nudge</figcaption></figure>
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/control-station-icons.png" alt="Control Station icon themes including Retrosmart"><figcaption>Icon themes: Papirus, Breeze and Retrosmart isometric icons</figcaption></figure>
       <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/panels.png" alt="Panels"><figcaption>Two panels and islands that join when windows fill the screen</figcaption></figure>
@@ -146,7 +148,7 @@ sha256sum --ignore-missing -c SHA256SUMS</pre>
     <div class="features">
       <div class="card"><h3>Control Station</h3><p>Search deeper settings, from independent panel and window corners to app icon tint, active idle locks, Wi-Fi priority, agent accounts and the machine spirit. Open Control Center for everyday toggles or Tools for capture and clipboard actions.</p></div>
       <div class="card"><h3>Four desktop styles</h3><p>Switch live between Classic twin panels, Omarchy Dock, BeOS / Haiku Deskbar with yellow window tabs, and KDE Plasma 6 Breeze with Kickoff.</p></div>
-      <div class="card"><h3>Luciole &amp; capture</h3><p>Native Wayland Luciole file manager themed by your palette with KDE Connect SFTP in the sidebar, plus a live screenshot thumbnail toast, Satty annotation and a zoomable GPU ColorPicker loupe.</p></div>
+      <div class="card"><h3>Files &amp; capture</h3><p>Folio handles folders and file dialogs. Edit captures with Omasnap or take a scrolling screenshot with Ctrl + Shift + Print.</p></div>
       <div class="card"><h3>Notifications</h3><p>History stacks messages by app. Put popup stacks where you want them and quiet noisy apps with delivery rules.</p></div>
       <div class="card"><h3>On the desk</h3><p>Resize the Launchpad, tint app icons, keep files on the Shelf, or let the music visualizer follow your audio on the desktop.</p></div>
       <div class="card"><h3>Gaming</h3><p>Steam with GE-Proton, Game mode that pauses selected apps and services, and a gaming CPU scheduler profile.</p></div>
@@ -157,28 +159,14 @@ sha256sum --ignore-missing -c SHA256SUMS</pre>
     </div>
   </section>
 
-  <section id="compare">
-    <h2>Why not just Omarchy</h2>
-    <p class="sub">Omarchy is great. It inspired a lot of this, and it has Btrfs snapshots and dictation too. Here is what I wanted that it doesn't do.</p>
-    <div class="scroll">
-      <table>
-        <tr><th></th><th>Omarchy</th><th>OniNix</th></tr>
-        <tr><td>Base</td><td>Arch Linux</td><td>NixOS: the whole system is one config you can read</td></tr>
-        <tr><td>Going back</td><td>Btrfs snapshots (systemd-boot on newer UEFI installs; Limine on BIOS and older installs)</td><td>Retained system generations in GRUB, packages and config together</td></tr>
-        <tr><td>Changing the system</td><td>Menus, scripts, the package manager</td><td>Ask the machine spirit, read the diff, apply or don't</td></tr>
-        <tr><td>Settings</td><td>Omarchy menu and dotfiles</td><td>Control Station, with search</td></tr>
-        <tr><td>Dictation</td><td>Superwhisper, local model optional</td><td>Local Whisper, sized to your hardware by a benchmark</td></tr>
-        <tr><td>Windows</td><td>Tiling, scrolling, and floating workspaces with titlebars in 4.6</td><td>Floating or tiling per workspace, animated Pin button, Haiku yellow tabs, and the titlebars plugin loaded only when it matches the running Hyprland</td></tr>
-        <tr><td>Wallpapers</td><td>Static images</td><td>Static, or live from Wallpaper Engine's Workshop, paused under your windows</td></tr>
-        <tr><td>Look</td><td>Lots of themes</td><td>Four desktop styles, Retrosmart/Papirus/Breeze icons, live palettes and Mechanicus from GRUB to the lock screen</td></tr>
-      </table>
-    </div>
-    <p><a href="https://omarchy.org/manual/system-snapshots/">Omarchy snapshots</a> · <a href="https://omarchy.org/news/2026/11/omarchy-4-5/">Omarchy dictation</a></p>
+  <section id="apps">
+    <h2>Small tools for everyday work</h2>
+    <p class="sub">We love the desktop apps from the <a href="https://github.com/omacom">Omarchy team</a>. OniNix packages Folio, Omasnap, Omaview and Omacalc with Nix. Capture an image with Omasnap, open the Shelf with <kbd>Super</kbd> <kbd>Y</kbd> and drag it into your work.</p>
   </section>
 
   <section id="install">
     <h2>Install</h2>
-    <p class="sub">Download <a href="https://oninix.k3lmiir.eu/iso/oninix-latest-x86_64.iso">oninix-latest-x86_64.iso</a>, verify it against <a href="https://oninix.k3lmiir.eu/iso/SHA256SUMS">SHA256SUMS</a>, and write it to a USB stick as a disk image (DD mode in Rufus on Windows, or <code>dd</code> / GNOME Disks on Linux). Boot in UEFI mode with Secure Boot disabled, then launch <strong>Install OniNix</strong>. The installer needs a network connection and a target disk of at least 32 GB. See the <a href="https://github.com/ilyakubryakov/omnissiah-desktop#install">full installation and dual-boot guide</a>.</p>
+    <p class="sub">Download <a href="https://oninix.k3lmiir.eu/iso/oninix-latest-x86_64.iso">oninix-latest-x86_64.iso</a>, verify it against <a href="https://oninix.k3lmiir.eu/iso/SHA256SUMS">SHA256SUMS</a>, and write it to a USB stick as a disk image (DD mode in Rufus on Windows, or <code>dd</code> / GNOME Disks on Linux). Boot in UEFI mode with Secure Boot disabled, then launch <strong>Install OniNix</strong>. Review the graphical disk plan and type the action shown to confirm. Pick your desktop layout at first sign-in. The installer needs a network connection and a target disk of at least 32 GB. See the <a href="https://github.com/ilyakubryakov/omnissiah-desktop#install">full installation and dual-boot guide</a>.</p>
     <p class="sub">Or build the ISO from source with Nix on x86-64 Linux:</p>
 <pre>git clone https://github.com/ilyakubryakov/omnissiah-desktop.git
 cd omnissiah-desktop

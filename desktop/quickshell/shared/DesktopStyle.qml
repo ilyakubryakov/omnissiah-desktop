@@ -39,6 +39,7 @@ Singleton {
     readonly property int radiusPanelControl: radii.panel_control
     readonly property int radiusPanelSurface: radii.panel_panel
     readonly property bool panelBackgroundsSquare: Radius.backgroundsSquare(preferences)
+    readonly property bool panelCornersSquare: radii.panel_panel === 0
     readonly property int spacing: spaceUnit * (comfortable ? 4 : 3)
     readonly property int gapHair: px(spaceUnit / 2)
     readonly property int space1: px(spaceUnit)
