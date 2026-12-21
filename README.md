@@ -3,6 +3,8 @@
 <h1 align="center">OniNix</h1>
 <p align="center">A Hyprland desktop on NixOS with four live-switchable styles (including BeOS / Haiku and KDE Plasma 6 Breeze), local dictation, and a machine spirit you can talk to.</p>
 <p align="center">
+  <a href="https://oninix.k3lmiir.eu/"><b>Website</b></a> ·
+  <a href="https://oninix.k3lmiir.eu/docs/">Documentation</a> ·
   <a href="https://oninix.k3lmiir.eu/iso/oninix-latest-x86_64.iso"><b>Download ISO</b></a> ·
   <a href="#try-in-a-vm">Try in a VM</a> ·
   <a href="https://oninix.k3lmiir.eu/iso/SHA256SUMS">SHA256SUMS</a> ·
