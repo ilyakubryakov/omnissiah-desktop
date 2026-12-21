@@ -9,8 +9,17 @@ A row covers one version, environment and task. **Tested** means the maintainers
 | Date | Version | Environment | Task | Evidence | Result | Limits |
 |---|---|---|---|---|---|---|
 | 2026-12-21 | [0.5](https://github.com/ilyakubryakov/omnissiah-desktop/releases/tag/v0.5) | QEMU/KVM, OVMF, virtio, 72 GiB | Graphical install with encryption and Coding, remove ISO, sign in, complete Welcome | Tested | Pass | VM only, [installer](screenshots/installer-summary.png) and [Welcome](screenshots/welcome.png) |
+| 2026-12-21 | 0.5 → 0.5.1 (3a6e5e4) | QEMU/KVM, OVMF, virtio, 72 GiB | First upgrade harness attempt | Tested | Blocked | Host process stopped before a complete result. Repeated under a dedicated runner. |
+| 2026-12-21 | 0.5 → 0.5.1 (3a6e5e4) | QEMU/KVM, OVMF, virtio, 72 GiB | Install 0.5, sign in, update, reboot, preview, decline, apply and undo | Tested | Pass, 3/3 | Local pinned source. Settings and home marker survived. Undo restored the post-update lock and active system as generation 4. |
+| 2026-12-21 | 0.5.1 (3a6e5e4) | Two upgrade VMs | Select generation 1 in GRUB after undo | Tested | Pass, 2/2 | Running system returned to 0.5. Profile remained on generation 4. Settings and lock did not change. |
+| 2026-12-21 | 0.5.1 (3a6e5e4) | QEMU/KVM, OVMF, virtio, 72 GiB | Fresh install, remove ISO, sign in, finish Welcome, reboot, review and undo | Tested | Pass, 2/2 | Whole virtual disk, no encryption. Installer backend and Welcome commands. Undo restored the initial system as generation 3. |
+| 2026-12-21 | 0.5.1 (3a6e5e4) | Same fresh VMs | Refuse offline install, retry online, replace a missing EFI loader and boot | Tested | Pass, 2/2 | No writes before refusal. Both filesystem IDs and a neighboring EFI file survived repair. |
+| 2026-12-21 | 0.5.1 (3a6e5e4) | KVM, prepared GPT, shared ESP, 128 MiB neighbor | Offline refusal, interrupted firmware registration, boot repair, login and reboot | Tested | Pass, 1/1 | Whole disk hash unchanged at refusal. ESP ID, existing EFI marker and neighbor hash preserved through repair. Synthetic volumes only. |
+| 2026-12-21 | 0.5.1 (3a6e5e4) | Same prepared VM | Stop worker after journal, configuration write and profile selection. Reboot after each interruption, recover twice. | Tested | Pass, 3/3 phases | Concurrent writer blocked. Both targets live, pending roots removed on recovery. Files and running system matched the baseline. No physical power cut. |
 | 2026-12-21 | 0.5 | PC with Secure Boot enabled | Boot the ISO | Unsupported | | Turn Secure Boot off before booting this image |
 | 2026-12-21 | 0.5 | Physical laptop | Sleep and resume after installation | Untested | | A desktop screenshot does not establish hardware support |
+
+The local candidate was `3a6e5e4aafc3af82d021814127ddc7b92ac38fdd`. The two fresh runs used ISO SHA-256 `8c7b936c04ac288affb5ea0ea140b7bdca9581b7bc637a10e0287002ea2ce8e8`. The upgrade runs used the published 0.5 image with SHA-256 `9a2411e06832dd82d0a6567d3cd63fd2c67040f74eaf6ae7c9cc6d6b47e8a585`. These counts describe the completed VM series only. The driver evolved separately during these tests. The last upgrade and the prepared storage exercise ran with driver 6a50513. The final GRUB check also matched the booted system to the original generation.
 
 ## Send a useful report
 
