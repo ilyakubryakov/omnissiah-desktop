@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Exercise a pinned, trusted OniNix revision on a disposable QEMU/KVM disk."""
+import argparse
+import hashlib
+import json
+import os
+import secrets
+import shutil
+import signal
+import socket
+import string
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def output(*args):
+    return subprocess.check_output(args, cwd=ROOT, text=True).strip()
+
+
+def checksum(path):
+    with path.open('rb') as data:
+        return hashlib.file_digest(data, 'sha256').hexdigest()
+
+
+class Monitor:
+    def __init__(self, path, process):
+        self.socket = socket.socket(socket.AF_UNIX)
+        self.socket.settimeout(15)
+        for _ in range(100):
+            if process.poll() is not None:
+                raise RuntimeError('QEMU stopped during boot')
+            try:
+                self.socket.connect(str(path))
+                break
+            except (FileNotFoundError, ConnectionRefusedError):
+                time.sleep(.1)
+        else:
+            raise TimeoutError('No QMP socket')
+        self.reader = self.socket.makefile('rb')
+        self.reader.readline()
+        self.command('qmp_capabilities')
+
+    def command(self, name, **args):
+        self.socket.sendall((json.dumps({'execute': name, 'arguments': args}) + '\n').encode())
+        while True:
+            result = json.loads(self.reader.readline())
+            if 'error' in result:
+                raise RuntimeError(result['error'])
+            if 'return' in result:
+                return
+
+    def key(self, key):
+        self.command('human-monitor-command', **{'command-line': 'sendkey ' + key + ' 25'})
+        time.sleep(.065)
+
+    def line(self, text):
+        special = {' ': 'spc', '/': 'slash', '-': 'minus', '=': 'equal', ',': 'comma', '.': 'dot'}
+        for ch in text:
+            self.key(special.get(ch, 'shift-' + ch.lower() if ch.isupper() else ch))
+        self.key('ret')
+
+
+def boot(root, iso, stage, firmware):
+    share = root / 'share'
+    (share / 'stage').write_text(stage)
+    (share / 'stage').chmod(0o644)
+    result = share / 'result'
+    result.unlink(missing_ok=True)
+    live = stage == 'install'
+    command = [
+        'qemu-system-x86_64', '-machine', 'q35,accel=kvm', '-cpu', 'host', '-smp', '6', '-m', '12288',
+        '-no-reboot', '-drive', f'if=pflash,unit=0,format=raw,readonly=on,file={firmware}/edk2-x86_64-code.fd',
+        '-drive', 'if=pflash,unit=1,format=raw,file=vars.fd',
+        '-drive', 'if=none,file=test.qcow2,format=qcow2,id=test',
+        '-device', 'virtio-blk-pci,drive=test,serial=OniNix-Test-005',
+        '-nic', 'user,model=virtio-net-pci', '-vga', 'none', '-device', 'virtio-vga,xres=1920,yres=1080',
+        '-display', 'none', '-audio', 'none', '-qmp', 'unix:qmp,server=on,wait=off', '-monitor', 'none',
+        '-virtfs', 'local,path=share,mount_tag=trial,security_model=none,id=share',
+    ]
+    if live:
+        command += ['-cdrom', str(iso), '-boot', 'once=d']
+    print('Boot:', stage, flush=True)
+    proc = subprocess.Popen(command, cwd=root)
+    monitor = None
+    try:
+        monitor = Monitor(root / 'qmp', proc)
+        if stage == 'older':
+            # GRUB: generations submenu, then the oldest retained generation.
+            count = int((share / 'count').read_text())
+            if not 2 <= count <= 20:
+                raise RuntimeError('Unexpected GRUB generation count')
+            time.sleep(5)
+            monitor.key('down')
+            time.sleep(.25)
+            monitor.key('ret')
+            time.sleep(.7)
+            for _ in range(count - 1):
+                monitor.key('down')
+            time.sleep(.4)
+            monitor.key('ret')
+            time.sleep(35)
+        else:
+            time.sleep(55 if live else 32)
+        if not live:
+            monitor.line((share / 'fixture').read_text())
+            time.sleep(22)
+            monitor.key('meta_l-9')
+            time.sleep(1)
+        monitor.key('meta_l-ret')
+        time.sleep(4)
+        if not live:
+            monitor.line('sudo mkdir -p /mnt')
+            time.sleep(1)
+            monitor.line((share / 'fixture').read_text())
+            time.sleep(1)
+        monitor.line('sudo mount -t 9p -o trans=virtio,version=9p2000.L trial /mnt')
+        time.sleep(1)
+        monitor.line('bash /mnt/test')
+        for _ in range(1200):
+            if proc.poll() is not None:
+                raise RuntimeError('Unexpected shutdown')
+            if result.exists() and result.stat().st_size:
+                break
+            if _ == 20 and not (share / 'started').exists():
+                raise RuntimeError('Guest did not start the probe. Check keyboard layout and boot timing.')
+            time.sleep(1)
+        else:
+            raise TimeoutError(stage)
+        if result.read_text().strip() != 'passed':
+            raise RuntimeError(f'{stage} failed, see private guest log')
+        (share / 'started').unlink()
+        monitor.command('system_powerdown')
+        proc.wait(timeout=60)
+        if proc.returncode:
+            raise RuntimeError('Unexpected QEMU exit')
+    finally:
+        if monitor is not None:
+            monitor.reader.close()
+            monitor.socket.close()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('revision', help='full commit SHA to build')
+    parser.add_argument('--firmware', type=Path, default=Path('/run/libvirt/nix-ovmf'))
+    parser.add_argument('--previous', type=Path, help='previous trusted ISO for the upgrade route')
+    parser.add_argument('--previous-sha256')
+    parser.add_argument('--previous-version')
+    parser.add_argument('--prepared', action='store_true', help='use a synthetic GPT, shared ESP and neighboring volume')
+    parser.add_argument('--interruptions', action='store_true', help='exercise three worker interruptions and recoveries')
+    parser.add_argument('--keep-failure', action='store_true', help='keep private test disk and logs on failure')
+    args = parser.parse_args()
+    if args.previous and (args.prepared or args.interruptions):
+        parser.error('Run storage and recovery drills on a fresh install')
+    if os.getuid() == 0:
+        parser.error('Run as an ordinary user')
+    if any([args.previous, args.previous_sha256, args.previous_version]) and not all(
+            [args.previous, args.previous_sha256, args.previous_version]):
+        parser.error('Give all three previous-release options for upgrades')
+    args.revision = args.revision.lower()
+    if len(args.revision) != 40 or any(c not in string.hexdigits for c in args.revision):
+        parser.error('Expected a full SHA')
+    ref = f'git+{ROOT.as_uri()}?rev={args.revision}'
+    meta = json.loads(output('nix', 'flake', 'prefetch', '--json', ref))
+    if meta['locked']['rev'] != args.revision:
+        raise RuntimeError('Revision mismatch')
+    source = Path(meta['storePath'])
+    version = json.loads((source / 'nix/release.json').read_text())['releases'][0]['version']
+    os.umask(0o077)
+    root = Path(tempfile.mkdtemp(prefix='oninix-vm-'))
+    # Only the share is exported. Its parent stays 0700 on the host. A 9p
+    # guest on a host with a different UID still needs to read and write it.
+    if len(os.fsencode(root / 'qmp')) >= 108:
+        root.rmdir()
+        parser.error('Choose a shorter TMPDIR for the QMP socket')
+    try:
+        share = root / 'share'
+        share.mkdir()
+        shutil.copyfile(ROOT / 'tools/vm-guest', share / 'test')
+        (share / 'fixture').write_text(''.join(secrets.choice(string.ascii_lowercase) for _ in range(20)))
+        (share / 'version').write_text(version)
+        (share / 'initial').write_text(args.previous_version or version)
+        (share / 'expected').write_text(meta['hash'])
+        if args.prepared:
+            (share / 'prepared').touch()
+        if args.interruptions:
+            shutil.copyfile(ROOT / 'tools/vm-interrupt', share / 'interrupt')
+        if args.previous:
+            iso = args.previous.resolve(strict=True)
+            if not iso.is_file() or checksum(iso) != args.previous_sha256:
+                raise RuntimeError('Previous ISO checksum mismatch')
+            subprocess.run(['tar', 'cf', share / 'source.tar', '-C', source, '.'], check=True)
+        else:
+            output('nix', 'build', ref + '#iso', '--out-link', root / 'image')
+            iso, = (root / 'image/iso').glob('*.iso')
+        # Only the guest and the host owner can traverse root. Both guest
+        # accounts must be able to append, even with a different host UID.
+        share.chmod(0o777)
+        for file in share.iterdir():
+            file.chmod(0o644)
+        for name in ('guest.log', 'evidence'):
+            (share / name).touch()
+            (share / name).chmod(0o666)
+        print('Revision:', args.revision, 'ISO SHA-256:', checksum(iso), flush=True)
+        shutil.copyfile(args.firmware / 'edk2-i386-vars.fd', root / 'vars.fd')
+        output('qemu-img', 'create', '-f', 'qcow2', root / 'test.qcow2', '72G')
+        stages = ['install', 'first', 'reboot']
+        if args.previous:
+            stages.append('older')
+        if args.interruptions:
+            stages.extend(['recover-journal', 'recover-file', 'recover-profile'])
+        for stage in stages:
+            boot(root, iso, stage, args.firmware.resolve())
+        print((share / 'evidence').read_text(), 'Passed', flush=True)
+    except BaseException:
+        if args.keep_failure:
+            print('Private failure data:', root, flush=True)
+        else:
+            try:
+                shutil.rmtree(root)
+            except OSError as cleanup:
+                print(f'Could not remove {root}: {cleanup}', flush=True)
+        raise
+    else:
+        shutil.rmtree(root)
+
+
+def terminate(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
+if __name__ == '__main__':
+    signal.signal(signal.SIGTERM, terminate)
+    main()
