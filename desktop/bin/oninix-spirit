@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
 import oninix_system as system
 from oninix_agent_config import default_agent as agent, set_default
-from oninix_files import atomic_write
+from oninix_files import atomic_write, file_lock
 
 BRASS, GLOW, BONE, CRIMSON, MUTED = '#c1893e', '#e0a95a', '#d9c4a3', '#b8473a', '#a68a6f'
 for key, value in {
@@ -36,7 +36,10 @@ for key, value in {
 FLAKE = Path(os.environ.get('ONINIX_FLAKE', '/etc/nixos'))
 STATE = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'oninix/spirit'
 WORK = STATE / 'work'
-HISTORY = STATE / 'history.jsonl'
+HISTORY = STATE / 'events.jsonl'
+HISTORY_LIMIT = 100
+HISTORY_AGE = 30 * 24 * 60 * 60
+ACTIONS = ('ask', 'apply-settings', 'set-timezone', 'undo')
 LAYER_PROFILE = os.environ.get('ONINIX_LAYER_PROFILE')
 NIX = ['nix', '--extra-experimental-features', 'nix-command flakes']
 SYSTEM_PROFILE = Path('/nix/var/nix/profiles/system')
@@ -382,10 +385,36 @@ def build():
                     '--out-link', str(out), f'path:{WORK}#{target}'], check=True)
     return out.resolve(strict=True)
 
-def record(entry):
-    HISTORY.parent.mkdir(parents=True, exist_ok=True)
-    with HISTORY.open('a') as f:
-        f.write(json.dumps({**entry, 'at': time.time()}) + '\n')
+def record(action):
+    if action not in ACTIONS:
+        raise ValueError('Unknown action')
+    with file_lock(HISTORY):
+        now = int(time.time())
+        try:
+            rows = read_regular(HISTORY, 32 * 1024).splitlines()
+        except FileNotFoundError:
+            rows = []
+        events = []
+        for row in rows:
+            try:
+                item = json.loads(row)
+            except (ValueError, RecursionError):
+                continue
+            if (isinstance(item, dict) and set(item) == {'at', 'scope', 'action'}
+                    and type(item['at']) is int and now - HISTORY_AGE < item['at'] <= now
+                    and item['scope'] in ('system', 'layer') and item['action'] in ACTIONS):
+                events.append(item)
+        events.append({'at': now, 'scope': 'layer' if LAYER_PROFILE else 'system', 'action': action})
+        atomic_write(HISTORY, ''.join(json.dumps(item) + '\n' for item in events[-HISTORY_LIMIT:]),
+                     mode=0o600, fsync=True, fsync_parent=True)
+
+def completed(action, message):
+    say(message)
+    try:
+        record(action)
+    except (OSError, RuntimeError, ValueError):
+        say('Could not save local activity history. The change is already active. Do not repeat it.', CRIMSON)
+    return 0
 
 def request_text(args):
     if args:
@@ -410,13 +439,13 @@ def ask(args):
     before = exact_read(WORK / EDITABLE)
     say(f'Asking {name.capitalize()}…', MUTED)
     try:
-        after, summary = run_agent(name, request, before)
+        after, _ = run_agent(name, request, before)
         if LAYER_PROFILE and layer_shape(before) != layer_shape(after):
             raise RuntimeError('The layer agent may change only the extraPackages list.')
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         say('The agent failed: ' + str(error), CRIMSON)
         return 1
-    return review_and_apply(request, summary, name, before, after, original_hash)
+    return review_and_apply('ask', before, after, original_hash)
 
 def show_preview(before, after, result):
     diff = difflib.unified_diff(before.splitlines(keepends=True), after.splitlines(keepends=True),
@@ -434,18 +463,18 @@ def show_preview(before, after, result):
         current, = profile['elements']['layer']['storePaths']
     subprocess.run(['nvd', 'diff', current, str(result)], check=True)
 
-def review_and_apply(request, summary, name, before, after, original_hash, preview_only=False):
+def review_and_apply(action, before, after, original_hash, preview_only=False):
     (WORK / EDITABLE).unlink()
     exact_write(WORK / EDITABLE, after)
     if after == before:
-        say('Nothing to change. ' + summary, BRASS)
+        say('Nothing to change.', BRASS)
         return 0
     try:
         result = build()
     except subprocess.CalledProcessError:
-        say('The proposed configuration does not build; nothing was changed.', CRIMSON)
+        say('The proposed configuration does not build. Nothing was changed.', CRIMSON)
         return 1
-    say(summary, BRASS)
+    say('Review the proposed configuration and package changes.', BRASS)
     show_preview(before, after, result)
     if preview_only:
         say('Preview only. Nothing was changed.', MUTED)
@@ -460,15 +489,14 @@ def review_and_apply(request, summary, name, before, after, original_hash, previ
         return 0
     if LAYER_PROFILE:
         apply_layer(before, after, result)
-        record({'request': request, 'summary': summary, 'agent': name})
-        say('Applied to the OniNix profile. Log out and in to reload the desktop. Undo with oninix-spirit undo.')
-        return 0
+        return completed(action, 'Applied to the OniNix profile. Log out and in to reload the desktop. Undo with oninix-spirit undo.')
     apply_system(before, after, result, original_hash)
-    record({'request': request, 'summary': summary, 'agent': name})
-    subprocess.run(['systemctl', '--user', 'start', '--no-block', 'oninix-doctor.service'],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    say('Applied. `oninix-spirit undo` brings back the previous system.')
-    return 0
+    try:
+        subprocess.run(['systemctl', '--user', 'start', '--no-block', 'oninix-doctor.service'],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        say('Could not start OniNix Doctor.', MUTED)
+    return completed(action, 'Applied. `oninix-spirit undo` brings back the previous system.')
 
 def apply_settings(args):
     preview = '--preview' in args
@@ -496,7 +524,7 @@ def apply_settings(args):
         except RuntimeError as error:
             say(str(error), CRIMSON)
             return 1
-    return review_and_apply('apply-settings ' + path.name, 'Applied from a file.', '', before, text, original_hash, preview)
+    return review_and_apply('apply-settings', before, text, original_hash, preview)
 
 def set_timezone(zone):
     if LAYER_PROFILE:
@@ -521,9 +549,7 @@ def set_timezone(zone):
     if not localtime.is_symlink() or os.readlink(localtime) != f'/etc/zoneinfo/{zone}':
         raise RuntimeError('The proposed system uses a different time zone. Check time.timeZone in your configuration.')
     apply_system(before, after, result, original_hash)
-    record({'request': 'set-timezone', 'summary': zone, 'agent': ''})
-    say('Time zone applied. `oninix-spirit undo` brings back the previous system.')
-    return 0
+    return completed('set-timezone', 'Time zone applied. `oninix-spirit undo` brings back the previous system.')
 
 def apply_as_root(kind, text, number, digest, expect_target):
     proposal = text.encode()
@@ -622,9 +648,7 @@ def undo_layer():
         saved.unlink()
     else:
         subprocess.run(rollback, check=True)
-    record({'request': 'undo', 'summary': 'OniNix profile rolled back', 'agent': ''})
-    say('Previous OniNix profile restored. Log out and in to reload the desktop.')
-    return 0
+    return completed('undo', 'Previous OniNix profile restored. Log out and in to reload the desktop.')
 
 def undo():
     if not SYSTEM_UNDO.exists():
@@ -637,9 +661,7 @@ def undo():
     subprocess.run(['sudo', '-v'], check=True)
     apply_as_root('undo', change['before'], receipt['after']['generation'], receipt['after']['tree'], receipt['before']['target'])
     SYSTEM_UNDO.unlink()
-    record({'request': 'undo', 'summary': 'rolled back', 'agent': ''})
-    say('Done. The previous system and its settings are back.')
-    return 0
+    return completed('undo', 'Done. The previous system and its settings are back.')
 
 def login_state():
     home = Path.home()
@@ -677,26 +699,28 @@ def main(args):
         return use(args[1])
     if args[:1] == ['ask'] and len(args) == 1 and not sys.stdin.isatty():
         text = sys.stdin.read().strip()
+        if not text:
+            return 1
         subprocess.Popen(['kitty', '--class', 'oninix-spirit', '--title', 'Machine spirit',
-                          'bash', '-c', 'oninix-spirit "$1"; read -r -p "Press Enter to close" _', '_', text],
+                          'bash', '-c', 'oninix-spirit ask "$1"; read -r -p "Press Enter to close" _', '_', text],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
         return 0
-    undo_requested = args == ['undo']
-    if args[:1] == ['ask']:
-        args = args[1:]
-    action = undo if undo_requested else lambda: ask(args)
-    if args[:1] == ['apply-settings']:
+    if args == ['undo']:
+        action = undo_layer if LAYER_PROFILE else undo
+    elif args[:1] == ['ask']:
+        action = lambda: ask(args[1:])
+    elif args[:1] == ['apply-settings']:
         action = lambda: apply_settings(args[1:])
-    if args[:1] == ['set-timezone']:
+    elif args[:1] == ['set-timezone']:
         if len(args) != 2:
             raise SystemExit('Usage: oninix-spirit set-timezone TIMEZONE')
         action = lambda: set_timezone(args[1])
+    else:
+        action = lambda: ask(args)
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     STATE.chmod(0o700)
     lock_path = Path(LAYER_PROFILE).with_name('lock') if LAYER_PROFILE else STATE / 'lock'
-    if LAYER_PROFILE and undo_requested:
-        action = undo_layer
     try:
         with system.Lock('oninix-spirit', lock_path):
             return action()

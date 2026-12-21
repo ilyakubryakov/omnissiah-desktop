@@ -328,6 +328,193 @@ class SystemCase(unittest.TestCase):
         self.die_on = None
 
 
+class RecoveryMatrixTests(SystemCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(system, 'sync_store'))
+        self.settings = self.flake / 'settings.nix'
+        self.lockfile = self.flake / 'flake.lock'
+
+    def restart(self, profile, running):
+        record = self.journal()
+        shutil.rmtree(self.run_dir)
+        self.assertEqual(system.worker_main(['publish-status', '--idle']), 0)
+        self.assertFalse(system.read_status()['busy'])
+        self.assertEqual(self.unfinished(), 'failed' if record['failed'] else 'interrupted')
+        self.assertEqual(self.journal(), record)
+        self.assertIsNone(record['finished'])
+        self.assertEqual((self.profile.resolve(), self.current.resolve()), (profile, running))
+        roots = {path.name: path.resolve(strict=True) for path in system.GCROOTS.glob('pending-*')}
+        self.assertEqual(roots, {'pending-previous': self.old, 'pending-target': self.new})
+        return system.describe_journal()[2]
+
+    def finish(self, action, identity, target):
+        self.assertEqual(self.recover(action, identity), 0, self.err)
+        self.assertEqual(self.unfinished(), 'none')
+        self.assertEqual((self.current.resolve(), self.profile.resolve()), (target, target))
+        self.assertFalse(list(system.GCROOTS.glob('pending-*')))
+        before = self.journal(), self.calls.copy(), system.tree_digest(self.flake)
+        self.assertEqual(self.recover(action, identity), 0)
+        self.assertEqual((self.journal(), self.calls, system.tree_digest(self.flake)), before)
+
+    def test_loss_after_durable_journal_before_config_write(self):
+        save = system.write_state
+
+        def stop(*args):
+            save(*args)
+            raise KeyboardInterrupt
+
+        with patch.object(system, 'write_state', side_effect=stop), self.assertRaises(KeyboardInterrupt):
+            self.apply()
+        identity = self.restart(self.old, self.old)
+        self.assertEqual(self.settings.read_text(), 'before')
+        self.assertEqual(self.apply(kind='update', who='update'), system.RECOVER_EXIT)
+        self.assertEqual(self.recover('retry'), system.REFUSED_EXIT)
+        self.finish('restore', identity, self.old)
+        self.assertEqual(self.settings.read_text(), 'before')
+        self.assertEqual(self.calls, [])
+
+    def test_loss_after_lock_write_blocks_spirit_and_pins_both_systems(self):
+        before = self.lockfile.read_bytes()
+        self.interrupt_before_switch('update', b'new-lock', who='update')
+        identity = self.restart(self.old, self.old)
+        self.assertEqual(self.lockfile.read_bytes(), b'new-lock')
+        self.assertEqual(self.apply(), system.RECOVER_EXIT)
+        unused = self.store / 'unused'
+        unused.mkdir()
+        roots = {path.resolve() for path in system.GCROOTS.iterdir()}
+        for path in self.store.iterdir():
+            if path not in roots:
+                shutil.rmtree(path)
+        self.assertFalse(unused.exists())
+        self.assertTrue(self.new.is_dir() and self.old.is_dir())
+        self.finish('restore', identity, self.old)
+        self.assertEqual(self.lockfile.read_bytes(), before)
+        self.assertEqual(self.settings.read_text(), 'before')
+
+    def test_partial_switch_requires_recovery_before_closing(self):
+        def partial(target):
+            self.profile.unlink()
+            self.profile.symlink_to('system-8-link')
+            raise KeyboardInterrupt
+
+        with patch.object(system, 'rebuild_switch', side_effect=partial), self.assertRaises(KeyboardInterrupt):
+            self.apply()
+        identity = self.restart(self.new, self.old)
+        self.assertEqual(self.recover('keep'), system.KEEP_EXIT)
+        self.assertEqual(self.unfinished(), 'interrupted')
+        self.finish('retry', identity, self.new)
+        self.assertEqual(self.calls, ['new'])
+        self.assertEqual(self.settings.read_text(), 'after')
+        self.assertEqual(system.configuration_state(self.flake), 'same')
+
+    def test_manual_generation_is_not_switched_away_by_recovery(self):
+        self.interrupt()
+        manual = self.toplevel('manual', 9)
+        self.point(manual, 9)
+        self.settings.write_text('mine')
+        identity = self.restart(manual, manual)
+        for action in ('back', 'retry', 'rebuild'):
+            self.assertEqual(self.recover(action), system.RECOVER_EXIT)
+            self.assertIn('generation changed', self.err)
+            self.assertEqual(self.unfinished(), 'interrupted')
+        self.finish('restore', identity, manual)
+        self.assertEqual(self.settings.read_text(), 'mine')
+        self.assertEqual(self.calls, ['new'])
+
+    def test_generation_changed_during_failed_activation_prevents_automatic_rollback(self):
+        manual = self.toplevel('manual', 9)
+        self.during_activation = lambda: self.point(manual, 9)
+        self.fail_on = 'new'
+        self.assertEqual(self.apply(), system.REFUSED_EXIT)
+        self.assertIn('generation changed', self.err)
+        identity = self.restart(manual, manual)
+        self.assertEqual(self.calls, ['new'])
+        self.finish('restore', identity, manual)
+        self.assertEqual(self.settings.read_text(), 'before')
+
+    def test_substituted_previous_generation_does_not_replace_the_recovery_root(self):
+        self.interrupt()
+        manual = self.toplevel('manual', 9)
+        previous = self.profiles / 'system-7-link'
+        previous.unlink()
+        previous.symlink_to(manual)
+        self.assertEqual(self.recover('rebuild'), system.RECOVER_EXIT)
+        self.restart(self.new, self.new)
+        self.assertEqual(self.calls, ['new'])
+
+    def test_same_generation_number_with_a_different_target_during_build_is_stale(self):
+        def substitute():
+            (self.profiles / 'system-7-link').unlink()
+            manual = self.toplevel('manual', 7)
+            self.point(manual, 7)
+
+        self.on_build = substitute
+        self.assertEqual(self.apply(), system.STALE_EXIT)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.settings.read_text(), 'before')
+
+    def test_successful_process_without_switch_leaves_record_and_no_receipt(self):
+        with patch.object(system, 'rebuild_switch'):
+            self.assertEqual(self.apply(), system.RECOVER_EXIT)
+        self.assertIsNone(self.receipt)
+        identity = self.restart(self.old, self.old)
+        self.finish('retry', identity, self.new)
+
+    def test_failed_rollback_check_preserves_pending_configuration(self):
+        self.interrupt()
+        with patch.object(system, 'switch_to_generation'):
+            self.assertEqual(self.recover('back'), system.RECOVER_EXIT)
+        identity = self.restart(self.new, self.new)
+        self.assertEqual(self.settings.read_text(), 'after')
+        self.finish('back', identity, self.old)
+        self.assertEqual(self.settings.read_text(), 'before')
+
+    def test_manual_edit_during_activation_preserves_record_for_review(self):
+        self.during_activation = lambda: self.settings.write_text('mine')
+        self.assertEqual(self.apply(), system.RECOVER_EXIT)
+        self.assertIsNone(self.receipt)
+        identity = self.restart(self.new, self.new)
+        self.assertEqual(self.recover('keep'), system.KEEP_EXIT)
+        self.finish('keep-anyway', identity, self.new)
+        self.assertEqual(self.settings.read_text(), 'mine')
+
+    def edit_while_staging(self):
+        write = system.replace_file
+
+        def edit(directory, name, *args, **kwargs):
+            if name == 'settings.nix':
+                self.settings.write_text('mine')
+            return write(directory, name, *args, **kwargs)
+
+        return patch.object(system, 'replace_file', side_effect=edit)
+
+    def test_manual_edit_while_staging_settings_blocks_rename(self):
+        with self.edit_while_staging():
+            self.assertEqual(self.apply(), system.STALE_EXIT)
+        self.assertEqual(self.settings.read_text(), 'mine')
+        self.assertEqual(self.unfinished(), 'none')
+        self.assertFalse(self.calls)
+
+    def test_manual_edit_while_restoring_blocks_rename(self):
+        self.interrupt_before_switch()
+        with self.edit_while_staging():
+            self.assertEqual(self.recover('restore'), system.RECOVER_EXIT)
+        identity = self.restart(self.old, self.old)
+        self.finish('restore', identity, self.old)
+        self.assertEqual(self.settings.read_text(), 'mine')
+
+    def test_updater_cannot_enter_while_spirit_builds(self):
+        attempts = []
+        self.on_build = lambda: attempts.append(self.apply('update', b'new-lock', who='update'))
+        before = self.lockfile.read_bytes()
+        self.assertEqual(self.apply(), 0)
+        self.assertEqual(attempts, [system.BUSY_EXIT])
+        self.assertEqual(self.lockfile.read_bytes(), before)
+        self.assertEqual(self.settings.read_text(), 'after')
+        self.assertEqual(self.calls, ['new'])
+
+
 class WorkerTests(SystemCase):
     def test_settings_change_is_built_from_a_snapshot_and_returns_a_receipt(self):
         self.assertEqual(self.apply(), 0)
@@ -619,10 +806,10 @@ class WorkerTests(SystemCase):
     def test_a_full_disk_while_writing_the_config_goes_back_and_says_why(self):
         original = system.replace_file
 
-        def full(dir_fd, name, data, mode, gid=-1):
+        def full(dir_fd, name, data, mode, gid=-1, **options):
             if name == 'settings.nix':
                 raise OSError(errno.ENOSPC, 'No space left on device')
-            return original(dir_fd, name, data, mode, gid)
+            return original(dir_fd, name, data, mode, gid, **options)
 
         with patch.object(system, 'replace_file', side_effect=full):
             self.assertEqual(self.apply(), system.REFUSED_EXIT)
@@ -999,13 +1186,16 @@ class WorkerTests(SystemCase):
 
         with patch.object(spirit, 'FLAKE', self.flake), patch.object(spirit, 'STATE', self.root / 'spirit'), \
                 patch.object(spirit, 'WORK', self.root / 'spirit/work'), patch.object(spirit, 'SYSTEM_UNDO', self.root / 'spirit/undo.json'), \
-                patch.object(spirit, 'HISTORY', self.root / 'spirit/history.jsonl'), patch.object(spirit, 'build', return_value=self.new), \
+                patch.object(spirit, 'HISTORY', self.root / 'spirit/events.jsonl'), patch.object(spirit, 'build', return_value=self.new), \
                 patch.object(spirit.subprocess, 'run', side_effect=run), patch.object(spirit, 'apply_as_root', side_effect=send), \
                 patch.object(spirit.sys.stdin, 'isatty', return_value=tty), patch('builtins.input', side_effect=ask), \
                 patch.object(spirit, 'say') as say, contextlib.redirect_stdout(io.StringIO()) as out:
             (self.root / 'spirit').mkdir(exist_ok=True)
             code = spirit.apply_settings(args)
         calls.update(code=code, out=out.getvalue(), say=[call.args[0] for call in say.call_args_list])
+        if not calls['apply']:
+            self.assertFalse(any('applied' in text.lower() for text in calls['say']))
+            self.assertFalse((self.root / 'spirit/events.jsonl').exists())
         return calls
 
     def test_apply_settings_previews_confirms_applies_and_stores_the_receipt_for_undo(self):
@@ -2213,6 +2403,18 @@ class MigrationTests(unittest.TestCase):
         self.assertIsNone(data['failed'])
         self.assertEqual(data['schema'], 2)
 
+    def test_booting_an_older_generation_preserves_the_failed_migration_until_retry(self):
+        self.broken = True
+        failed = migrate.run(self.steps(), self.directory, log=lambda text: None)['failed']
+        for older in ([], self.steps()[:1]):
+            migrate.run(older, self.directory, log=lambda text: None)
+            self.assertEqual(migrate.load(self.directory)['failed'], failed)
+        self.broken = False
+        for _ in range(2):
+            data = migrate.run(self.steps(), self.directory, log=lambda text: None)
+            self.assertIsNone(data['failed'])
+            self.assertEqual(self.ran, [1, 2])
+
     def root_none(self):
         return self.directory.parent / 'none'
 
@@ -2292,6 +2494,144 @@ class MigrationTests(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(tool.main(['user']), 0)
         self.assertEqual(migrate.load(self.directory / 'oninix')['failed']['id'], 1)
+
+
+class SpiritHistoryTests(SystemCase):
+    def setUp(self):
+        super().setUp()
+        self.state = self.root / 'spirit'
+        self.state.mkdir(mode=0o700)
+        self.legacy = self.state / 'history.jsonl'
+        self.marker = 'SYNTHETIC_PRIVATE_TEXT'
+        self.legacy.write_text(self.marker)
+        self.proposal = self.root / (self.marker + '.nix')
+        self.proposal.write_text('change ' + self.marker)
+        self.now = 1800000000
+        self.enterContext(patch.multiple(spirit, STATE=self.state, WORK=self.state / 'work', FLAKE=self.flake,
+                                         SYSTEM_UNDO=self.state / 'system-undo.json', HISTORY=self.state / 'events.jsonl',
+                                         LAYER_PROFILE=None, EDITABLE='settings.nix'))
+        self.enterContext(patch.object(spirit.time, 'time', return_value=self.now))
+        self.enterContext(patch.object(spirit, 'show_preview'))
+        self.build = self.enterContext(patch.object(spirit, 'build', return_value=self.new))
+        self.say = self.enterContext(patch.object(spirit, 'say'))
+        self.run = self.enterContext(patch.object(spirit.subprocess, 'run', return_value=Mock(returncode=0)))
+        self.confirm = self.enterContext(patch.object(system, 'confirm', return_value=True))
+        self.receipt = {'before': {'generation': 7, 'target': str(self.old), 'tree': 'a' * 64},
+                        'after': {'generation': 8, 'target': str(self.new), 'tree': 'b' * 64}}
+
+    def messages(self):
+        return [call.args[0] for call in self.say.call_args_list]
+
+    def events(self):
+        self.assertEqual(self.legacy.read_text(), self.marker)
+        self.assertEqual(stat.S_IMODE(spirit.HISTORY.stat().st_mode), 0o600)
+        return [json.loads(row) for row in spirit.HISTORY.read_text().splitlines()]
+
+    def test_build_failure_and_stale_target_never_report_success(self):
+        self.build.side_effect = subprocess.CalledProcessError(1, ['nix'])
+        self.assertEqual(spirit.main(['apply-settings', str(self.proposal)]), 1)
+        self.confirm.assert_not_called()
+        self.run.assert_not_called()
+        self.build.side_effect = None
+        self.run.side_effect = [Mock(returncode=0), Mock(returncode=system.STALE_EXIT)]
+        self.assertEqual(spirit.main(['apply-settings', str(self.proposal)]), 1)
+        self.assertIn('since the preview', self.messages()[-1])
+        self.assertNotIn('applied', ' '.join(self.messages()).lower())
+        self.assertFalse(spirit.HISTORY.exists())
+        self.assertFalse(spirit.SYSTEM_UNDO.exists())
+
+    def test_file_success_then_undo_only_records_technical_fields(self):
+        def apply(*args):
+            self.assertFalse(any('applied' in text.lower() for text in self.messages()))
+            return self.receipt
+
+        with patch.object(spirit, 'apply_as_root', side_effect=apply) as send:
+            self.assertEqual(spirit.main(['apply-settings', str(self.proposal)]), 0)
+            send.assert_called_once()
+        self.assertIn('Applied.', self.messages()[-1])
+        self.assertEqual(self.events(), [dict(at=self.now, scope='system', action='apply-settings')])
+        (self.flake / 'settings.nix').write_bytes(self.proposal.read_bytes())
+        self.point(self.new, 8)
+        with patch.object(spirit, 'apply_as_root', return_value=self.receipt):
+            self.assertEqual(spirit.main(['undo']), 0)
+        self.assertEqual(self.events()[-1], dict(at=self.now, scope='system', action='undo'))
+
+    def test_history_failure_does_not_invalidate_activation_or_overwrite_legacy_history(self):
+        spirit.HISTORY.symlink_to(self.legacy)
+        with patch.object(spirit, 'apply_as_root', return_value=self.receipt) as send:
+            self.assertEqual(spirit.main(['apply-settings', str(self.proposal)]), 0)
+            send.assert_called_once()
+        self.assertIn('Applied.', self.messages()[-2])
+        self.assertIn('Do not repeat', self.messages()[-1])
+        self.assertEqual(self.legacy.read_text(), self.marker)
+        self.assertEqual(json.loads(spirit.SYSTEM_UNDO.read_text())['receipt'], self.receipt)
+
+    def test_agent_summary_cannot_claim_success_and_request_is_not_logged(self):
+        with patch.object(spirit, 'agent', return_value='codex'), \
+                patch.object(spirit, 'run_agent', return_value=('after', 'Applied ' + self.marker)), \
+                patch.object(spirit, 'apply_system') as apply:
+            self.confirm.return_value = False
+            self.assertEqual(spirit.main(['ask', self.marker]), 0)
+            apply.assert_not_called()
+            self.assertFalse(spirit.HISTORY.exists())
+            self.assertNotIn('applied', ' '.join(self.messages()).lower())
+            self.confirm.return_value = True
+            self.assertEqual(spirit.main(['ask', self.marker]), 0)
+            apply.assert_called_once()
+        self.assertNotIn(self.marker, ' '.join(self.messages()))
+        self.assertEqual(self.events(), [dict(at=self.now, scope='system', action='ask')])
+
+    def test_explicit_and_dictated_requests_cannot_dispatch_other_commands(self):
+        with patch.object(spirit, 'ask', return_value=0) as ask:
+            for args in (['apply-settings', str(self.proposal)], ['undo'], ['set-timezone', 'UTC']):
+                self.assertEqual(spirit.main(['ask', *args]), 0)
+                ask.assert_called_with(args)
+        with patch.object(spirit.sys, 'stdin', io.StringIO('undo')), patch.object(spirit.subprocess, 'Popen') as launch:
+            self.assertEqual(spirit.main(['ask']), 0)
+            command = launch.call_args.args[0]
+            self.assertIn('oninix-spirit ask "$1"', command[command.index('-c') + 1])
+            self.assertEqual(command[-1], 'undo')
+
+    def test_layer_application_and_undo_do_not_log_the_proposal(self):
+        before = 'extraPackages = with pkgs; [ ];'
+        after = 'extraPackages = with pkgs; [ ' + self.marker + ' ];'
+        (self.flake / 'flake.nix').write_text(before)
+        self.proposal.write_text(after)
+        with patch.multiple(spirit, LAYER_PROFILE=str(self.root / 'profile'), EDITABLE='flake.nix'), \
+                patch.object(spirit, 'apply_layer') as apply:
+            self.assertEqual(spirit.main(['apply-settings', '--preview', str(self.proposal)]), 0)
+            apply.assert_not_called()
+            self.confirm.assert_not_called()
+            self.assertFalse(spirit.HISTORY.exists())
+            self.assertEqual(spirit.main(['apply-settings', str(self.proposal)]), 0)
+            apply.assert_called_once_with(before, after, self.new)
+            self.assertEqual(spirit.main(['undo']), 0)
+        self.assertEqual(self.events(), [dict(at=self.now, scope='layer', action=action)
+                                         for action in ('apply-settings', 'undo')])
+
+    def test_timezone_does_not_log_the_location(self):
+        (self.flake / 'settings.nix').write_text('time.timeZone = "UTC";')
+        (self.new / 'etc').mkdir(exist_ok=True)
+        (self.new / 'etc/localtime').symlink_to('/etc/zoneinfo/' + self.marker)
+        with patch.object(spirit.sys.stdin, 'isatty', return_value=True), \
+                patch.object(spirit.sys.stdout, 'isatty', return_value=True), \
+                patch.object(spirit.subprocess, 'check_output', return_value=self.marker), \
+                patch.object(spirit, 'apply_system') as apply:
+            self.assertEqual(spirit.main(['set-timezone', self.marker]), 0)
+            apply.assert_called_once()
+        self.assertEqual(self.events(), [dict(at=self.now, scope='system', action='set-timezone')])
+
+    def test_new_history_enforces_age_count_and_field_limits(self):
+        expired = dict(at=self.now - 30 * 86400, action='ask', scope='layer')
+        rows = [expired, dict(expired, at=expired['at'] + 1), dict(expired, at=self.now, summary=self.marker),
+                dict(expired, at=self.now, action=self.marker), dict(expired, at=self.now, scope=self.marker)]
+        spirit.HISTORY.write_text('invalid\n' + ''.join(json.dumps(item) + '\n' for item in rows))
+        spirit.record('undo')
+        self.assertEqual(self.events(), [rows[1], dict(at=self.now, action='undo', scope='system')])
+        rows = [dict(expired, at=self.now - n) for n in range(120, 0, -1)]
+        spirit.HISTORY.write_text(''.join(json.dumps(item) + '\n' for item in rows))
+        spirit.record('ask')
+        self.assertEqual(self.events(), rows[-99:] + [dict(at=self.now, action='ask', scope='system')])
 
 
 if __name__ == '__main__':

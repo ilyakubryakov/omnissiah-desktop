@@ -65,9 +65,6 @@ def run(steps, directory, log=lambda text: print(text, file=sys.stderr, flush=Tr
             data['done'].append({'id': number, 'name': name, 'at': time.time()})
             save(directory, data)
             log(f'Migration {number} ({name}) done')
-        if data['failed'] and not any(number > data['schema'] for number, _, _ in steps):
-            data['failed'] = None
-            save(directory, data)
         return data
 
 def failures():

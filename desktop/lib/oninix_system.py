@@ -151,7 +151,7 @@ def read_trusted(dir_fd, name, optional=False):
         raise Refusal(f'{name} must belong to root and not be writable by others.')
     return data, info
 
-def replace_file(dir_fd, name, data, mode, gid=-1):
+def replace_file(dir_fd, name, data, mode, gid=-1, *, before_rename=None):
     temporary = f'.{name}.{secrets.token_hex(4)}.oninix-new'
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dir_fd)
     try:
@@ -161,6 +161,8 @@ def replace_file(dir_fd, name, data, mode, gid=-1):
             os.fchown(handle.fileno(), ROOT_UID, gid)
             handle.flush()
             os.fsync(handle.fileno())
+        if before_rename:
+            before_rename()
         os.rename(temporary, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
     except BaseException:
         with contextlib.suppress(OSError):
@@ -213,7 +215,11 @@ def read_tree(dir_fd, check):
             else:
                 raise Refusal(f'{relative} is a symlink or special file, which the update cannot copy.')
 
-    walk(dir_fd, '', 0)
+    scan = os.open('.', os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=dir_fd)
+    try:
+        walk(scan, '', 0)
+    finally:
+        os.close(scan)
     return entries
 
 def entries_digest(entries):
@@ -786,6 +792,7 @@ def run_apply(options, name, proposal, request_fd):
             raise Refusal(problem)
         if generation() != options.generation:
             raise stale()
+        previous = verify_toplevel(PROFILE)
         entries = read_tree(dir_fd, True)
         if entries_digest(entries) != options.digest:
             raise stale()
@@ -800,7 +807,6 @@ def run_apply(options, name, proposal, request_fd):
             target = build_system(snapshot, Path(work) / 'result')
             if options.expect_target and str(target) != options.expect_target:
                 raise stale('The build is not the one you reviewed. Run the request again.')
-            previous = verify_toplevel(PROFILE)
             sync_store()
             record = {'schema': 1, 'id': secrets.token_hex(16), 'kind': options.kind, 'who': options.who,
                       'target': str(target), 'previousGeneration': options.generation, 'previousTarget': str(previous),
@@ -812,19 +818,28 @@ def run_apply(options, name, proposal, request_fd):
             pin(**{'pending-target': target, 'pending-previous': previous})
             write_state(state_fd, record, {name: before} if before is not None else {})
             publish(True, options.who, int(time.time()))
-            try:
+            def check_before_rename():
                 recheck(dir_fd, identity, options.generation, options.digest, previous)
                 final_check(dir_fd, identity, name, before, info, options.generation, previous)
-            except Refusal:
-                record['failed'] = True
-                record['error'] = 'the system changed before anything was written'
-                close_record(state_fd, record, 'back')
-                raise
+
             switched = False
             try:
-                replace_file(dir_fd, name, proposal, mode, info.st_gid if info else -1)
+                try:
+                    replace_file(dir_fd, name, proposal, mode, info.st_gid if info else -1, before_rename=check_before_rename)
+                except Refusal:
+                    record['failed'] = True
+                    record['error'] = 'the system changed before anything was written'
+                    close_record(state_fd, record, 'back')
+                    raise
+                try:
+                    recheck(dir_fd, identity, options.generation, record['treeAfter'], previous)
+                except (Refusal, OSError):
+                    raise Refusal('The configuration or generation changed after the file was written. '
+                                  'No switch was attempted. Review /etc/nixos and run sudo oninix-maintenance recover.', RECOVER_EXIT) from None
                 switched = True
                 rebuild_switch(target)
+            except Refusal:
+                raise
             except Exception as error:
                 full = isinstance(error, OSError) and error.errno == errno.ENOSPC
                 record['failed'] = True
@@ -840,6 +855,7 @@ def run_apply(options, name, proposal, request_fd):
                 except Exception as second:
                     say(f'Going back also failed: {second}. Run sudo oninix-maintenance recover.')
                 raise Refusal('The update did not complete.') from None
+            applied_number = verify_switch(dir_fd, record)
             try:
                 close_record(state_fd, record, 'done')
             except Exception as error:
@@ -848,7 +864,7 @@ def run_apply(options, name, proposal, request_fd):
             write_applied(target, record['treeAfter'])
             receipt = {'id': record['id'], 'kind': options.kind,
                        'before': {'generation': options.generation, 'target': str(previous), 'tree': options.digest},
-                       'after': {'generation': generation(), 'target': str(target), 'tree': record['treeAfter']}}
+                       'after': {'generation': applied_number, 'target': str(target), 'tree': record['treeAfter']}}
             fd = os.open('receipt.json', os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600, dir_fd=request_fd)
             with os.fdopen(fd, 'w') as handle:
                 handle.write(json.dumps(receipt))
@@ -898,9 +914,42 @@ def apply_restore(dir_fd, plan, notes, restore_only=False):
             remove_file(dir_fd, name)
             restored.append(name)
         else:
-            replace_file(dir_fd, name, data, item['mode'], info.st_gid)
+            def check_before_restore():
+                latest, metadata = current_file(dir_fd, name)
+                if (latest != now or metadata is None or metadata.st_mode != info.st_mode
+                        or metadata.st_gid != info.st_gid or not os.path.samestat(metadata, info)):
+                    raise Refusal(f'{name} changed while preparing the restore. I left it in place. '
+                                  'Review the file and run sudo oninix-maintenance recover.', RECOVER_EXIT)
+
+            replace_file(dir_fd, name, data, item['mode'], info.st_gid, before_rename=check_before_restore)
             restored.append(name)
     return restored
+
+def generation_state():
+    return generation(), PROFILE.resolve(), CURRENT.resolve()
+
+def check_recovery_generation(record):
+    number, profile, running = generation_state()
+    previous, target = Path(record['previousTarget']), Path(record['target'])
+    if (number is None or profile not in (previous, target) or running not in (previous, target)
+            or (profile == previous and previous != target and number != record['previousGeneration'])
+            or (number == record['previousGeneration'] and profile != previous)):
+        raise Refusal('The system generation changed outside this update. Review the running system and the system '
+                      'profile before continuing. Use restore for files only, or archive to leave both untouched.', RECOVER_EXIT)
+    return number, profile, running
+
+def verify_switch(dir_fd, record, back=False):
+    target = Path(record['previousTarget'] if back else record['target'])
+    number, profile, running = check_recovery_generation(record)
+    if (profile != target or running != target or not target.is_dir()
+            or (back and number != record['previousGeneration'])):
+        raise Refusal('The switch did not leave the running system and system profile on the expected generation. '
+                      'The record is still open. Inspect the generations and run sudo oninix-maintenance recover.', RECOVER_EXIT)
+    if not back and (not os.path.samestat(os.fstat(dir_fd), os.stat(FLAKE_DIR, follow_symlinks=False))
+                     or tree_digest(dir_fd, True) != record['treeAfter']):
+        raise Refusal('The system switched, but /etc/nixos changed during activation. Your edits have been left in place. '
+                      'Review them and run sudo oninix-maintenance recover.', RECOVER_EXIT)
+    return number
 
 def go_back(dir_fd, state_fd, record, switched=True):
     number = record['previousGeneration']
@@ -910,7 +959,11 @@ def go_back(dir_fd, state_fd, record, switched=True):
     plan, notes = restore_plan(dir_fd, state_fd, record)
     if switched:
         sync_store()
+        check_recovery_generation(record)
+        if generation_link(number).resolve() != target:
+            raise Refusal(f'Generation {number} changed before recovery. Inspect the system profile and retry.')
         switch_to_generation(number)
+    verify_switch(dir_fd, record, back=True)
     apply_restore(dir_fd, plan, notes)
     close_record(state_fd, record, 'back')
     forget_applied()
@@ -930,6 +983,8 @@ def disagreement(record):
     except (OSError, Refusal):
         return None
     try:
+        if CURRENT.resolve() == Path(record['target']) and tree_digest(dir_fd, True) != record['treeAfter']:
+            return ['The running system is the new version, but /etc/nixos differs from the configuration used to build it.']
         names = [name for name, item in record['files'].items()
                  if current_file(dir_fd, name)[0] == item['after'] and CURRENT.resolve() != Path(record['target'])]
         return [f'/etc/nixos/{name} already holds the new version, but the running system is not the one built from it.' for name in names]
@@ -942,7 +997,9 @@ def retry(dir_fd, state_fd, record):
     target = usable_system(record['target'], 'recorded system')
     if tree_digest(dir_fd, True) != record['treeAfter']:
         raise Refusal('The flake directory is not the one this update was built from. Go back or close the record.')
+    check_recovery_generation(record)
     rebuild_switch(target)
+    verify_switch(dir_fd, record)
     record['failed'] = False
     record['error'] = ''
     close_record(state_fd, record, 'retry')
@@ -962,9 +1019,13 @@ def rebuild(dir_fd, state_fd, record):
                           'Go back, keep the current system, or set the record aside.')
         sync_store()
         previous = usable_system(generation_link(record['previousGeneration']), 'previous system')
+        if previous != Path(record['previousTarget']):
+            raise Refusal('The previous generation now points to a different system. Inspect the system profile before continuing.', RECOVER_EXIT)
         pin(**{'pending-target': target, 'pending-previous': previous})
         recheck(dir_fd, identity, None, record['treeAfter'])
+        check_recovery_generation(record)
         rebuild_switch(target)
+    verify_switch(dir_fd, record)
     record['failed'] = False
     record['error'] = ''
     close_record(state_fd, record, 'retry')
@@ -1036,7 +1097,12 @@ def recover_action(options):
                 return
             if state == 'unknown':
                 raise Refusal('The update record cannot be used. Only setting it aside is possible.', RECOVER_EXIT)
+            if options.action in ('back', 'retry', 'rebuild'):
+                check_recovery_generation(record)
             if options.action in ('keep', 'keep-anyway'):
+                problem = mismatch_text()
+                if problem and options.action == 'keep':
+                    raise Refusal(problem + ' The record remains open. Check the system profile before closing it.', KEEP_EXIT)
                 notes = disagreement(record)
                 if options.action == 'keep' and notes is None:
                     raise Refusal('I could not check whether /etc/nixos matches the running system. Close the record anyway, or fix /etc/nixos first. Nothing was changed.', KEEP_EXIT)
@@ -1244,7 +1310,8 @@ def recover_interactive(ask=None):
         action = follow_up
         code, _ = launch(['recover', '--action', action, '--id', identity])
     if code:
-        raise RuntimeError(f'Recovery did not finish (exit {code}). The record was kept. If going back is impossible, close the record with the keep option.')
+        raise RuntimeError(f'Recovery did not finish (exit {code}). Check the running system and system profile, '
+                           'then run sudo oninix-maintenance recover again.')
     return action
 
 LAYER_JOURNAL = 'layer-journal.json'
