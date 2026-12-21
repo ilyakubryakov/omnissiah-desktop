@@ -1953,10 +1953,16 @@ def bootloader_precheck(sess):
     if stats.f_bavail * stats.f_frsize < MIN_ESP_FREE:
         raise PlanError('The EFI partition no longer has enough free space.')
     partuuid_unique(sess.esp_partuuid)
-    bad = firmware_conflicts(firmware_entries(), sess.loader, sess.esp_partuuid)
+    entries = firmware_entries()
+    bad = firmware_conflicts(entries, sess.loader, sess.esp_partuuid)
     if bad:
         raise PlanError(f'Firmware entry Boot{bad[0]["num"]} "{bad[0]["label"]}" on another EFI partition matches '
-                        f'{sess.loader}. Nothing was written.')
+                        f'{sess.loader}. The boot loader was not written.')
+    for entry in entries:
+        if (entry['label'].lower() == sess.loader.lower()
+                and entry['loader'] != f'\\efi\\{sess.loader.lower()}\\grubx64.efi'):
+            raise PlanError(f'Firmware entry Boot{entry["num"]} already uses {sess.loader} for another loader. '
+                            'The boot loader was not written.')
 
 def check_registration(sess, state):
     ours = [entry for entry in state['entries'] if entry['label'] == sess.loader]
@@ -2102,8 +2108,8 @@ def before_install(plan, answers, retry_network):
 def execute(plan, answers, retry_network=True):
     try:
         before_install(plan, answers, retry_network)
-    except SystemExit as error:
-        raise PreflightExit(error.code) from error
+    except (SystemExit, OSError, subprocess.CalledProcessError) as error:
+        raise PreflightExit(str(error)) from error
     def guard(skip):
         try:
             inventory = read_inventory()
@@ -2127,7 +2133,7 @@ def execute(plan, answers, retry_network=True):
         if sess.destructive and not isinstance(error, KeyboardInterrupt):
             raise DestructiveStageFailed(f'The disk was already changed: {error} (stopped while {sess.stage}). '
                                          f'{state_description(sess)}')
-        if not sess.destructive and isinstance(error, PlanError):
+        if not sess.destructive and not isinstance(error, KeyboardInterrupt):
             raise PreflightExit(str(error)) from error
         print('Installation stopped after disk changes may have started.', file=sys.stderr)
         raise
@@ -2153,6 +2159,9 @@ def close_session(sess):
         sess.inhibit.__exit__(None, None, None)
 
 def state_description(sess):
+    if sess.esp_mount == '/boot/efi':
+        return ('Installation is incomplete. Check the selected root partition before retrying. '
+                'Prepared mode requires a new, empty root partition. Keep the existing EFI partition.')
     return ('The selected storage was partly rewritten and is not a working install; run the installer again on '
             'the same disk, or repair the partitions in GParted.')
 
@@ -2214,8 +2223,10 @@ def repair_boot(root_uuid):
                             'replaying its log, so it is not accepted as an OniNix root. It was not written to.')
         record = read_record(sess.target)
         run(['umount', str(sess.target)])
-        if (not isinstance(record, dict) or any(key not in record for key in RECORD_KEYS) or record['version'] != 1
-                or str(record['root_uuid']).lower() != root_uuid.lower()):
+        if (not isinstance(record, dict) or record.get('version') != 1
+                or any(not isinstance(record.get(key), str) for key in RECORD_KEYS if key != 'version')
+                or record['root_uuid'].lower() != root_uuid.lower()
+                or not re.fullmatch(r'OniNix-[0-9a-f]{8}', record['loader'])):
             raise PlanError('This root carries no OniNix install record that matches, so it will not be written to.')
         sess.root_partuuid, sess.luks_uuid = record['root_partuuid'], record['luks_uuid']
         sess.esp_uuid, sess.esp_partuuid = record['esp_uuid'], record['esp_partuuid']
@@ -2577,7 +2588,7 @@ def interactive_install():
         print('  Network     Keep static Ethernet on ' + ', '.join(device for _, device, _ in answers['wired_profiles']))
     short = plan['digest'][:12]
     question = (f'Erase the disk and install OniNix? (plan {short})' if plan['mode'] == 'whole'
-                else f'Format {plan["root"]["path"]} and install OniNix? Nothing else is touched. (plan {short})')
+                else f'Format {plan["root"]["path"]} and add a boot loader to {plan["esp"]["path"]}? (plan {short})')
     if not confirm(question, default=False):
         say('Nothing was changed.', BRASS)
         return

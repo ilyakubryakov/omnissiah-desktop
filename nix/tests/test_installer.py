@@ -1,4 +1,6 @@
 import copy
+import hashlib
+import io
 import importlib.util
 import json
 import os
@@ -1144,6 +1146,21 @@ class StageGuards(unittest.TestCase):
             m.bootloader_precheck(sess)
         self.assertIn('Boot0004', str(caught.exception))
 
+    def test_foreign_loader_with_our_label_on_the_same_esp_is_not_overwritten(self):
+        sess = self.sess()
+        sess.esp_uuid, sess.esp_partuuid, sess.loader, sess.esp_devt = 'AAAA-BBBB', 'guid-1', 'OniNix-abcd1234', (8, 1)
+        entry = dict(num='0001', label=sess.loader, partuuid='guid-1', loader=r'\efi\other\boot.efi')
+        self.precheck_env(sess, [entry])
+        with patch.object(m, 'verify_session_mounts'), patch.object(m, 'install_bootloader') as install, \
+                patch.object(m, 'register_firmware') as register:
+            with self.assertRaisesRegex(m.BootloaderFailed, 'another loader'):
+                m.run_bootloader(sess)
+            install.assert_not_called()
+            register.assert_not_called()
+            entry['loader'] = r'\efi\oninix-abcd1234\grubx64.efi'
+            m.run_bootloader(sess)
+            install.assert_called_once()
+
     def test_ambiguous_esp_partuuid_is_refused(self):
         for listing, ok in (('guid-1\nother\n', True), ('guid-1\nGUID-1\n', False), ('other\n', False)):
             with patch.object(subprocess, 'run') as run:
@@ -2070,6 +2087,196 @@ class IntegrationFixes(unittest.TestCase):
             self.assertFalse(m.write_applied(root, etc))
             self.assertFalse((root / 'var/lib/oninix/applied.json').exists())
 
+class PreparedFailurePaths(unittest.TestCase):
+    """Run the GUI backend against a directory-backed GPT model. Never launch external commands."""
+
+    root_uuid = '12345678-1234-1234-1234-123456789abc'
+
+    def setUp(self):
+        self.image = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = self.image / 'vda4'
+        self.esp = self.root / 'boot/efi'
+        self.inv = inventory(windows_disk())
+        table = self.inv['disks'][0]['table']
+        self.root.mkdir()
+        (self.image / 'gpt').write_text(json.dumps(table))
+        for marker in (self.image / 'vda3/documents/keep.txt', self.esp / 'EFI/Microsoft/Boot/bootmgfw.efi',
+                       self.esp / 'EFI/BOOT/BOOTX64.EFI'):
+            marker.parent.mkdir(parents=True)
+            marker.write_bytes(b'preserve ' + marker.name.encode())
+        self.before = self.hashes()
+        self.commands = []
+        self.fail_at = None
+        self.enterContext(patch.object(subprocess, 'Popen', side_effect=AssertionError('unexpected process')))
+        self.network = self.enterContext(patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0)))
+        self.enterContext(patch.object(m.pwd, 'getpwall', return_value=[]))
+        self.enterContext(patch.object(m, 'detect_virt', return_value='kvm'))
+        self.inventory = self.enterContext(patch.object(m, 'read_inventory', return_value=self.inv))
+        self.enterContext(patch.object(m, 'make_target', return_value=self.root))
+        self.enterContext(patch.object(m, 'work_directory', return_value=FakeWork()))
+        self.enterContext(patch.object(m, 'run', side_effect=self.command))
+        self.enterContext(patch.object(m, 'new_uuid', return_value=self.root_uuid))
+        self.enterContext(patch.object(m, 'partition_children', return_value=(self.image, [])))
+        self.enterContext(patch.object(m, 'kernel_extents', return_value=table['extents']))
+        self.enterContext(patch.object(m, 'read_table_fd', return_value=table))
+        # Synthetic descriptor numbers are also the partition numbers, with zero for the disk.
+        handles = {'/dev/disk/by-diskseq/7': 0, '/dev/disk/by-diskseq/7-part1': 1,
+                   '/dev/disk/by-diskseq/7-part4': 4, '/dev/block/8:4': 4, '/dev/block/8:1': 1}
+        self.enterContext(patch.object(m, 'open_anchor', side_effect=lambda path, *args: FakeAnchor(handles[path])))
+        self.enterContext(patch.object(m, 'fd_devt', side_effect=lambda fd: (8, fd)))
+        self.enterContext(patch.object(m, 'devt_path', side_effect=lambda fd: f'/dev/block/8:{fd}'))
+        probes = {1: dict(TYPE='vfat', UUID='AAAA-BBBB', PART_ENTRY_UUID='partuuid-vda1', PART_ENTRY_TYPE=ESP),
+                  4: dict(TYPE='btrfs', UUID=self.root_uuid, PART_ENTRY_UUID='partuuid-vda4')}
+        self.enterContext(patch.object(m, 'blkid_probe', side_effect=probes.__getitem__))
+        for name in ('close_session', 'release_target', 'verify_disk_handle', 'verify_partition_handle',
+                     'assert_no_signatures', 'verify_uuid_binding', 'mount_layout', 'verify_session_mounts',
+                     'bootloader_precheck', 'register_firmware', 'set_config_modes'):
+            self.enterContext(patch.object(m, name))
+        answers = dict(Validation.GOOD, **prepared())
+        del answers['device']
+        self.request = {'answers': answers, 'password': 'test-only'}
+        self.request['digest'] = m.gui_request('plan', self.request)['digest']
+
+    def hashes(self):
+        return {p.relative_to(self.image): hashlib.sha256(p.read_bytes()).digest()
+                for p in self.image.rglob('*') if p.is_file()}
+
+    def assert_only_root_changed(self):
+        outside = {name: digest for name, digest in self.hashes().items()
+                   if not name.is_relative_to('vda4') or name.is_relative_to('vda4/boot/efi')}
+        self.assertEqual(outside, self.before)
+
+    def command(self, args, **kwargs):
+        command = args[0]
+        self.commands.append(command)
+        if command == 'mkfs.btrfs':
+            self.assertEqual(args[-1], m.fd_path(4))
+            self.assertEqual(kwargs['pass_fds'], (4,))
+            (self.root / 'filesystem').write_text(self.root_uuid)
+        elif command == 'nixos-generate-config':
+            (self.root / 'etc/nixos/hardware-configuration.nix').write_text('{}')
+        elif command == 'nixos-enter' and '-c' in args:
+            if self.fail_at == 'boot':
+                raise subprocess.CalledProcessError(1, args)
+            loader = self.esp / 'EFI' / m.read_record(self.root)['loader']
+            loader.mkdir()
+            (loader / 'grubx64.efi').write_bytes(b'test EFI')
+        elif command == self.fail_at:
+            self.assertEqual(command, 'nix')
+            self.assertIn('lock', args)
+            raise subprocess.CalledProcessError(1, args)
+        else:
+            self.assertIn(command, ('udevadm', 'nix', 'nixos-install', 'nixos-enter', 'ln', 'mount', 'umount'))
+
+    def refusal(self):
+        data = io.BytesIO(json.dumps(self.request).encode())
+        with patch('sys.stdin', buffer=data), patch('sys.stdout', new_callable=io.StringIO) as out:
+            try:
+                m.gui_main('apply')
+            except SystemExit as error:
+                self.assertNotEqual(error.code, 0)
+        text = out.getvalue()
+        self.assertNotIn('result: ok', text)
+        self.assertNotIn('"installed": true', text)
+        self.assertNotIn(self.request['password'], text)
+        return text
+
+    def assert_preflight(self):
+        result = json.loads(self.refusal().split('oninix: ')[-1])
+        self.assertTrue(result['preflight'])
+        self.assertTrue(result['error'])
+        self.assertEqual(self.hashes(), self.before)
+        self.assertEqual(self.commands, [])
+        return result['error']
+
+    def test_missing_and_wrong_targets(self):
+        for target in ('', '/dev/vda3', '/dev/vda9', None):
+            with self.subTest(target=target):
+                if target is None:
+                    del self.request['answers']['root_partition']
+                else:
+                    self.request['answers']['root_partition'] = target
+                self.assert_preflight()
+
+    def test_stale_plan_id(self):
+        self.request['digest'] = '0' * 64
+        self.assertIn('Plan ID', self.assert_preflight())
+
+    def test_disk_or_esp_replaced_at_last_check(self):
+        for field in ('diskseq', 'uuid'):
+            with self.subTest(field=field):
+                changed = copy.deepcopy(self.inv)
+                disk = changed['disks'][0]
+                if field == 'diskseq':
+                    disk[field] += 1
+                else:
+                    disk['partitions'][0][field] = 'EEEE-FFFF'
+                self.inventory.side_effect = [self.inv, self.inv, changed]
+                self.assertIn(field, self.assert_preflight())
+
+    def test_no_network_before_first_write(self):
+        for successful_checks in (0, 1):
+            with self.subTest(successful_checks=successful_checks):
+                self.network.side_effect = [subprocess.CompletedProcess([], 0)] * successful_checks + [
+                    subprocess.CompletedProcess([], 7)]
+                self.assertIn('binary cache', self.assert_preflight())
+                self.assertEqual(self.network.call_args.args[0][0], 'curl')
+
+    def test_failed_probe_before_format_is_retryable(self):
+        with patch.object(m, 'read_table_fd', side_effect=OSError('probe failed')):
+            self.assertIn('probe failed', self.assert_preflight())
+
+    def test_network_loss_after_format(self):
+        self.fail_at = 'nix'
+        error = self.refusal()
+        self.assertIn('already changed', error)
+        self.assertIn('installing the system', error)
+        self.assertIn('empty root partition', error)
+        self.assertNotIn('preflight', error)
+        self.assertNotIn('nixos-install', self.commands)
+        self.assertEqual((self.root / 'filesystem').read_text(), self.root_uuid)
+        self.assert_only_root_changed()
+
+    def repair(self):
+        # Keep record reads real while isolating the mount and sysfs views.
+        read = Path.read_text
+        def contents(path, *args, **kwargs):
+            return '' if str(path) == '/proc/self/mountinfo' else read(path, *args, **kwargs)
+        devices = {self.root_uuid: ['8:4'], 'AAAA-BBBB': ['8:1']}
+        with patch.object(Path, 'read_text', contents), patch.object(m, 'partuuid_unique'), \
+                patch.object(m, 'uuid_owners', side_effect=devices.__getitem__), \
+                patch.object(m, 'sys_read', return_value='1'), patch.object(m, 'remember_mounts'), \
+                patch.object(m.os.path, 'realpath', return_value='/sys/block/vda/vda1'), patch.object(m, 'progress'):
+            m.repair_boot(self.root_uuid)
+
+    def test_boot_failure_then_repair_only_adds_our_efi_file(self):
+        self.fail_at = 'boot'
+        self.assertIn('--repair-boot ' + self.root_uuid, self.refusal())
+        installed = self.hashes()
+        self.assert_only_root_changed()
+        self.fail_at = None
+        self.commands.clear()
+        self.repair()
+        self.assertNotIn('mkfs.btrfs', self.commands)
+        self.assertNotIn('nixos-install', self.commands)
+        loader = self.esp / 'EFI' / m.read_record(self.root)['loader'] / 'grubx64.efi'
+        self.assertEqual(self.hashes(), {**installed, loader.relative_to(self.image): hashlib.sha256(b'test EFI').digest()})
+
+    def test_foreign_install_record_refused_before_writable_mount(self):
+        self.fail_at = 'boot'
+        self.assertIn('--repair-boot', self.refusal())
+        path = self.root / m.INSTALL_RECORD
+        record = m.read_record(self.root)
+        for fields, reason in (({'loader': 'Microsoft'}, 'record'), ({'esp_partuuid': 'foreign'}, 'EFI partition')):
+            with self.subTest(fields=fields):
+                path.write_text(json.dumps({**record, **fields}))
+                before = self.hashes()
+                self.commands.clear()
+                with self.assertRaisesRegex(m.PlanError, reason):
+                    self.repair()
+                self.assertEqual(self.commands, ['mount', 'umount'])
+                self.assertEqual(self.hashes(), before)
+
 class GraphicalInstaller(unittest.TestCase):
     def setUp(self):
         for name, result in [('known_timezones', {'UTC'}), ('detect_virt', 'kvm'),
@@ -2146,7 +2353,6 @@ class GraphicalInstaller(unittest.TestCase):
         self.assertEqual(self.execute.call_args.args[1]['luks'], 'test-only')
 
     def test_editor_refusal_returns_to_preflight(self):
-        import io
         self.execute.side_effect = m.PreflightExit('Close the partition editor.')
         with patch('sys.stdout', new_callable=io.StringIO) as out, self.assertRaises(m.PreflightExit):
             m.gui_request('apply', self.request())
