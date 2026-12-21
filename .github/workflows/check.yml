@@ -2,7 +2,7 @@ name: Nix checks
 
 on:
   push:
-    branches: [main]
+    branches: [main, next]
   pull_request:
 
 permissions:
@@ -20,6 +20,13 @@ jobs:
           sudo mount --bind /mnt/nix /nix
           df -h / /mnt
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Verify the tested revision
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Run quick checks before evaluating Nix
+        run: |
+          python3 -m unittest discover -s nix/tests -p test_installer.py
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
         id: nix
         continue-on-error: true

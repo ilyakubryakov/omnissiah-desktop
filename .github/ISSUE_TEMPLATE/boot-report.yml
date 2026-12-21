@@ -1,11 +1,13 @@
-name: Boot / VM test report
+name: Installation, update or VM test report
 description: Share whether OniNix booted on your VM or hardware and where you got stuck
 title: "[Test report] "
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for trying OniNix. Short reports (even "booted fine in virt-manager, stopped at X") help prioritize real-world fixes.
+        Short reports help, including successful tests. Use "Not tried" for skipped steps.
+        This form is public. Omit serial numbers, names, credentials and personal paths.
+        Avoid full logs and configuration files. Check screenshots for private details.
   - type: dropdown
     id: environment
     attributes:
@@ -23,41 +25,74 @@ body:
     id: version
     attributes:
       label: OniNix release or ISO
-      placeholder: "e.g. 0.4.2, or oninix-latest-x86_64.iso (download date)"
+      placeholder: "e.g. 0.5, or oninix-latest-x86_64.iso (download date)"
     validations:
       required: true
   - type: input
     id: hardware
     attributes:
       label: Hardware or VM specs
-      description: GPU (or virtual GPU), CPU, RAM, and firmware mode (UEFI / Secure Boot status)
+      description: GPU (or virtual GPU), CPU, RAM, storage type and firmware mode (UEFI / Secure Boot status)
       placeholder: "e.g. virtio-gpu 3D, 4 vCPU, 4 GiB RAM, OVMF UEFI (Secure Boot off)"
     validations:
       required: true
-  - type: checkboxes
-    id: scope
-    attributes:
-      label: What did you try?
-      options:
-        - label: Booted the live ISO desktop
-        - label: Switched desktop styles (BeOS / Haiku, Plasma Breeze, Omarchy Dock, Classic)
-        - label: Ran the disk installer (whole disk or prepared partitions)
-        - label: Tried the machine spirit (Super+A)
-        - label: Tried local dictation (Right Alt)
   - type: dropdown
-    id: outcome
+    id: boot
     attributes:
-      label: Did it reach the desktop?
+      label: Boot the live ISO
       options:
-        - Yes, worked as expected
-        - Booted with issues
-        - Failed before reaching the desktop
-    validations:
-      required: true
+        - Not tried
+        - Passed
+        - Failed
+        - Blocked
+      default: 0
+  - type: dropdown
+    id: install
+    attributes:
+      label: Install to disk
+      options:
+        - Not tried
+        - Passed
+        - Failed
+        - Blocked
+      default: 0
+  - type: dropdown
+    id: login
+    attributes:
+      label: Sign in to the installed desktop
+      options:
+        - Not tried
+        - Passed
+        - Failed
+        - Blocked
+      default: 0
+  - type: dropdown
+    id: upgrade
+    attributes:
+      label: Update and reboot
+      options:
+        - Not tried
+        - Passed
+        - Failed
+        - Blocked
+      default: 0
+  - type: dropdown
+    id: recovery
+    attributes:
+      label: Undo, recover or boot an older generation
+      options:
+        - Not tried
+        - Passed
+        - Failed
+        - Blocked
+      default: 0
   - type: textarea
     id: details
     attributes:
-      label: What worked, what broke, or where did you get stuck?
-      description: Include any error messages, screenshots, or the step where you stopped.
+      label: What happened?
+      description: |
+        Include the last successful step, the expected result and the first error if any.
+        For updates, give both versions. For recovery, say which method you tried.
+        Mention sleep, sound, storage or external monitors if tested.
     validations:
       required: true

@@ -1,7 +1,7 @@
 <p align="center"><img src="desktop/quickshell/assets/mechanicus.png" width="120" alt="OniNix"></p>
 
 <h1 align="center">OniNix</h1>
-<p align="center">A Hyprland desktop on NixOS with four live-switchable styles (including BeOS / Haiku and KDE Plasma 6 Breeze), local dictation, and a machine spirit you can talk to.</p>
+<p align="center">A declarative Linux workstation built on NixOS and Hyprland. Edit your configuration by hand or ask an agent. Review the changes before you apply them.</p>
 <p align="center">
   <a href="https://oninix.k3lmiir.eu/"><b>Website</b></a> ·
   <a href="https://oninix.k3lmiir.eu/docs/">Documentation</a> ·
@@ -16,6 +16,11 @@
 ![BeOS / Haiku desktop style on OniNix](docs/screenshots/beos-haiku.png)
 
 OniNix puts a Hyprland desktop and a graphical installer on one live NixOS image. Try the desktop first. Switch from twin panels to a Haiku-style Deskbar, pin a window above your work and change the palette without signing out.
+
+## Testing the next update
+
+See the [test matrix and known limits](docs/testing.md) before choosing a test environment.
+[Share a result](https://github.com/ilyakubryakov/omnissiah-desktop/issues/new?template=boot-report.yml) for the version you actually ran. The ISO download still points to the published release.
 
 ## New in 0.5
 
@@ -77,7 +82,7 @@ If I already have a complete `settings.nix` from somewhere else, `oninix-spirit 
 
 I read the diff before I apply. You should too: a NixOS config can change anything an admin can. Rollback covers system software and config. Your home files keep their current contents.
 
-I wanted a way to ask for a change, read what it would do and keep a way back.
+**On the 0.5.1 development branch**, Spirit records only the time, scope and operation of successful changes in `$XDG_STATE_HOME/oninix/spirit/events.jsonl` (by default under `~/.local/state`). Each write keeps at most 100 events from the past 30 days. Older installations may still have a separate `history.jsonl` containing requests. Review that file privately before deciding whether to keep it. Undo and recovery need separate configuration snapshots. Keep credentials out of configuration files and prompts.
 
 ## Voice
 

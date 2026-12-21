@@ -1,6 +1,15 @@
 {
   "releases": [
     {
+      "version": "0.5.1",
+      "date": "2026-12-21",
+      "notes": [
+        "Machine Spirit shows a proposal before approval. Its local activity log keeps only time, scope and action for up to 100 recent events.",
+        "The installer distinguishes checks before writing from failures after disk changes and checks for EFI loader conflicts.",
+        "Updates recheck the configuration before activation and verify the running system before reporting success."
+      ]
+    },
+    {
       "version": "0.5",
       "date": "2026-12-21",
       "notes": [
