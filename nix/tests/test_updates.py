@@ -470,6 +470,34 @@ class RecoveryMatrixTests(SystemCase):
         self.finish('back', identity, self.old)
         self.assertEqual(self.settings.read_text(), 'before')
 
+    def test_replaced_flake_directory_blocks_rollback_until_reopened(self):
+        self.interrupt()
+        moved = self.root / 'moved-etc-nixos'
+
+        def swap():
+            self.flake.rename(moved)
+            shutil.copytree(moved, self.flake)
+
+        self.during_activation = swap
+        self.assertEqual(self.recover('back'), system.RECOVER_EXIT)
+        self.assertIn('oninix-maintenance recover', self.err)
+        self.assertEqual((moved / 'settings.nix').read_text(), 'after')
+        self.assertEqual(self.settings.read_text(), 'after')
+        identity = self.restart(self.old, self.old)
+        self.during_activation = None
+        self.finish('restore', identity, self.old)
+        self.assertEqual(self.settings.read_text(), 'before')
+        self.assertEqual((moved / 'settings.nix').read_text(), 'after')
+
+    def test_missing_flake_directory_leaves_rollback_open(self):
+        self.interrupt()
+        moved = self.root / 'moved-etc-nixos'
+        self.during_activation = lambda: self.flake.rename(moved)
+        self.assertEqual(self.recover('back'), system.RECOVER_EXIT)
+        self.assertIn('oninix-maintenance recover', self.err)
+        self.assertEqual((moved / 'settings.nix').read_text(), 'after')
+        self.restart(self.old, self.old)
+
     def test_manual_edit_during_activation_preserves_record_for_review(self):
         self.during_activation = lambda: self.settings.write_text('mine')
         self.assertEqual(self.apply(), system.RECOVER_EXIT)

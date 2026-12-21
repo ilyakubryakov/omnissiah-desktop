@@ -945,8 +945,11 @@ def verify_switch(dir_fd, record, back=False):
             or (back and number != record['previousGeneration'])):
         raise Refusal('The switch did not leave the running system and system profile on the expected generation. '
                       'The record is still open. Inspect the generations and run sudo oninix-maintenance recover.', RECOVER_EXIT)
-    if not back and (not os.path.samestat(os.fstat(dir_fd), os.stat(FLAKE_DIR, follow_symlinks=False))
-                     or tree_digest(dir_fd, True) != record['treeAfter']):
+    try:
+        same_directory = os.path.samestat(os.fstat(dir_fd), os.stat(FLAKE_DIR, follow_symlinks=False))
+    except OSError:
+        same_directory = False
+    if not same_directory or (not back and tree_digest(dir_fd, True) != record['treeAfter']):
         raise Refusal('The system switched, but /etc/nixos changed during activation. Your edits have been left in place. '
                       'Review them and run sudo oninix-maintenance recover.', RECOVER_EXIT)
     return number
