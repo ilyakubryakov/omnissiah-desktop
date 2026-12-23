@@ -13,6 +13,8 @@ import time
 from typing import NamedTuple
 
 TMUX = ["tmux", "-L", "agents"]
+# if-shell returns success for a false condition without an explicit else.
+REFUSED = 'run-shell "exit 1"'
 STOP_PENDING = "@oninix-launcher-stop-pending"
 SESSION_FORMAT = ("#{session_path}\t#{session_activity}\t#{session_name}\t#{session_attached}\t"
                   "#{session_id}\t#{pid}:#{session_created}\t#{" + STOP_PENDING + "}\t#{pane_title}")
@@ -217,6 +219,11 @@ def run_in_tmux(name, command):
     os.execvp("tmux", [*TMUX, "attach-session", "-t", f"={session}"])
 
 
+def session_condition(sid, generation):
+    # Both values come from the strict numeric fields validated in parse_sessions.
+    return "#{==:#{session_id}:#{pid}:#{session_created}," + sid + ":" + generation + "}"
+
+
 def attach(directory, sid, name, generation):
     """Run the tmux client on the terminal PTY and keep the window open on failure."""
     try:
@@ -228,13 +235,13 @@ def attach(directory, sid, name, generation):
         if target is None or target.generation != generation:
             raise ValueError("The session changed or is no longer live in this directory.")
         # A server restart between listing and attaching can recycle the session id.
-        condition = "#{==:#{pid}:#{session_created}," + target.generation + "}"
+        condition = session_condition(target.id, target.generation)
         command = shlex.join(["attach-session", "-t", target.id])
-        result = subprocess.run([*TMUX, "if-shell", "-F", "-t", target.id, condition, command],
+        result = subprocess.run([*TMUX, "if-shell", "-F", "-t", target.id, condition, command, REFUSED],
                                 env=tmux_env(), stderr=subprocess.PIPE, text=True, errors="replace")
         if result.returncode == 0:
             return 0
-        reason = result.stderr.strip() or f"tmux exited with status {result.returncode}"
+        reason = result.stderr.strip() or f"tmux exited with status {result.returncode}. Check the live session."
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         reason = str(error)
     message = f"Cannot attach to {name}: {reason}"
@@ -264,15 +271,16 @@ def notify(message):
 
 
 def agent_pane(sid, tool):
-    result = tmux("list-panes", "-s", "-t", sid, "-F", "#{pane_id}\t#{pane_dead}\t#{pane_start_command}")
+    result = tmux("list-panes", "-s", "-t", sid, "-F", "#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{pane_start_command}")
     if result.returncode:
         return None
     for line in result.stdout.split("\n"):
-        fields = line.split("\t", 2)
-        if len(fields) != 3 or fields[1] != "0" or not re.fullmatch(r"%[0-9]+", fields[0]):
+        fields = line.split("\t", 3)
+        if (len(fields) != 4 or fields[2] != "0" or not re.fullmatch(r"%[0-9]+", fields[0])
+                or not re.fullmatch(r"[1-9][0-9]*", fields[1])):
             continue
         try:
-            argv = shlex.split(fields[2])
+            argv = shlex.split(fields[3])
         except ValueError:
             continue
         if argv and Path(argv[0]).name == "env":
@@ -281,7 +289,7 @@ def agent_pane(sid, tool):
             while argv[:1] == ["-u"] and len(argv) >= 2:
                 argv = argv[2:]
         if argv and Path(argv[0]).name == tool:
-            return fields[0]
+            return fields[0], fields[1]
     return None
 
 
@@ -297,13 +305,42 @@ def end_session(directory, sid, name, generation, force):
         target = matching_session(entries, sid, name)
         return target if target is not None and target.generation == generation else None
 
-    def guarded(*command):
+    def guarded(*command, pane=None):
         # Check again inside tmux. A restart can recycle ids between client
         # calls, including the pane id used for the second Ctrl+C.
-        condition = "#{==:#{pid}:#{session_created}," + generation + "}"
+        condition = session_condition(sid, generation)
         if force:
             condition = "#{&&:" + condition + ",#{==:#{" + STOP_PENDING + "},1}}"
-        return tmux("if-shell", "-F", "-t", sid, condition, shlex.join(command))
+        target = sid
+        if pane:
+            # move-pane can change the owner, and respawn-pane can reuse both
+            # ids. Check the original process and its owner inside tmux.
+            target, pid = pane
+            identity = "#{pane_id}:#{pane_pid}:#{pane_dead}"
+            expected = target + ":" + pid + ":0"
+            condition = "#{&&:" + condition + ",#{==:" + identity + "," + expected + "}}"
+        result = tmux("if-shell", "-F", "-t", target, condition, shlex.join(command), REFUSED)
+        if result.returncode:
+            raise ValueError(result.stderr.strip() or "Session or pane changed. Action refused.")
+
+    def exited(pane):
+        # A split can outlive the agent. Check all sessions to distinguish
+        # disappearance from move-pane. Never adopt a replacement process.
+        if current() is None:
+            return True
+        result = tmux("list-panes", "-a", "-F", "#{pane_id}\t#{session_id}\t#{pane_pid}\t#{pane_dead}")
+        if result.returncode:
+            if current() is None:
+                return True
+            raise ValueError(result.stderr.strip() or "Cannot verify the original pane.")
+        for line in result.stdout.splitlines():
+            fields = line.split("\t")
+            if len(fields) != 4 or fields[0] != pane[0]:
+                continue
+            if fields[1:3] != [sid, pane[1]]:
+                raise ValueError("The agent pane moved or restarted. Action refused.")
+            return fields[3] == "1"
+        return True
 
     try:
         session = current()
@@ -311,29 +348,34 @@ def end_session(directory, sid, name, generation, force):
             notify(f"{name} changed or is no longer live. Nothing was closed.")
             return 1
         if force:
-            result = guarded("kill-session", "-t", sid)
-            if result.returncode:
-                raise ValueError(result.stderr.strip() or "tmux refused to close the session.")
+            guarded("kill-session", "-t", sid)
             return 0
         # Pin the pane that actually started the agent. Do not interrupt a shell
         # in a split, or switch targets if the first Ctrl+C closes the pane.
         pane = agent_pane(sid, session.tool)
         if pane:
             deadline = time.monotonic() + 10
-            guarded("send-keys", "-t", pane, "C-c")
+            guarded("send-keys", "-t", pane[0], "C-c", pane=pane)
             time.sleep(0.5)
-            if current() is None:
-                return 0
-            guarded("send-keys", "-t", pane, "C-c")
+            try:
+                guarded("send-keys", "-t", pane[0], "C-c", pane=pane)
+            except ValueError:
+                # The agent can exit between the first and second interrupts.
+                if exited(pane):
+                    return 0
+                raise
             while time.monotonic() < deadline:
-                if current() is None:
+                if exited(pane):
                     return 0
                 time.sleep(0.25)
         if current() is None:
             return 0
-        result = guarded("set-option", "-t", sid, STOP_PENDING, "1")
-        if result.returncode:
-            raise ValueError(result.stderr.strip() or "Could not mark the session for force close.")
+        try:
+            guarded("set-option", "-t", sid, STOP_PENDING, "1", pane=pane)
+        except ValueError:
+            if pane and exited(pane):
+                return 0
+            raise
         reason = "did not exit" if pane else "has no identifiable agent pane"
         notify(f"{name} {reason}. Open Actions again to offer Force close.")
         return 1

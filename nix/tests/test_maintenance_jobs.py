@@ -182,5 +182,42 @@ class BackupTests(unittest.TestCase):
         self.assertNotIn(str(private), restic('ls', 'latest'))
 
 
+@unittest.skipUnless(shutil.which('nix') and shutil.which('node'), 'Nix and Node are required')
+class ServicePolicyTests(unittest.TestCase):
+    def test_ai_and_gaming_rules_are_independent_and_local(self):
+        configs = json.loads(nix('eval', '--offline', '--impure', '--json', '--expr', '''
+          let
+            demo = (builtins.getFlake (toString ./.)).nixosConfigurations.demo;
+            check = gaming: ai:
+              let c = (demo.extendModules { modules = [ ({lib, ...}: {
+                    oninix.features = { gaming = lib.mkForce gaming; ai = lib.mkForce ai; };
+                  }) ]; }).config;
+              in { inherit gaming ai; user = c.oninix.user.name; rules = c.security.polkit.extraConfig; };
+          in [(check true true) (check false true) (check true false) (check false false)]
+        '''))
+        # Exercise only this module's rendered authorization rule. Never contact polkit.
+        for cfg in configs:
+            rules = [rule for rule in cfg.pop('rules').split('\n\n') if 'const allowed =' in rule]
+            self.assertEqual(len(rules), int(cfg['gaming'] or cfg['ai']))
+            if not rules:
+                continue
+            subprocess.run(['node', '-e', '''
+                const assert = require("node:assert/strict")
+                const cfg = JSON.parse(process.argv[1])
+                const polkit = { Result: { YES: true }, addRule: rule => {
+                    for (const [unit, enabled] of [["ollama.service", cfg.ai],
+                         ["oninix-game-performance.service", cfg.gaming], ["other.service", false]]) {
+                        for (const verb of ["start", "stop", "restart"]) {
+                            const action = { id: "org.freedesktop.systemd1.manage-units", lookup: k => ({unit, verb})[k] }
+                            const owner = { user: cfg.user, local: true, active: true }
+                            assert.equal(!!rule(action, owner), enabled && verb !== "restart")
+                            for (const change of [{user:"stranger"}, {local:false}, {active:false}])
+                                assert.ok(!rule(action, {...owner, ...change}))
+                        }
+                    }
+                }}
+            ''' + rules[0], json.dumps(cfg)], check=True, timeout=5)
+
+
 if __name__ == '__main__':
     unittest.main()

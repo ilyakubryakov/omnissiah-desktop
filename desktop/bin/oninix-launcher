@@ -72,7 +72,8 @@ def resolve_executable(tool: str) -> str | None:
     user = os.environ.get("USER")
     if user:
         extra.append(f"/etc/profiles/per-user/{user}/bin")
-    return shutil.which(tool) or shutil.which(tool, path=os.pathsep.join(extra))
+    found = shutil.which(tool) or shutil.which(tool, path=os.pathsep.join(extra))
+    return os.path.abspath(found) if found else None
 
 
 def fleet_launcher() -> str | None:
@@ -272,8 +273,11 @@ def agent_list() -> list[tuple[str, str, str]]:
 
 
 def launch(command: list[str]) -> None:
-    if "HYPRLAND_INSTANCE_SIGNATURE" in os.environ and shutil.which("oninix-app"):
-        command = ["oninix-app", *command]
+    if not os.path.isabs(command[0]):
+        command = [agent_executable(command[0]), *command[1:]]
+    wrapper = resolve_executable("oninix-app") if "HYPRLAND_INSTANCE_SIGNATURE" in os.environ else None
+    if wrapper:
+        command = [wrapper, *command]
     subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=True)
 
@@ -459,7 +463,7 @@ def open_project(path: Path, action: str, *, engine=None) -> None:
 
 def live_agents() -> list[tuple[str, str, str, agent_tmux.Session]]:
     """Expose session identity only to the palette worker. Never trust a client-supplied ID."""
-    sessions = agent_sessions()
+    sessions = agent_sessions(recover=True)
     if not sessions:
         return []
     root = PROJECTS.resolve()
@@ -503,14 +507,18 @@ def run_session(relative: str, entry: agent_tmux.Session, action: str) -> None:
         raise ValueError("Invalid or stale session action")
 
 
-def _commands_available(command: list[str], extra_bins: tuple[str, ...] = ()) -> bool:
-    primary = command[0]
-    if "/" in primary:
-        if not os.access(primary, os.X_OK):
-            return False
-    elif not resolve_executable(primary):
-        return False
-    return all(bool(resolve_executable(name)) for name in extra_bins)
+def _resolve_command(command: list[str], extra_bins: tuple[str, ...]) -> list[str] | None:
+    resolved = command.copy()
+    # Resolve only known executable slots, never labels, flags or other arguments.
+    indices = [0]
+    if command[0] == "kitty":
+        indices.append(command.index("-e") + 1 if "-e" in command else len(command) - 1)
+    for index in indices:
+        tool = resolve_executable(command[index])
+        if not tool:
+            return None
+        resolved[index] = tool
+    return resolved if all(resolve_executable(tool) for tool in extra_bins) else None
 
 
 def workstation_actions(*, probe: bool = True) -> dict:
@@ -550,16 +558,15 @@ def workstation_actions(*, probe: bool = True) -> dict:
                    ("oninix-spirit",)),
     }
     if resolve_executable("oninix-notify"):
-        modes = []
+        state = ""
         if probe:
             try:
                 import oninix_notify
-                modes = oninix_notify.modes()
+                state = " [ON]" if "do-not-disturb" in oninix_notify.modes() else " [off]"
             except Exception:
-                modes = []
-        state = "ON" if "do-not-disturb" in modes else "off"
+                pass
         entries.update({
-            "dnd": (f"Notifications: do not disturb [{state}] - toggle", "notifications-disabled",
+            "dnd": (f"Notifications: do not disturb{state} - toggle", "notifications-disabled",
                     ["oninix-desktop", "dnd"], ()),
             "notification-restore": ("Notifications: restore last", "preferences-system-notifications",
                                      ["oninix-notify", "restore"], ()),
@@ -578,8 +585,8 @@ def workstation_actions(*, probe: bool = True) -> dict:
     if resolve_executable("virt-manager"):
         entries["vms"] = ("Virtual machines: libvirt / QEMU", "computer",
                           ["virt-manager", "--connect", "qemu:///system"], ())
-    return {key: (label, icon, command) for key, (label, icon, command, extra) in entries.items()
-            if _commands_available(command, extra)}
+    return {key: (label, icon, argv) for key, (label, icon, command, extra) in entries.items()
+            if (argv := _resolve_command(command, extra))}
 
 
 def run_action(key: str) -> None:
@@ -591,7 +598,7 @@ def run_action(key: str) -> None:
 
 def show_palette(scope: str | None) -> None:
     args = ["show", scope] if scope else ["toggle"]
-    command = ["oninix-shell", "ipc", "call", "commands", *args]
+    command = [resolve_executable("oninix-shell") or "oninix-shell", "ipc", "call", "commands", *args]
     try:
         panel = subprocess.run(command, capture_output=True, timeout=2, check=False)
         if panel.returncode == 0 and panel.stdout.strip() == b"true":

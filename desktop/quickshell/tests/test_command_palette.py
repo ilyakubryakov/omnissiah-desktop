@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -129,7 +130,7 @@ class CommandPaletteBackendTest(unittest.TestCase):
 
     def test_launcher_cli_routes_all_scopes_via_ipc_and_offers_recovery(self):
         main = runpy.run_path(str(BIN / "oninix-launcher"))["main"]
-        with patch.dict(os.environ, WAYLAND_DISPLAY=""), patch.object(sys, "argv", ["oninix-launcher"]), \
+        with patch.dict(os.environ, WAYLAND_DISPLAY="", PATH=""), patch.object(sys, "argv", ["oninix-launcher"]), \
                 patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=b"true\n")) as ipc:
             main()
             self.assertEqual(ipc.call_args.args[0], ["oninix-shell", "ipc", "call", "commands", "toggle"])
@@ -176,7 +177,7 @@ class CommandPaletteBackendTest(unittest.TestCase):
 
         # End requires confirmation; invalid/replayed confirm is rejected
         prompt = self.session.dispatch(dict(request, action="end"))
-        self.assertIn("Ask this agent to exit?", prompt["confirm"])
+        self.assertIn("Ask agy-demo to exit?", prompt["confirm"])
         self.assertFalse(self.launched)
         confirm = dict(request, op="confirm")
         with self.assertRaises(ValueError):
@@ -191,7 +192,7 @@ class CommandPaletteBackendTest(unittest.TestCase):
 
         # Stopping session asks for Force close
         force_prompt = self.session.dispatch(dict(op="open", serial=5, index=1, action="end"))
-        self.assertIn("Force close", force_prompt["confirm"])
+        self.assertIn("Force close claude-demo?", force_prompt["confirm"])
 
         # Resume agy returns opaque picker options
         options_reply = self.session.dispatch(dict(request, action="resume"))
@@ -283,9 +284,10 @@ class CommandPaletteBackendTest(unittest.TestCase):
         session = commands.Session(launcher)
         reply = session.dispatch(dict(op="query", serial=1, kind="files", text="Fixture"))
         self.assertEqual([(r["title"], r["detail"]) for r in reply["rows"]], [(name, "Projects/Demo")])
-        with patch.object(launcher, "launch", side_effect=self.launched.append):
+        with patch.object(launcher, "launch", side_effect=self.launched.append), \
+                patch.object(launcher, "resolve_executable", return_value="/bin/xdg-open"):
             session.dispatch(dict(op="open", serial=1, index=0))
-            self.assertEqual(self.launched, [["xdg-open", str(project / name)]])
+            self.assertEqual(self.launched, [["/bin/xdg-open", str(project / name)]])
 
     def test_ollama_actions_use_the_fixed_unit_without_sudo(self):
         launcher = load_launcher()
@@ -294,7 +296,7 @@ class CommandPaletteBackendTest(unittest.TestCase):
             actions = launcher.workstation_actions()
         for verb in ("start", "stop"):
             self.assertEqual(actions["ai-" + verb][2], [
-                "kitty", "--hold", "-e", "systemctl", "--no-ask-password", verb, "ollama.service"
+                "/bin/kitty", "--hold", "-e", "/bin/systemctl", "--no-ask-password", verb, "ollama.service"
             ])
 
     def test_tmux_identity_verification_and_missing_tmux_fallback(self):
@@ -330,8 +332,9 @@ class CommandPaletteBackendTest(unittest.TestCase):
                 result = agent_tmux.attach(project, live.id, live.name, live.generation)
                 if (sid, generation) == (live.id, live.generation):
                     self.assertEqual(result, 0)
-                    self.assertIn(generation, run.call_args.args[0][-2])
-                    self.assertIn("attach-session", run.call_args.args[0][-1])
+                    self.assertIn(generation, run.call_args.args[0][-3])
+                    self.assertIn("attach-session", run.call_args.args[0][-2])
+                    self.assertEqual(run.call_args.args[0][-1], agent_tmux.REFUSED)
                 else:
                     self.assertEqual(result, 1)
                     run.assert_not_called()
@@ -351,6 +354,121 @@ class CommandPaletteBackendTest(unittest.TestCase):
                 patch("os.execv") as execv:
             agent_tmux.run_in_tmux("claude", ["claude", "--resume"])
             execv.assert_called_once_with("/bin/claude", ["/bin/claude", "--resume"])
+
+    def test_duplicate_topics_keep_session_names_and_enable_socket_recovery(self):
+        launcher = load_launcher()
+        project = launcher.PROJECTS / "Demo"
+        project.mkdir(parents=True)
+        a = agent_tmux.Session(100, "codex-demo", False, "Topic", "$1", "55:999", False)
+        b = a._replace(id="$2", name="codex-demo-2")
+        session = commands.Session(launcher)
+        with patch.object(launcher, "agent_sessions", return_value={str(project): [a, b]}) as discover:
+            rows = session.dispatch(dict(op="query", serial=1, kind="agents", text="Topic"))["rows"]
+            discover.assert_called_once_with(recover=True)
+        self.assertEqual(len(rows), 2)
+        self.assertNotEqual(rows[0]["detail"], rows[1]["detail"])
+        for row, entry in zip(rows, [b, a]):
+            self.assertTrue(row["detail"].startswith(entry.name + " · "))
+            prompt = session.dispatch(dict(op="open", action="end", serial=1, index=row["index"]))
+            self.assertIn(entry.name + " ", prompt["confirm"])
+
+    def test_failed_tmux_guards_report_refusal(self):
+        project = self.home
+        name, sid, generation = "codex-demo", "$0", "33:999"
+        for pending in (False, True):
+            output = f"{project}\t10\t{name}\t0\t{sid}\t{generation}\t{int(pending)}\tTopic\n"
+            failed = SimpleNamespace(returncode=1, stderr="")
+            with patch.object(agent_tmux, "list_sessions", return_value=SimpleNamespace(returncode=0, stdout=output)), \
+                    patch.object(agent_tmux, "agent_pane", return_value=None), \
+                    patch.object(agent_tmux, "tmux", return_value=failed) as command, \
+                    patch.object(agent_tmux, "notify") as notify:
+                self.assertEqual(agent_tmux.end_session(project, sid, name, generation, pending), 1)
+                self.assertEqual(command.call_args.args[-1], agent_tmux.REFUSED)
+                self.assertIn("refused", notify.call_args.args[0])
+            with patch.object(agent_tmux, "list_sessions", return_value=SimpleNamespace(returncode=0, stdout=output)), \
+                    patch.object(agent_tmux, "log"), patch("builtins.input") as wait, patch("sys.stderr"), \
+                    patch.object(subprocess, "run", return_value=failed):
+                self.assertEqual(agent_tmux.attach(project, sid, name, generation), 1)
+                wait.assert_called_once()
+
+    @unittest.skipUnless(shutil.which("tmux"), "requires a private tmux server")
+    def test_tmux_pane_identity_after_first_interrupt(self):
+        for action in ("move", "respawn", "exit-split", "exit-session"):
+            with self.subTest(action=action):
+                self._replace_agent_pane(action)
+
+    def _replace_agent_pane(self, action):
+        # Never connect to the user's agent server or load the user's tmux configuration.
+        socket_path = self.home / (action + ".sock")
+        (self.home / "ready").unlink(missing_ok=True)
+        (self.home / "interrupts").unlink(missing_ok=True)
+        if action.startswith("exit-"):
+            (self.home / "exit").touch()
+        server = ["tmux", "-f", "/dev/null", "-S", str(socket_path)]
+        tmux = agent_tmux.tmux
+        with patch.object(agent_tmux, "TMUX", server), patch.object(agent_tmux, "notify") as notify, \
+                patch.dict(os.environ, SHELL="/bin/sh"):
+            try:
+                agent = """import signal, time
+from pathlib import Path
+def interrupted(*args):
+    with open("interrupts", "a") as out:
+        out.write("x")
+    if Path("exit").exists():
+        raise SystemExit
+signal.signal(signal.SIGINT, interrupted)
+Path("ready").touch()
+time.sleep(15)
+"""
+                tmux("new-session", "-d", "-c", str(self.home), "-s", "codex-demo",
+                     "--", sys.executable, "-c", agent).check_returncode()
+                for _ in range(100):
+                    if (self.home / "ready").exists():
+                        break
+                    time.sleep(.02)
+                self.assertTrue((self.home / "ready").exists())
+                tmux("new-session", "-d", "-s", "other", "--", "sleep", "15").check_returncode()
+                if action != "exit-session":
+                    tmux("split-window", "-t", "$0", "-d", "--", "sleep", "15").check_returncode()
+                entries = agent_tmux.parse_sessions(agent_tmux.list_sessions().stdout)
+                entry = next(s for s in entries[str(self.home)] if s.name == "codex-demo")
+                results = []
+                pane = agent_tmux.agent_pane(entry.id, Path(sys.executable).name)
+                self.assertIsNotNone(pane)
+
+                def move_after_first(*args):
+                    result = tmux(*args)
+                    if args[0] == "if-shell":
+                        results.append(result.returncode)
+                        if len(results) == 1:
+                            for _ in range(100):
+                                if (self.home / "interrupts").exists():
+                                    break
+                                time.sleep(.01)
+                            if action == "move":
+                                tmux("move-pane", "-s", "%0", "-t", "$1").check_returncode()
+                            elif action == "respawn":
+                                tmux("respawn-pane", "-k", "-t", "%0", "--", "sleep", "15").check_returncode()
+                    return result
+
+                with patch.object(agent_tmux, "tmux", side_effect=move_after_first), \
+                        patch.object(agent_tmux, "agent_pane", return_value=pane):
+                    rc = agent_tmux.end_session(self.home, entry.id, entry.name, entry.generation, False)
+                self.assertEqual((self.home / "interrupts").read_text(), "x")
+                if action.startswith("exit-"):
+                    self.assertEqual(rc, 0)
+                    notify.assert_not_called()
+                    sessions = agent_tmux.parse_sessions(agent_tmux.list_sessions().stdout)
+                    remaining = [entry for entries in sessions.values() for entry in entries if entry.id == "$0"]
+                    self.assertEqual(len(remaining), int(action == "exit-split"))
+                    self.assertFalse(any(entry.stop_pending for entry in remaining))
+                    return
+                self.assertEqual(rc, 1)
+                self.assertEqual(results, [0, 1])
+                self.assertEqual(tmux("display-message", "-t", "%0", "-p", "#{session_id}").stdout.strip(),
+                                 "$1" if action == "move" else "$0")
+            finally:
+                tmux("kill-server")
 
     def test_project_path_is_literal_in_tmux(self):
         project = "/tmp/Project #{pid} #(echo test) $USER"
@@ -404,7 +522,7 @@ class CommandPaletteBackendTest(unittest.TestCase):
             ("report.txt", "Copy from Shelf · pinned", "live", None),
             ("report.txt", "Earlier · Put back on Shelf", "history:old", None),
         ])
-        with patch("shutil.which", side_effect=lambda n: f"/bin/{n}"), \
+        with patch("shutil.which", side_effect=lambda n, **_: f"/bin/{n}"), \
                 patch.object(subprocess, "run") as run, patch.object(subprocess, "Popen") as popen:
             sources.open_shelf("live")
             self.assertEqual(run.call_args.args[0][1:], ["copy", "live"])
@@ -427,6 +545,56 @@ class CommandPaletteBackendTest(unittest.TestCase):
                 patch.object(Path, "is_file", side_effect=AssertionError("unexpected stat")):
             self.assertEqual(list(sources.shelf())[0][2], "history:remote")
 
+    def test_bad_history_path_keeps_live_and_reusable_shelf_items(self):
+        snapshot = self.home / "run/oninix-desktop/shelf/view.json"
+        history = self.home / "state/oninix/shelf/history.json"
+        for file in (snapshot, history):
+            file.parent.mkdir(parents=True)
+        live = dict(id="live", name="report.txt", sensitive=False)
+        snapshot.write_text(json.dumps({"items": [live]}))
+        bad = str(self.home / "private.txt")
+        good = str(self.home / "saved.txt")
+        history.write_text(json.dumps([dict(live, id="bad", path=bad), dict(live, id="saved", path=bad, saved_to=[good])]))
+        with patch.object(Path, "is_file", side_effect=[PermissionError(), PermissionError(), True]):
+            self.assertEqual([row[2] for row in sources.shelf()], ["live", "history:saved"])
+
+    def test_narrow_path_resolves_direct_and_nested_executables_and_dnd(self):
+        launcher = load_launcher()
+        tools = self.home / ".local/bin"
+        tools.mkdir(parents=True)
+        for name in ("kitty", "oninix-desktop", "oninix-notify", "oninix-doctor", "pavucontrol", "folio",
+                     "xdg-open", "oninix-shelf"):
+            (tools / name).touch(mode=0o700)
+        with patch.dict(os.environ, PATH=""), patch.object(subprocess, "Popen") as start, \
+                patch("oninix_notify.modes", return_value=["do-not-disturb"]) as modes:
+            self.assertNotIn("[off]", launcher.workstation_actions(probe=False)["dnd"][0])
+            modes.assert_not_called()
+            self.assertIn("[ON]", launcher.workstation_actions()["dnd"][0])
+            launcher.run_action("mixer")
+            self.assertEqual(start.call_args.args[0], [str(tools / "pavucontrol")])
+            launcher.run_action("doctor")
+            self.assertEqual(start.call_args.args[0], [str(tools / "kitty"), "--hold", "-e", str(tools / "oninix-doctor")])
+            docs = self.home / "Documents"
+            docs.mkdir()
+            doc = docs / "fixture.txt"
+            doc.touch()
+            session = commands.Session(launcher)
+            session.dispatch(dict(op="query", kind="files", text="fixture", serial=1))
+            session.dispatch(dict(op="open", serial=1, index=0, action="reveal"))
+            self.assertEqual(start.call_args.args[0], [str(tools / "folio"), "--", str(docs)])
+            session.dispatch(dict(op="open", serial=1, index=0))
+            self.assertEqual(start.call_args.args[0], [str(tools / "xdg-open"), str(doc)])
+            view = self.home / "run/oninix-desktop/shelf/view.json"
+            view.parent.mkdir(parents=True)
+            view.write_text(json.dumps({"items": [dict(id="live", name="fixture.txt", path=str(doc), sensitive=False)]}))
+            session.dispatch(dict(op="query", kind="shelf", text="", serial=2))
+            with patch.object(subprocess, "run") as copy:
+                session.dispatch(dict(op="open", serial=2, index=0))
+                self.assertEqual(copy.call_args.args[0], [str(tools / "oninix-shelf"), "copy", "live"])
+            start.side_effect = FileNotFoundError(2, "gone", str(tools / "xdg-open"))
+            missing = session.dispatch(dict(op="open", serial=2, index=0, action="open"))
+            self.assertEqual(missing["missingTool"], "File opener (xdg-open)")
+
     def test_actions_confirmation_and_notes_fallback_without_obsidian(self):
         launcher = load_launcher()
         vault = self.home / "Vault"
@@ -443,13 +611,13 @@ class CommandPaletteBackendTest(unittest.TestCase):
             self.assertIn("Restart the desktop panel?", confirm["confirm"])
             self.assertFalse(launched)
             session.dispatch(dict(op="confirm", serial=1, index=0))
-            self.assertEqual(launched.pop(), ["oninix-panel-restart"])
+            self.assertEqual(launched.pop(), ["/bin/oninix-panel-restart"])
 
             with patch.object(commands, "notes_roots", return_value=[vault]):
                 notes = session.dispatch(dict(op="query", serial=2, kind="notes", text="Guide"))["rows"]
                 self.assertEqual([r["title"] for r in notes], ["Guide"])
                 session.dispatch(dict(op="open", serial=2, index=0))
-                self.assertEqual(launched.pop(), ["xdg-open", str(note)])
+                self.assertEqual(launched.pop(), ["/bin/xdg-open", str(note)])
 
     def test_picker_handles_missing_dependencies_and_valid_roundtrip(self):
         runtime = self.home / "run"
@@ -475,9 +643,19 @@ class CommandPaletteBackendTest(unittest.TestCase):
             threading.Thread(target=client, daemon=True).start()
             return SimpleNamespace(returncode=0, stdout=b"true\n")
 
-        with patch("shutil.which", side_effect=lambda n: f"/bin/{n}"), \
+        with patch("shutil.which", side_effect=lambda n, **_: f"/bin/{n}"), \
                 patch.object(subprocess, "run", side_effect=fake_run):
             self.assertEqual(picker.choose("Pick", ["First", "Second"]), 1)
+
+        tools = self.home / "tools"
+        tools.mkdir()
+        for name in ("systemctl", "oninix-shell"):
+            (tools / name).touch(mode=0o700)
+        env = dict(PATH=str(tools), XDG_RUNTIME_DIR=str(runtime))
+        with patch.dict(os.environ, PATH="", XDG_RUNTIME_DIR="/missing"), \
+                patch.object(subprocess, "run", side_effect=fake_run) as execute:
+            self.assertEqual(picker._request("Pick", ["First", "Second"], "", env=env), 1)
+            self.assertEqual(execute.call_args.args[0][0], str(tools / "oninix-shell"))
 
     def test_rofi_removed_and_no_private_references(self):
         self.assertFalse((DESKTOP / "hypr/launcher.rasi").exists())
@@ -617,6 +795,95 @@ ShellRoot {
         ):
             self.assertIn(check, output, output)
         self.assertNotRegex(output, r"TypeError|ReferenceError|Binding loop|Cannot assign|WARN.*CommandCategories")
+
+    def test_loading_picker_can_be_cancelled_before_the_server_replies(self):
+        server = socket.socket(socket.AF_UNIX)
+        self.addCleanup(server.close)
+
+        def prepare(source, _bin):
+            ticket = source.parent / "runtime/command-01234567"
+            ticket.mkdir(mode=0o700)
+            server.bind(str(ticket / "pick"))
+            server.listen(1)
+
+        output = run_offscreen_qml(self, """import QtQuick
+import QtTest
+import Quickshell
+import "bar"
+
+ShellRoot {
+    TestCase { id: keys; when: false }
+    FloatingWindow {
+        implicitWidth: 640; implicitHeight: 420
+        CommandPicker {
+            id: picker; anchors.fill: parent; ticket: "command-01234567"
+            onDismiss: console.log("LoadingCancelled", !question)
+        }
+    }
+    Timer { running: true; interval: 180; onTriggered: {
+        console.log("Waiting", !picker.question, !picker.finished)
+        keys.keyClick(Qt.Key_Escape)
+        keys.wait(60)
+        Qt.quit()
+    } }
+    Timer { running: true; interval: 2500; onTriggered: Qt.quit() }
+}
+""", prepare=prepare, desktop_entries={})
+        self.assertIn("Waiting true true", output, output)
+        self.assertIn("LoadingCancelled true", output, output)
+
+    def test_hidden_engine_menu_and_deferred_close(self):
+        helper = f"""#!{sys.executable}
+import sys
+for line in sys.stdin:
+    pass
+"""
+        output = run_offscreen_qml(self, """import QtQuick
+import QtTest
+import Quickshell
+import "bar"
+
+ShellRoot {
+    TestCase { id: keys; when: false }
+    property int exits: 0
+    FloatingWindow {
+        implicitWidth: 700; implicitHeight: 500
+        CommandPalette {
+            id: palette; anchors.fill: parent
+            onDismiss: exits++
+        }
+    }
+    Timer {
+        running: true; interval: 200
+        onTriggered: {
+            palette.localRows = [{kind: "projects", title: "Test", detail: "", index: 0, serial: 1, score: 0}]
+            palette.engineMenu = true
+            console.log("Shown", palette.showEngines, palette.engineMenu)
+            palette.localRows = []
+            console.log("Hidden", palette.showEngines, palette.engineMenu)
+            palette.enterScope("projects")
+            palette.engineMenu = true
+            palette.opening = {key: "old"}
+            palette.enterScope("projects")
+            console.log("Cleared", palette.engineMenu, palette.opening === null)
+            palette.executing = true
+            keys.keyClick(Qt.Key_0, Qt.AltModifier)
+            console.log("Busy", palette.engineMenu)
+            palette.executing = false
+            palette.back()
+            palette.finish()
+            console.log("Deferred", exits)
+            keys.wait(60)
+            console.log("Closed", exits)
+            Qt.quit()
+        }
+    }
+    Timer { running: true; interval: 2500; onTriggered: Qt.quit() }
+}
+""", helpers={"oninix-launcher": helper}, desktop_entries={})
+        for check in ("Shown true true", "Hidden false false", "Cleared false true",
+                      "Busy false", "Deferred 0", "Closed 1"):
+            self.assertIn(check, output, output)
 
     def test_keyboard_navigation_two_similar_projects_caret_and_confirm_cancel(self):
         helper = f"""#!{sys.executable}

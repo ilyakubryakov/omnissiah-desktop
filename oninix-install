@@ -172,8 +172,12 @@ if [[ $action == uninstall ]]; then
     log 'Removing the OniNix session, user units and profile'
     register_session
     systemctl --user stop oninix-layer.target 2>/dev/null || true
-    for unit in "$unit_dir"/oninix-*; do
-        [[ -L $unit && $(readlink -- "$unit") == "$session_units/${unit##*/}" ]] && rm -- "$unit"
+    # Only remove links installed from this profile, including caldash units
+    # and links left dangling after a package update.
+    for unit in "$unit_dir"/*; do
+        if [[ -L $unit && $(readlink -- "$unit") == "$session_units/${unit##*/}" ]]; then
+            rm -- "$unit"
+        fi
     done
     unlink_dbus_services
     systemctl --user daemon-reload 2>/dev/null || true

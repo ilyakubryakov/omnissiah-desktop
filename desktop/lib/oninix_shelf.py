@@ -1621,8 +1621,11 @@ def history_path(entry):
         candidates.extend(reversed(saved))
     for candidate in candidates:
         if isinstance(candidate, str) and Path(candidate).is_absolute() and '\0' not in candidate:
-            if is_remote_path(candidate) or Path(candidate).is_file():
-                return candidate
+            try:
+                if is_remote_path(candidate) or Path(candidate).is_file():
+                    return candidate
+            except OSError:
+                continue
     return None
 
 def history():

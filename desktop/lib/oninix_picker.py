@@ -11,11 +11,13 @@ import time
 
 
 def _request(title, items, message, *, env=None, timeout=300):
-    runtime = Path(os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
+    environment = os.environ if env is None else env
+    runtime = Path(environment.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}')
     if not runtime.is_absolute() or not runtime.is_dir():
         raise OSError('Command Palette unavailable')
-    systemctl = shutil.which('systemctl')
-    shell = shutil.which('oninix-shell')
+    search = environment.get('PATH', os.defpath)
+    systemctl = shutil.which('systemctl', path=search)
+    shell = shutil.which('oninix-shell', path=search)
     if not systemctl or not shell:
         raise OSError('Command Palette unavailable')
     data = json.dumps(dict(title=title, items=items, message=message), ensure_ascii=False).encode()

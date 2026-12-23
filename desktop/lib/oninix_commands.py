@@ -284,7 +284,7 @@ class Session:
             result.update(live=True, attached=entry.attached, stopping=entry.stop_pending, engine=entry.tool)
             # Keep full match text in the worker, display a short overview.
             parts = detail.split(' · ')
-            result['detail'] = ' · '.join(parts[:2] + parts[3:4])
+            result['detail'] = ' · '.join([entry.name, *parts[:2], *parts[3:4]])[:180]
         elif kind == 'agents':
             result['detail'] = detail.rsplit(' · ', 1)[0]
             result['count'] = self.counts.get(value, 0)
@@ -298,6 +298,12 @@ class Session:
                    if not sensitive(row[0])]
         self.options = (directory, [row[2] for row in options])
         return {'options': [dict(title=name, detail=detail) for name, detail, _ in options]}
+
+    def launch_tool(self, name, *args):
+        tool = _resolve_tool(self.launcher, name)
+        if not tool:
+            raise FileNotFoundError(name)
+        self.launcher.launch([tool, *args])
 
     def open(self, request):
         index = request['index']
@@ -315,8 +321,8 @@ class Session:
             if not directory:
                 raise ValueError()
             if live and action == 'end':
-                text = ('Force close this session? Its running work will stop.'
-                        if live.stop_pending else 'Ask this agent to exit?')
+                text = (f'Force close {live.name}? Its running work will stop.'
+                        if live.stop_pending else f'Ask {live.name} to exit?')
                 return self.confirm(index, text, lambda: self.launcher.run_session(relative, live, 'end'))
             if live and not fresh and action is None:
                 self.launcher.run_session(relative, live, 'attach')
@@ -335,7 +341,7 @@ class Session:
             else:
                 raise ValueError()
         elif kind == 'shelf':
-            sources.open_shelf(value, action)
+            sources.open_shelf(value, action, resolve=lambda name: _resolve_tool(self.launcher, name))
         elif kind == 'actions':
             if action is not None:
                 raise ValueError()
@@ -354,9 +360,9 @@ class Session:
                     rel = value.relative_to(base)
                     if rel.suffix.lower() == '.md':
                         rel = rel.with_suffix('')
-                    self.launcher.launch(['xdg-open', f'obsidian://open?vault={quote(base.name)}&file={quote(str(rel), safe="")}'])
+                    self.launch_tool('xdg-open', f'obsidian://open?vault={quote(base.name)}&file={quote(str(rel), safe="")}')
                 else:
-                    self.launcher.launch(['xdg-open', str(value)])
+                    self.launch_tool('xdg-open', str(value))
             elif kind == 'projects':
                 if not value.is_dir():
                     raise ValueError()
@@ -371,14 +377,13 @@ class Session:
             elif action == 'reveal':
                 if not value.is_file():
                     raise ValueError()
-                if _resolve_tool(self.launcher, 'folio'):
-                    self.launcher.launch(['folio', '--', str(value.parent)])
-                elif _resolve_tool(self.launcher, 'xdg-open'):
-                    self.launcher.launch(['xdg-open', str(value.parent)])
+                folio = _resolve_tool(self.launcher, 'folio')
+                if folio:
+                    self.launcher.launch([folio, '--', str(value.parent)])
                 else:
-                    raise FileNotFoundError('folio')
+                    self.launch_tool('xdg-open', str(value.parent))
             elif value.is_file():
-                self.launcher.launch(['xdg-open', str(value)])
+                self.launch_tool('xdg-open', str(value))
             else:
                 raise ValueError()
 
@@ -424,7 +429,7 @@ class Session:
                     if extra:
                         return dict(extra, serial=serial)
             except FileNotFoundError as error:
-                missing = error.args[0] if len(error.args) == 1 and isinstance(error.args[0], str) else ''
+                missing = Path(error.filename).name if error.filename else str(error)
                 if missing in AGENTS or missing == 'agent':
                     return {'error': True, 'missingAgent': True, 'serial': serial}
                 if missing in TOOL_LABELS:

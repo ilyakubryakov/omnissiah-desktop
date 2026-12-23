@@ -36,7 +36,10 @@ ColumnLayout {
         else if (options.currentIndex >= 0) finish(matches[options.currentIndex]?.index)
     }
     onMatchesChanged: options.currentIndex = matches.length ? 0 : -1
-    Component.onCompleted: channel.connected = true
+    Component.onCompleted: {
+        channel.connected = true
+        Qt.callLater(() => field.forceActiveFocus())
+    }
     Socket {
         id: channel
         path: Quickshell.env("XDG_RUNTIME_DIR") + "/" + root.ticket + "/pick"

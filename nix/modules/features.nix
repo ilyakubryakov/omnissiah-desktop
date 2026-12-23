@@ -79,11 +79,14 @@ lib.mkIf cfg.enable (lib.mkMerge [
         '';
       };
     };
+  })
+
+  (lib.mkIf (cfg.features.gaming || cfg.features.ai) {
     security.polkit.extraConfig = ''
       polkit.addRule(function (action, subject) {
         if (subject.user != ${builtins.toJSON cfg.user.name} || !subject.local || !subject.active) return;
         if (action.id != "org.freedesktop.systemd1.manage-units") return;
-        const allowed = ${builtins.toJSON ([ "oninix-game-performance.service" ] ++ lib.optional cfg.features.ai "ollama.service")};
+        const allowed = ${builtins.toJSON ((lib.optional cfg.features.gaming "oninix-game-performance.service") ++ lib.optional cfg.features.ai "ollama.service")};
         if (allowed.indexOf(action.lookup("unit")) < 0) return;
         if (["start", "stop"].indexOf(action.lookup("verb")) >= 0) return polkit.Result.YES;
       });

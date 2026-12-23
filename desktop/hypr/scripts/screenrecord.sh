@@ -9,11 +9,7 @@ case "${1:-}" in
     status) active; exit $? ;;
     stop)
         if [ "$#" -gt 1 ]; then
-            # A stop requested from the panel belongs to one systemd invocation.
-            active || exit 1
-            id=$(systemctl --user show -P InvocationID "$unit") || exit 1
-            [ -n "$id" ] && [ "$id" = "$2" ] || exit 1
-            exec systemctl --user stop --no-block "$unit"
+            exec "$(dirname "$0")/screenrecord-stop.py" "$2"
         fi
         stop; exit $? ;;
     --start-only) shift; if active; then exit 0; fi ;;
@@ -80,7 +76,7 @@ fi
 
 notify-send -a Screencast "Recording" "Press the capture key again to stop"
 if systemd-run --user --quiet --wait --collect --unit="$unit" --service-type=exec \
-    --property=PartOf=graphical-session.target --property=KillSignal=SIGINT -- "$@" && [ -s "$out" ]; then
+    --property=PartOf=graphical-session.target --property=KillSignal=SIGINT --property=TimeoutStopSec=90s -- "$@" && [ -s "$out" ]; then
     (
         action=$(oninix-notify wait --timeout 120 -a Screencast -A default="Open folder" -A play=Play -- "Recording saved" "${out##*/}")
         case "$action" in

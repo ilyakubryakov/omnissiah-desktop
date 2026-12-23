@@ -94,7 +94,8 @@ def shelf():
         yield item['name'], detail, key, None
 
 
-def open_shelf(value, action=None):
+def open_shelf(value, action=None, *, resolve=None):
+    resolve = resolve or shutil.which
     # Recheck the latest tags and expiry, including transitions between live
     # and history. Never use a path supplied by the UI.
     item = next((row for key, row in _shelf_items() if key == value), None)
@@ -107,12 +108,12 @@ def open_shelf(value, action=None):
         if (not path.is_absolute() or path.suffix.casefold() in UNSAFE or secret_name(path)
                 or sensitive(str(path)) or is_remote_path(path) or path.is_symlink() or not path.is_file()):
             raise ValueError()
-        opener = shutil.which('xdg-open')
+        opener = resolve('xdg-open')
         if not opener:
             raise FileNotFoundError('xdg-open')
         _launch([opener, str(path)])
         return
-    shelf_bin = shutil.which('oninix-shelf')
+    shelf_bin = resolve('oninix-shelf')
     if not shelf_bin:
         raise FileNotFoundError('oninix-shelf')
     command = 'readd' if value.startswith(HISTORY) else 'copy'

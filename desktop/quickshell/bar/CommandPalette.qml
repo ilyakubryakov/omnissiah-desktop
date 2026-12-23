@@ -14,6 +14,13 @@ import "LaunchpadLogic.js" as Apps
 ColumnLayout {
     id: root
     signal dismiss()
+    property bool closing: false
+    function finish() {
+        if (closing) return
+        closing = true
+        // The host destroys the loader on dismissal. Let input handlers unwind.
+        Qt.callLater(() => root.dismiss())
+    }
     signal navigate(string page, string target)
     signal meeting(string jobId)
     property string scope: "all"
@@ -37,8 +44,11 @@ ColumnLayout {
     readonly property var shortcuts: Logic.shortcuts(selection, capabilities)
     readonly property bool showEngines: !subview && (scope === "agents" || scope === "projects"
         || (scope === "all" && rows.some(row => ["agents", "projects"].includes(row.kind))))
+    onShowEnginesChanged: if (!showEngines) engineMenu = false
     function enterScope(source) {
-        if (executing) return
+        if (executing || closing) return
+        engineMenu = false
+        opening = null
         subview = null
         searchText = ""
         selectSource(source)
@@ -46,7 +56,7 @@ ColumnLayout {
     function back() {
         if (executing) return
         if (engineMenu) { engineMenu = false; input.forceActiveFocus(); return }
-        if (!subview) { dismiss(); return }
+        if (!subview) { finish(); return }
         selectedKey = opening?.key || ""
         subview = null
         opening = null
@@ -223,7 +233,7 @@ ColumnLayout {
             pending = false
             if (executing) { watchdog.restart(); return }
         } else if (executing) {
-            if (reply?.done === true && reply.serial === serial) { Qt.callLater(() => root.dismiss()); return }
+            if (reply?.done === true && reply.serial === serial) { finish(); return }
             executing = false
             if (reply?.serial === serial && (reply.confirm || Array.isArray(reply.options))) {
                 watchdog.stop()
@@ -251,7 +261,7 @@ ColumnLayout {
         if (!debounce.running) send()
     }
     function choose(row, fresh = false, action) {
-        if (!row || executing) return
+        if (!row || executing || closing) return
         if (subview) {
             if (row.kind === "pickAction") {
                 const target = opening
@@ -275,7 +285,7 @@ ColumnLayout {
         else if (row.tool === "shelf") DesktopData.shelfToggleRequested()
         else if (row.tool === "meetings") meeting("")
         else if (row.tool === "settings") navigate("controls", "")
-        dismiss()
+        finish()
     }
 
     onQueryChanged: if (ready) search()
@@ -380,7 +390,7 @@ ColumnLayout {
                 subtle: true
                 glyph: "\u{F0156}"
                 Accessible.name: "Close Command Palette"
-                onClicked: root.dismiss()
+                onClicked: root.finish()
             }
         }
         placeholderText: root.subview ? "" : root.scope === "agents" ? "Search agents and sessions" :
@@ -409,7 +419,7 @@ ColumnLayout {
             const ctrl = mods & Qt.ControlModifier
             const digit = event.key >= Qt.Key_0 && event.key <= Qt.Key_9 ? event.key - Qt.Key_0 : -1
             if (event.key === Qt.Key_Escape) { root.back() }
-            else if (root.engineMenu && (event.key === Qt.Key_Up || event.key === Qt.Key_Down))
+            else if (!root.executing && root.engineMenu && (event.key === Qt.Key_Up || event.key === Qt.Key_Down))
                 root.engineChoice = Logic.step(root.engineChoice, event.key === Qt.Key_Up ? -1 : 1, Logic.engines.length)
             else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab)
                 root.changeScope(root.scopeIndex + (event.key === Qt.Key_Backtab || event.modifiers & Qt.ShiftModifier ? -1 : 1))
@@ -434,7 +444,7 @@ ColumnLayout {
                 if (event.isAutoRepeat) { event.accepted = true; return }
                 if (item) root.shortcut(item[0])
                 else if (root.agentMode && digit <= 4) root.selectEngine(digit)
-                else if (root.projectMode && !digit) root.engineMenu = !root.engineMenu
+                else if (!root.executing && root.projectMode && !digit) root.engineMenu = !root.engineMenu
                 else return
             } else if (event.key === Qt.Key_F5 && !root.subview && !root.executing) {
                 root.refreshRequested = true

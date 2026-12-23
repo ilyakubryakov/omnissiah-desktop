@@ -369,6 +369,34 @@ class LayerDbusLinkTest(unittest.TestCase):
             subprocess.run(['bash', '-c', prelude + functions + 'unlink_dbus_services'], check=True)
             self.assertEqual(list(dbus.iterdir()), [])
 
+    def test_layer_unit_links_roundtrip_including_dangling_caldash(self):
+        install = (ROOT / 'oninix-install').read_text()
+        link = install[install.index('for file in "$session_units"/*; do'):install.index('if ! layer_session_active; then')]
+        unlink = install[install.index('    for unit in "$unit_dir"/*; do'):install.index('    unlink_dbus_services\n')]
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            session = home / 'layer/user'
+            units = home / 'config/systemd/user'
+            session.mkdir(parents=True)
+            units.mkdir(parents=True)
+            settings = home / 'config/settings'
+            settings.write_text('custom')
+            (units / 'unrelated.service').symlink_to(settings)
+            (units / 'oninix-other.service').write_text('custom')
+            env = dict(os.environ, HOME=tmp, unit_dir=str(units), session_units=str(session))
+            names = ('oninix-panel.service', 'caldash.service', 'caldash.timer')
+            for _ in range(2):
+                for name in names:
+                    (session / name).touch()
+                subprocess.run(['bash', '-euc', link], env=env, check=True)
+                self.assertTrue(all((units / name).is_symlink() for name in names))
+                (session / 'caldash.service').unlink()
+                subprocess.run(['bash', '-euc', unlink], env=env, check=True)
+                self.assertFalse(any((units / name).is_symlink() for name in names))
+                self.assertEqual((units / 'unrelated.service').read_text(), 'custom')
+                self.assertEqual((units / 'oninix-other.service').read_text(), 'custom')
+                self.assertEqual(settings.read_text(), 'custom')
+
     def test_install_and_compositor_wire_session_scoped_registration(self):
         install = (ROOT / 'oninix-install').read_text()
         self.assertNotIn('link_dbus_services\n', install.replace('unlink_dbus_services\n', ''))

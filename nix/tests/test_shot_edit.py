@@ -1,6 +1,9 @@
 import os
 from pathlib import Path
 import stat
+import runpy
+import signal
+from unittest.mock import patch
 import subprocess
 import tempfile
 import time
@@ -278,7 +281,12 @@ esac
             self._make_stub(root, 'omasnap', 'echo "snap $*" >> "$HOME/events"')
             self._make_stub(root, 'slurp', 'echo picker >> "$HOME/events"; exit 1')
             env = dict(HOME=tmp, PATH=f"{root}:{os.environ['PATH']}", CURRENT_ID='a' * 32)
-            recorder = SHOT_SCRIPT.with_name('screenrecord.sh')
+            recorder = root / 'screenrecord.sh'
+            recorder.write_text(SHOT_SCRIPT.with_name('screenrecord.sh').read_text())
+            self._make_stub(root, 'screenrecord-stop.py', """
+[ "$1" = "$CURRENT_ID" ] || exit 1
+echo scoped >> "$HOME/events"
+""")
             for mode in ('region', 'screen', 'video'):
                 subprocess.run(['sh', SHOT_SCRIPT, '--start-only', mode], env=env, check=True)
             for stale in ('b' * 32, ''):
@@ -287,10 +295,48 @@ esac
             events = root / 'events'
             self.assertEqual(events.read_text().splitlines(), ['snap ', 'snap --capture-fullscreen'])
             subprocess.run(['sh', recorder, 'stop', env['CURRENT_ID']], env=env, check=True)
-            self.assertEqual(events.read_text().splitlines()[-1], 'stop')
+            self.assertEqual(events.read_text().splitlines()[-1], 'scoped')
             # The normal capture key remains a toggle.
             subprocess.run(['sh', SHOT_SCRIPT, 'region'], env=env, check=True)
-            self.assertEqual(events.read_text().splitlines().count('stop'), 2)
+            self.assertEqual(events.read_text().splitlines().count('stop'), 1)
+
+    def test_scoped_stop_pins_pid_and_rechecks_after_invocation_change(self):
+        stop = runpy.run_path(str(SHOT_SCRIPT.with_name('screenrecord-stop.py')))['stop']
+        token = 'a' * 32
+
+        def state(invocation, pid=234):
+            return subprocess.CompletedProcess([], 0, f'ActiveState=active\nMainPID={pid}\nInvocationID={invocation}\n')
+
+        for latest, success in ((state('b' * 32), False), (state(token, 345), False), (state(token), True)):
+            with patch('subprocess.run', side_effect=[state(token), latest]) as run, \
+                    patch('os.pidfd_open', return_value=45) as pin, patch('os.close') as close, \
+                    patch('select.poll') as poll, patch('signal.pidfd_send_signal') as send:
+                poll.return_value.poll.return_value = [(45, 1)]
+                self.assertEqual(stop(token), success)
+                pin.assert_called_once_with(234)
+                close.assert_called_once_with(45)
+                self.assertTrue(all(call.args[0][2] == 'show' for call in run.call_args_list))
+                if success:
+                    send.assert_called_once_with(45, signal.SIGINT)
+                else:
+                    send.assert_not_called()
+        for latest, exited in ((state(token), True), (state(token), False), (state('b' * 32), False)):
+            with patch('subprocess.run', side_effect=[state(token), state(token), latest]), \
+                    patch('os.pidfd_open', return_value=45), patch('os.close'), \
+                    patch('select.poll') as poll, patch('signal.pidfd_send_signal') as send:
+                poll.return_value.poll.side_effect = [[], [(45, 1)] if exited else []]
+                self.assertEqual(stop(token), exited)
+                self.assertEqual(poll.return_value.poll.call_args_list[0].args, (90_000,))
+                delivered = [call.args for call in send.call_args_list]
+                self.assertEqual(delivered[0], (45, signal.SIGINT))
+                if latest.stdout == state(token).stdout:
+                    self.assertEqual(delivered[1:], [(45, signal.SIGKILL)])
+                else:
+                    self.assertEqual(delivered[1:], [])
+        with patch('subprocess.run', return_value=state('b' * 32)), patch('os.pidfd_open') as pin:
+            self.assertFalse(stop(token))
+            self.assertFalse(stop(''))
+            pin.assert_not_called()
 
     def test_shot_sh_copies_immediately_and_calls_preview_ipc(self):
         with tempfile.TemporaryDirectory() as tmp:
