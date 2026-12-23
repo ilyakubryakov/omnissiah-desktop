@@ -142,7 +142,12 @@ Singleton {
         else { loading = true; call({op:"read", id:id}) }
     }
     function reloadNote() {
-        if (note.id) { loading = true; call({op:"reload", id:note.id}) }
+        if (!note.id || loading || saving) return
+        // Flush the latest conflict draft before attempting a destructive reload.
+        // A missing original must leave all local edits recoverable.
+        if (dirty && conflict) save(false)
+        loading = true
+        call({op:"reload", id:note.id})
     }
     function calculate() {
         calcError = ""
@@ -161,6 +166,7 @@ Singleton {
         }
         if (writing) saving = false
         if (["read", "reload", "vault"].includes(request.op)) loading = false
+        if (request.op === "reload" && dirty && request.generation !== generation) autosave.restart()
         if (request.op === "delete") deleting = false
         if (!response.ok) {
             if (request.op === "calculate") { calcError = response.message; result = ""; return }

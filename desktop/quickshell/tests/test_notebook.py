@@ -186,6 +186,12 @@ class NotebookDeleteTest(unittest.TestCase):
             notebook.handle(request)
         self.assertFalse(notebook.draft_saved(request))
 
+    def test_reload_flushes_pending_conflict_edits_before_loading(self):
+        data = (Path(__file__).resolve().parents[1] / 'bar/NotebookData.qml').read_text()
+        reload = data.split('function reloadNote() {')[1].split('\n    }')[0]
+        self.assertLess(reload.index('if (dirty && conflict) save(false)'), reload.index('loading = true'))
+        self.assertIn('if (request.op === "reload" && dirty && request.generation !== generation) autosave.restart()', data)
+
     def test_reload_missing_keeps_draft(self):
         note = notebook.handle(dict(op='new', title='A', body='Initial'))
         notebook.note_path(note['id']).unlink()
