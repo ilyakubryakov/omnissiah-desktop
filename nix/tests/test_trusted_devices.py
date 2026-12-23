@@ -1,5 +1,7 @@
 """Paired desktop and approval protocol. No real network, sessions or authentication."""
+from contextlib import nullcontext
 import importlib.util
+import signal
 import json
 import os
 from pathlib import Path
@@ -7,7 +9,7 @@ import socket
 import tempfile
 import threading
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 SOURCE = Path(__file__).resolve().parents[1] / 'pkgs/trusted-devices'
 
@@ -30,6 +32,11 @@ class Devices(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(c, 'runtime', return_value=self.home))
+        self.enterContext(patch.object(a, 'BOOT', self.home/'system'))
+        (self.home/'system-1-link').symlink_to(self.home)
+        (self.home/'system-2-link').symlink_to(self.home)
+        a.BOOT.symlink_to('system-1-link')
+        self.enterContext(patch.object(a, 'PROFILE', self.home))
         self.enterContext(patch.object(c, 'MANIFEST', self.home/'policy'))
         devices = {key: {'dns': key + '.example.test', 'nodeId': 'node-' + key, 'user': 'demo'}
                    for key in ('alpha', 'beta', 'gamma')}
@@ -44,6 +51,158 @@ class Devices(unittest.TestCase):
         c.POLICY['local'] = key
         return [json.dumps(dict(BackendState='Running', Self=self.nodes[key], Peer=others)),
                 json.dumps([dict(dev='tailscale0', prefsrc=self.nodes[key]['TailscaleIPs'][0])])]
+
+
+    def test_fragmented_reply_deadline_and_disconnect(self):
+        for parts, times, expected in [([b'O', b'K'], [1, 2, 3], b'OK'),
+                                       ([b'O', b'K'], [1, 2, 4], b''),
+                                       ([b'O', b''], [1, 2], b''),
+                                       ([b'O', TimeoutError()], [1, 2], b'')]:
+            channel = Mock()
+            channel.recv.side_effect = parts
+            with patch.object(c, 'now', side_effect=times):
+                self.assertEqual(a.receive(c, channel, 2, 4), expected)
+            self.assertEqual([x.args[0] for x in channel.settimeout.call_args_list], [3, 2])
+
+    def test_boot_generation_changes_before_ok_even_with_same_store_path(self):
+        server, sender, channel = Mock(), Mock(), MagicMock()
+        sender.poll.return_value = None
+        server.accept.return_value = (channel, None)
+        channel.recv.return_value = a.packet('beta', ARGV)
+
+        def replace_generation(_):
+            a.BOOT.unlink()
+            a.BOOT.symlink_to('system-2-link')
+            return b'H'
+
+        sender.stdout.read.side_effect = replace_generation
+        with patch.object(a.select, 'select', return_value=([sender.stdout], [], [])):
+            result = a.handoff(c, server, sender, 'beta', ARGV, a.profiles(), c.now()+3)
+        self.assertEqual(result, a.DENIED)
+        channel.sendall.assert_not_called()
+
+    def test_selection_changed_during_registration_never_launches_command(self):
+        current = a.profiles()
+        a.BOOT.unlink()
+        a.BOOT.symlink_to('system-2-link')
+        parent, channel = socket.socketpair()
+        with parent, channel, patch.object(a.sp, 'Popen') as launch:
+            launch.return_value.poll.return_value = None
+            self.assertEqual(a.authenticate(c, ARGV, channel, current), a.DENIED)
+            launch.assert_called_once()
+            launch.return_value.terminate.assert_called_once()
+
+    def test_offer_lost_after_h_requests_cancel_and_still_receives_status(self):
+        server, sender, channel = Mock(), Mock(), MagicMock()
+        server.accept.return_value = (channel, None)
+        sender.poll.side_effect = [None, None, None, 255]
+        sender.stdout.read.return_value = b'H'
+        channel.recv.side_effect = [a.packet('beta', ARGV), bytes([42])]
+        with patch.object(a.select, 'select', side_effect=[([sender.stdout], [], []), ([], [], []),
+                                                           ([channel], [], [])]):
+            self.assertEqual(a.handoff(c, server, sender, 'beta', ARGV, a.profiles(), c.now()+3), 42)
+        channel.shutdown.assert_called_once_with(socket.SHUT_WR)
+        channel.sendall.assert_called_once_with(b'OK')
+
+    def test_independent_sender_cancels_stale_prompt_and_waits_for_status(self):
+        server, sender, channel = Mock(), Mock(), MagicMock()
+        server.accept.return_value = (channel, None)
+        sender.poll.return_value = None
+        sender.stdout.read.return_value = b'H'
+        channel.recv.side_effect = [a.packet('beta', ARGV), bytes([a.DENIED])]
+
+        def advance(_):
+            a.BOOT.unlink()
+            a.BOOT.symlink_to('system-2-link')
+
+        channel.sendall.side_effect = advance
+        with patch.object(a.select, 'select', side_effect=[([sender.stdout], [], []), ([], [], []),
+                                                           ([channel], [], [])]):
+            self.assertEqual(a.handoff(c, server, sender, 'beta', ARGV, a.profiles(), c.now()+3), a.DENIED)
+        self.assertEqual([x.args[0] for x in sender.stdin.write.call_args_list], [b'H', b'X'])
+        channel.shutdown.assert_called_once_with(socket.SHUT_WR)
+        channel.sendall.assert_called_once_with(b'OK')
+
+    def test_target_transition_and_conflicting_selection(self):
+        original = a.profiles()
+        target = Path(ARGV[3])
+        with patch.object(a, 'profiles', return_value=(original[0], Path('new-link'), target)):
+            self.assertFalse(a.selection_conflicts(original, ARGV))
+        with patch.object(a, 'profiles', return_value=(target, Path('new-link'), target)):
+            self.assertFalse(a.selection_conflicts(original, ARGV))
+            self.assertTrue(a.selection_conflicts(original, [a.REBUILD, 'boot', *ARGV[2:]]))
+        with patch.object(a, 'profiles', side_effect=FileNotFoundError):
+            self.assertTrue(a.selection_conflicts(original, ARGV))
+
+    def test_terminal_cancel_after_h_closes_pty(self):
+        with patch.object(c, 'locked', return_value=False), patch.object(a.sp, 'Popen') as launch, \
+                patch.object(a.select, 'select', return_value=([0], [], [])), \
+                patch.object(a.os, 'read', side_effect=[b'H', b'X']), patch.object(a.os, 'write') as write:
+            launch.return_value.poll.return_value = None
+            self.assertEqual(a.terminal(c, ['kitty']), a.DENIED)
+            write.assert_called_once_with(1, b'H')
+            launch.return_value.terminate.assert_called_once()
+
+    def test_new_confirmation_blocked_while_previous_command_still_waiting(self):
+        channel = Mock()
+        channel.recv.return_value = b'OK'
+        with patch.object(c, 'authorize'), patch.object(c, 'route', return_value=('alpha', '', '')), \
+                patch.object(a, 'validate'), patch.object(a.os, 'isatty', return_value=True), \
+                patch.object(a.socket, 'socket', return_value=nullcontext(channel)), \
+                patch.object(a, 'authenticate') as auth, patch.object(a.time, 'sleep'), \
+                (self.home/'paired-activation.lock').open('a') as lock:
+            a.fcntl.flock(lock, a.fcntl.LOCK_EX | a.fcntl.LOCK_NB)
+            self.assertEqual(a.confirm(c, 'beta', NAME, ARGV), a.DENIED)
+            auth.assert_not_called()
+            channel.sendall.assert_called_with(bytes([a.DENIED]))
+
+    def test_interrupted_terminal_returns_status_and_never_kills_command(self):
+        for sig, status in [(signal.SIGHUP, 0), (signal.SIGINT, 126), (signal.SIGTERM, 4)]:
+            channel, agent, command = Mock(), Mock(), Mock()
+            channel.recv.side_effect = [b'O', b'K']
+            agent.poll.return_value = None
+            command.wait.return_value = status
+            previous = signal.getsignal(sig)
+
+            def interrupt():
+                signal.getsignal(sig)(sig, None)
+                return None
+
+            def ready(inputs, *_):
+                return (inputs[:1] if len(inputs) == 2 else [], [], [])
+
+            command.poll.side_effect = interrupt
+            with patch.object(c, 'authorize'), patch.object(c, 'route', return_value=('alpha', '', '')), \
+                    patch.object(a, 'validate'), patch.object(a.os, 'isatty', return_value=True), \
+                    patch.object(a.socket, 'socket', return_value=nullcontext(channel)), \
+                    patch.object(a.select, 'select', side_effect=ready), \
+                    patch.object(a.sp, 'Popen', side_effect=[agent, command]) as launch:
+                self.assertEqual(a.confirm(c, 'beta', NAME, ARGV), status)
+            self.assertEqual(signal.getsignal(sig), previous)
+            self.assertTrue(launch.call_args.kwargs['start_new_session'])
+            agent.terminate.assert_called_once()
+            command.terminate.assert_not_called()
+            command.kill.assert_not_called()
+            command.wait.assert_called_once()
+            channel.sendall.assert_called_with(bytes([status]))
+
+    def test_sigterm_during_send_closes_sender_and_removes_socket(self):
+        sender = Mock()
+        sender.poll.return_value = None
+        previous = signal.getsignal(signal.SIGTERM)
+
+        def interrupt(*_):
+            self.assertEqual(len(list(self.home.glob('approve-*/reply'))), 1)
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+
+        with patch.object(a, 'validate'), patch.object(c, 'paired_ssh', return_value=('alpha', ['ssh'])), \
+                patch.object(a, 'handoff', side_effect=interrupt), patch.object(a.sp, 'Popen', return_value=sender):
+            self.assertEqual(a.main(c, ['send', 'beta', *ARGV]), a.DENIED)
+        self.assertEqual(signal.getsignal(signal.SIGTERM), previous)
+        self.assertFalse(list(self.home.glob('approve-*')))
+        sender.terminate.assert_called_once()
+        sender.stdin.close.assert_called_once()
+        sender.stdout.close.assert_called_once()
 
     def test_bidirectional_and_third_device(self):
         for here, there in [('alpha', 'beta'), ('beta', 'alpha'), ('gamma', 'alpha')]:
@@ -165,7 +324,7 @@ class Devices(unittest.TestCase):
                     review.sendall(b'H')
                     codes = []
                     thread = threading.Thread(target=lambda: codes.append(
-                        a.handoff(c, server, sender, peer, callback, self.home.resolve(), c.now()+2)))
+                        a.handoff(c, server, sender, peer, callback, a.profiles(), c.now()+2)))
                     thread.start()
                     args = ['confirm', 'beta', Path(directory).name, *ARGV]
                     self.assertEqual(a.main(c, args), status)

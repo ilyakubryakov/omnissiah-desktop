@@ -1,10 +1,13 @@
 """One reviewed activation over paired SSH. Only Polkit receives terminal input."""
+from contextlib import contextmanager, suppress
+import fcntl
 import json
 import os
 from pathlib import Path
 import re
 import secrets
 import select
+import signal
 import socket
 import subprocess as sp
 import sys
@@ -15,6 +18,7 @@ REBUILD = '/run/current-system/sw/bin/nixos-rebuild'
 PKEXEC = '/run/wrappers/bin/pkexec'
 TTY_AGENT = '/run/current-system/sw/bin/pkttyagent'
 PROFILE = Path('/run/current-system')
+BOOT = Path('/nix/var/nix/profiles/system')
 LIMIT = 120
 DENIED = 126
 
@@ -37,6 +41,67 @@ def validate(origin, argv, local=False):
             raise ValueError
 
 
+def profiles():
+    # Keep the generation link as well as its target. A boot selection can
+    # change independently of the running system, even to the same closure.
+    return PROFILE.resolve(strict=True), BOOT.readlink(), BOOT.resolve(strict=True)
+
+
+def unchanged(expected):
+    active, generation, boot = profiles()
+    if (active, generation, boot) == expected:
+        return True
+    print(f'System selection changed. Active: {active}. Next boot: {generation} ({boot}). Review again.',
+          file=sys.stderr)
+    return False
+
+
+def selection_conflicts(profile, argv):
+    # A running activation can advance both links to its own reviewed target.
+    # Any unrelated change also closes the prompt via the independent sender,
+    # even if the SSH callback is suspended. This is not a system-wide lock
+    # against an external administrator racing Polkit.
+    try:
+        current = profiles()
+    except OSError:
+        return True
+    if current == profile:
+        return False
+    if len(argv) != 4:
+        return True
+    active, generation, boot = current
+    target = Path(argv[3])
+    return ((active != profile[0] and (argv[1] != 'switch' or active != target))
+            or ((generation, boot) != profile[1:] and boot != target))
+
+
+def receive(c, channel, size, deadline):
+    frame = bytearray()
+    while len(frame) < size:
+        left = deadline - c.now()
+        if left <= 0:
+            return b''
+        channel.settimeout(left)
+        try:
+            part = channel.recv(size - len(frame))
+        except TimeoutError:
+            return b''
+        if not part:
+            return b''
+        frame.extend(part)
+    return bytes(frame) if c.now() < deadline else b''
+
+
+@contextmanager
+def interrupts(handler):
+    previous = {sig: signal.signal(sig, handler) for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)}
+    try:
+        yield
+    finally:
+        for sig, old in previous.items():
+            signal.signal(sig, old)
+
+
 def packet(peer, argv):
     return json.dumps([peer, argv], separators=(',', ':')).encode() + b'\n'
 
@@ -51,11 +116,10 @@ def handoff(c, listener, sender, peer, argv, profile, deadline):
             continue
         listener.close()
         with channel:
-            channel.settimeout(4)
             expected = packet(peer, argv)
-            if (channel.recv(len(expected), socket.MSG_WAITALL) != expected
+            if (receive(c, channel, len(expected), min(deadline, c.now() + 4)) != expected
                     or c.now() >= deadline or sender.poll() is not None
-                    or PROFILE.resolve(strict=True) != profile):
+                    or not unchanged(profile)):
                 return DENIED
             # Transfer disconnect handling to the callback before Polkit can
             # start. Never let a late EOF kill an already running activation.
@@ -63,17 +127,36 @@ def handoff(c, listener, sender, peer, argv, profile, deadline):
             sender.stdin.flush()
             if (not select.select([sender.stdout], [], [], 2)[0] or sender.stdout.read(1) != b'H'
                     or c.now() >= deadline or sender.poll() is not None
-                    or PROFILE.resolve(strict=True) != profile):
+                    or not unchanged(profile)):
                 return DENIED
             c.require_current()
             channel.sendall(b'OK')
             # The final status travels locally. If the SSH terminal goes away
             # the NixOS activation unit may already have started independently.
-            channel.settimeout(900)
+            result = b''
+            until = c.now() + 900
+            disconnected = False
             try:
-                result = channel.recv(1)
-            except OSError:
-                result = b''
+                while c.now() < until:
+                    if select.select([channel], [], [], .25)[0]:
+                        result = channel.recv(1)
+                        break
+                    if disconnected:
+                        continue
+                    lost = sender.poll() is not None
+                    if lost or selection_conflicts(profile, argv):
+                        if not lost:
+                            with suppress(OSError):
+                                sender.stdin.write(b'X')
+                                sender.stdin.flush()
+                            with suppress(OSError):
+                                unchanged(profile)
+                        # Dismiss a pending prompt, but retain the read side
+                        # for an activation that may already be underway.
+                        channel.shutdown(socket.SHUT_WR)
+                        disconnected = True
+            except (OSError, KeyboardInterrupt):
+                pass
             if not result:
                 print('Activation status unknown. Check the target before retrying.', file=sys.stderr)
                 return 125
@@ -84,7 +167,7 @@ def handoff(c, listener, sender, peer, argv, profile, deadline):
 def send(c, peer, argv):
     origin, ssh = c.paired_ssh(peer)
     validate(origin, argv, local=True)
-    profile = PROFILE.resolve(strict=True)
+    profile = profiles()
     with tempfile.TemporaryDirectory(prefix='approve-' + secrets.token_hex(16) + '-', dir=c.runtime()) as directory, \
             socket.socket(socket.AF_UNIX) as listener:
         listener.bind(str(Path(directory)/'reply'))
@@ -166,16 +249,24 @@ def terminal(c, cmd):
     try:
         deadline = c.now() + 900
         handed_off = False
+        watching = True
         while proc.poll() is None:
             if c.now() >= deadline or c.locked():
                 return DENIED
-            if handed_off:
+            if not watching:
                 time.sleep(.5)
             elif select.select([0], [], [], .25)[0]:
-                if os.read(0, 1) != b'H':
+                message = os.read(0, 1)
+                if handed_off and not message:
+                    # The callback owns disconnect handling after H. Let a
+                    # completed terminal show its final status after EOF.
+                    watching = False
+                elif not handed_off and message == b'H':
+                    os.write(1, b'H')
+                    handed_off = True
+                else:
+                    # X from the independent profile monitor closes the PTY.
                     return DENIED
-                os.write(1, b'H')
-                handed_off = True
         return proc.returncode
     finally:
         c.terminate(proc)
@@ -228,11 +319,15 @@ def review(c, origin):
         return terminal(c, cmd)
 
 
-def authenticate(c, argv, channel):
+def authenticate(c, argv, channel, profile=None, cancelled=lambda: False):
     # Register as the unprivileged parent that pkexec checks. Polkit 128's
     # built-in agent can lose the session with a socket-activated PAM helper.
     # Both processes have the same parent. Only the text agent gets the TTY
     # as stdin. The pipe carries no data and closes on agent registration.
+    if cancelled():
+        return DENIED
+    if profile is None:
+        profile = profiles()
     read_fd, ready_fd = os.pipe()
     with os.fdopen(read_fd, 'rb') as ready:
         try:
@@ -244,17 +339,31 @@ def authenticate(c, argv, channel):
                     or agent.poll() is not None or select.select([channel], [], [], 0)[0]):
                 return DENIED
             c.require_current()
-            command = sp.Popen([PKEXEC, '--disable-internal-agent', *argv], stdin=sp.DEVNULL)
-            # If the requester disappears, dismiss only the text agent. The
-            # command may already be running with authentication completed.
-            while command.poll() is None and not select.select([channel], [], [], .25)[0]:
-                try:
+            if cancelled() or not unchanged(profile):
+                return DENIED
+            # The text agent alone owns the terminal. A hangup or Ctrl+C
+            # cannot interrupt an activation after successful authentication.
+            command = sp.Popen([PKEXEC, '--disable-internal-agent', *argv], start_new_session=True,
+                               stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+            try:
+                while command.poll() is None and not cancelled():
+                    if select.select([channel], [], [], .25)[0]:
+                        break
                     c.require_current()
-                except (OSError, c.Refused):
-                    break
+                    # The command itself can advance the generation. Dismiss
+                    # pending authentication, then trust its actual exit code.
+                    if profiles() != profile:
+                        break
+            except (OSError, KeyboardInterrupt, c.Refused):
+                pass
         finally:
-            c.terminate(agent)
-        return command.wait()
+            with suppress(ProcessLookupError):
+                c.terminate(agent)
+        code = command.wait()
+        if code != 0 and not cancelled():
+            with suppress(OSError):
+                unchanged(profile)
+        return code
 
 
 def confirm(c, peer, name, argv):
@@ -264,22 +373,44 @@ def confirm(c, peer, name, argv):
     validate(origin, argv, local=True)
     if not os.isatty(0) or not os.isatty(1):
         return DENIED
-    with socket.socket(socket.AF_UNIX) as channel:
+    cancelled = False
+
+    def stop(*_):
+        nonlocal cancelled
+        cancelled = True
+
+    with interrupts(stop), socket.socket(socket.AF_UNIX) as channel:
+        profile = profiles()
         channel.settimeout(4)
         channel.connect(str(c.runtime()/name/'reply'))
         channel.sendall(packet(peer, argv))
-        if channel.recv(2) != b'OK':
+        if receive(c, channel, 2, c.now() + 4) != b'OK':
             return DENIED
-        print('Administrator request on ' + origin, ' '.join(argv), sep='\n', flush=True)
-        code = authenticate(c, argv, channel)
+        code = DENIED
+        try:
+            # Keep paired activations serialized through command.wait() even
+            # when the original requester and its review lock disappear.
+            with (c.runtime()/'paired-activation.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if cancelled or not unchanged(profile):
+                    raise c.Refused('Approval cancelled.')
+                print('Administrator request on ' + origin, ' '.join(argv), sep='\n', flush=True)
+                code = authenticate(c, argv, channel, profile, lambda: cancelled)
+        except (KeyboardInterrupt, OSError, sp.SubprocessError, c.Refused):
+            # Registration may fail after OK. Return a definite denial when
+            # no command started instead of leaving the requester guessing.
+            pass
         if code < 0:
             code = 125
         try:
             channel.sendall(bytes([code]))
         except OSError:
-            print('The requester disconnected. Check the target before retrying.', file=sys.stderr)
-        print('Completed.' if code == 0 else f'Command exited with status {code}.', flush=True)
-        time.sleep(2)
+            with suppress(OSError):
+                print('The requester disconnected. Check the target before retrying.', file=sys.stderr)
+        if not cancelled:
+            with suppress(OSError):
+                print('Completed.' if code == 0 else f'Command exited with status {code}.', flush=True)
+                time.sleep(2)
         return code
 
 
@@ -290,14 +421,15 @@ def main(c, args):
             raise ValueError
         if op == 'send':
             with c.exclusive():
-                return send(c, peer, rest)
+                with interrupts(signal.default_int_handler):
+                    return send(c, peer, rest)
         if op == 'offer' and not rest:
             offer(c, peer)
         if op == 'review' and not rest:
             return review(c, peer)
         if op == 'confirm' and rest:
             return confirm(c, peer, rest[0], rest[1:])
-    except (OSError, KeyError, ValueError, TypeError, sp.SubprocessError, c.Refused):
+    except (KeyboardInterrupt, OSError, KeyError, ValueError, TypeError, sp.SubprocessError, c.Refused):
         pass
     print('Remote approval unavailable. Check the paired devices and prebuilt system.', file=sys.stderr)
     return DENIED
