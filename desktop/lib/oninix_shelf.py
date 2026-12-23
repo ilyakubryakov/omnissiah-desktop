@@ -1613,22 +1613,26 @@ def listing():
                 return shelf.view()
     return view
 
-def history():
-    def _exists_fast(candidate):
-        if not candidate:
-            return False
-        if is_remote_path(candidate):
-            return True
-        return Path(candidate).is_file()
+def history_path(entry):
+    """Select a reusable source without probing remote filesystems."""
+    saved = entry.get('saved_to')
+    candidates = [entry.get('path')]
+    if isinstance(saved, list):
+        candidates.extend(reversed(saved))
+    for candidate in candidates:
+        if isinstance(candidate, str) and Path(candidate).is_absolute() and '\0' not in candidate:
+            if is_remote_path(candidate) or Path(candidate).is_file():
+                return candidate
+    return None
 
+def history():
     with Shelf() as shelf:
         live = {i['id'] for i in shelf.data['items']}
         rows = []
         for entry in shelf.history:
             row = dict(entry)
             row['live'] = entry['id'] in live
-            path = entry.get('path') or next((p for p in reversed(entry.get('saved_to') or []) if _exists_fast(p)), None)
-            row['path'] = path if _exists_fast(path) else None
+            row['path'] = history_path(entry)
             if row['path'] and entry.get('kind') == 'image':
                 row['thumb'] = '' if (entry.get('oversized') or is_remote_path(row['path'])) else row['path']
             else:
@@ -1656,63 +1660,6 @@ def search(text):
     past = [h for h in history()['history'] if not h['live'] and needle in ' '.join(
         str(h.get(k) or '') for k in ('name', 'origin', 'device', 'kind', 'collection')).casefold()]
     return {'items': items, 'history': past}
-
-ROW_MARK = '⁣'
-ROFI_PROMPT = '\U000F1296  Shelf'
-ICONS = {'image': 'image-x-generic', 'text': 'text-x-generic', 'file': 'text-x-generic'}
-
-def rofi(argv):
-    from html import escape
-
-    retv = int(os.environ.get('ROFI_RETV', '0'))
-    info = os.environ.get('ROFI_INFO', '')
-    if retv in (1, 10) and info:
-        kind, _, key = info.partition(':')
-        try:
-            if kind == 'live' and retv == 1:
-                copy([key])
-            elif kind == 'live':
-                row = next((i for i in listing()['items'] if i['id'] == key), None)
-                if row:
-                    subprocess.Popen([tool('xdg-open'), row['path']], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL, start_new_session=True)
-            elif kind == 'hist':
-                readd(key)
-        except ShelfError as error:
-            notify('Shelf', str(error))
-        return 0
-    print(f'\0prompt\x1f{ROFI_PROMPT}')
-    print('\0message\x1fEnter: copy (history: put back on the shelf)  ·  Shift+Enter: open')
-    print('\0no-custom\x1ftrue')
-    print('\0use-hot-keys\x1ftrue')
-    print('\0markup-rows\x1ftrue')
-    view = listing()
-    stacks = {s['id']: s['name'] for s in view['stacks']}
-
-    def clean(text):
-        return str(text).replace('\0', ' ').replace('\x1f', ' ').replace('\n', ' ')
-
-    def header(title, count):
-        return (f'<span size="small" weight="bold" letter_spacing="1024" alpha="72%">'
-                f'{escape(title.upper())}</span>  <span size="small" alpha="45%">· {count}</span>')
-
-    live_items = view['items']
-    earlier = [entry for entry in history()['history'] if not entry['live'] and entry['path']]
-    for row in live_items:
-        extra = [x for x in (stacks.get(row['stack']), 'pinned' if row['pinned'] else None,
-                             row['device']) if x]
-        detail = f'   <span alpha="55%">{escape(clean(" · ".join(extra)))}</span>' if extra else ''
-        display = f"  <b>{escape(clean(row['name']))}</b>{detail}"
-        icon = (row['thumb'] or ICONS['image']) if row['kind'] == 'image' else ICONS[row['kind']]
-        flag = '\x1factive\x1ftrue' if row['pinned'] else ''
-        print(f"{ROW_MARK}{clean(row['name'])}\0display\x1f{display}\x1finfo\x1flive:{row['id']}\x1ficon\x1f{icon}{flag}")
-    if earlier and live_items:
-        print(f"{header('\U000F0954  Earlier', len(earlier))}\0nonselectable\x1ftrue")
-    for entry in earlier:
-        display = f"  {escape(clean(entry['name']))}   <span alpha=\"50%\">· earlier</span>"
-        icon = entry['thumb'] or ICONS.get(entry.get('kind'), 'text-x-generic')
-        print(f"{ROW_MARK}{clean(entry['name'])}\0display\x1f{display}\x1finfo\x1fhist:{entry['id']}\x1ficon\x1f{icon}")
-    return 0
 
 USAGE = 'Usage: oninix-shelf COMMAND ... (see oninix-shelf --help)'
 ACTIONS_WITH_NOTICE = {'add', 'add-text', 'copy', 'copy-path', 'pin', 'unpin', 'stack', 'zip', 'optimize',
@@ -1856,10 +1803,8 @@ def dispatch(argv, stdin=None):
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] in (['-h'], ['--help']):
-        print('Usage: oninix-shelf list|add|add-text|clip|copy|copy-path|handed|pin|collect|unpin|stack|unstack|zip|optimize|preview|downloads-watch|agents|send-agent|ocr|edit|clip-edit|pdf|convert|cutout|read-text|phones|to-phone|link-devices|to-link|save|history|search|readd|remove|rofi')
+        print('Usage: oninix-shelf list|add|add-text|clip|copy|copy-path|handed|pin|collect|unpin|stack|unstack|zip|optimize|preview|downloads-watch|agents|send-agent|ocr|edit|clip-edit|pdf|convert|cutout|read-text|phones|to-phone|link-devices|to-link|save|history|search|readd|remove')
         return 0
-    if argv[:1] == ['rofi']:
-        return rofi(argv[1:])
     quiet = '--quiet' in argv
     try:
         result = dispatch(argv)

@@ -1,5 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
 import QtCore as Core
 import Quickshell
 import "../shared" as Shared
@@ -11,14 +13,9 @@ Item {
     signal choose(string category)
     property var order: Logic.orderedIds("")
     Component.onCompleted: order = Logic.orderedIds(String(prefs.value("ids", "")))
-    readonly property int gap: Shared.DesktopStyle.gapHair
-    readonly property int buttonHeight: Shared.DesktopStyle.controlHeight
-    readonly property int iconSize: Shared.DesktopStyle.iconSmall
-    readonly property var boxes: Logic.tabRects(order.map(id =>
-        Math.ceil(metrics.advanceWidth(Logic.scopes.find(s => s[0] === id)[1]))
-        + Math.ceil(iconSize * 1.2) + 3 * Shared.DesktopStyle.space1),
-        Math.max(1, width), buttonHeight, gap)
-    implicitHeight: boxes[boxes.length - 1].y + buttonHeight
+    property bool narrow: false
+    implicitWidth: Shared.DesktopStyle.px(narrow ? 46 : 164)
+    readonly property real step: Math.min(Math.max(Shared.DesktopStyle.rowHeight, Shared.DesktopStyle.controlHeight), height / order.length)
     property int dragging: -1
     property int destination: -1
 
@@ -26,16 +23,10 @@ Item {
         id: prefs
         location: "file://" + (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/oninix-command-order.ini"
     }
-    FontMetrics {
-        id: metrics
-        font.family: Colors.textFont
-        font.pixelSize: Shared.DesktopStyle.textLabel
-        font.weight: Font.Medium
-    }
 
     function targetAt(x, y) {
-        if (x < 0 || y < 0 || x > width || y > height) return -1
-        return boxes.findIndex(b => x <= b.x + b.width + gap / 2 && y >= b.y - gap / 2 && y <= b.y + buttonHeight + gap / 2)
+        if (x < 0 || y < 0 || x >= width || y >= step * order.length) return -1
+        return Math.floor(y / step)
     }
     function finish(commit) {
         const next = Logic.moveId(order, dragging, destination)
@@ -53,20 +44,26 @@ Item {
             id: tab
             required property var modelData
             readonly property int position: root.order.indexOf(modelData[0])
-            readonly property var box: root.boxes[position]
+            readonly property string digit: Logic.scopeNumber(position)
+            readonly property color ink: chosen ? Colors.onText :
+                moving || pointer.containsMouse ? Colors.foreground : Colors.muted
             readonly property bool chosen: root.selected === modelData[0]
             readonly property bool moving: root.dragging === position
-            x: box.x; y: box.y
-            width: box.width; height: root.buttonHeight
+            y: Math.round(position * root.step)
+            width: root.width
+            height: Math.round((position + 1) * root.step) - y
             z: moving ? 1 : 0
             objectName: "category-" + modelData[0]
             Accessible.role: Accessible.PageTab
             Accessible.name: modelData[1]
             Accessible.selected: chosen
-            Accessible.description: "Drag to reorder"
+            Accessible.description: (digit ? "Ctrl+" + digit + " · " : "") + "Drag to reorder"
+            ToolTip.visible: pointer.containsMouse && root.dragging < 0
+            ToolTip.delay: root.narrow ? 250 : 700
+            ToolTip.text: modelData[1] + " · " + Accessible.description
             Accessible.onPressAction: root.choose(modelData[0])
             Rectangle {
-                width: parent.width; height: parent.height
+                width: parent.width; height: parent.height - Shared.DesktopStyle.gapHair
                 x: tab.moving ? pointer.mouseX - pointer.start.x : 0
                 y: tab.moving ? pointer.mouseY - pointer.start.y : 0
                 radius: Shared.DesktopStyle.radiusControl
@@ -74,31 +71,48 @@ Item {
                     pointer.containsMouse ? Colors.stateHover : "transparent"
                 border.width: tab.moving ? Shared.DesktopStyle.stroke : 0
                 border.color: Colors.accent
-                Row {
-                    anchors.centerIn: parent
-                    spacing: Shared.DesktopStyle.space1
+                Rectangle {
+                    visible: tab.chosen
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Shared.DesktopStyle.focusWidth
+                    height: parent.height * 0.56
+                    radius: width / 2
+                    color: Colors.accent
+                }
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: Shared.DesktopStyle.space3
+                    anchors.rightMargin: Shared.DesktopStyle.space3
+                    spacing: Shared.DesktopStyle.space3
                     UiIcon {
-                        anchors.verticalCenter: parent.verticalCenter
-                        size: root.iconSize
+                        Layout.alignment: Qt.AlignCenter
                         text: tab.modelData[2]
-                        color: tab.chosen || tab.moving ? Colors.accent : Colors.muted
+                        color: tab.ink
                     }
                     UiLabel {
-                        anchors.verticalCenter: parent.verticalCenter
-                        font: metrics.font
+                        Layout.fillWidth: true
+                        visible: !root.narrow
                         text: tab.modelData[1]
                         color: tab.chosen ? Colors.onText : Colors.foreground
+                        font.weight: tab.chosen ? Font.DemiBold : Font.Normal
+                        font.pixelSize: Shared.DesktopStyle.textLabel
                         wrapMode: Text.NoWrap
+                        elide: Text.ElideRight
+                    }
+                    UiLabel {
+                        visible: !root.narrow && !!tab.digit
+                        text: tab.digit
+                        color: tab.ink
+                        font.pixelSize: Shared.DesktopStyle.textSmall
                     }
                 }
             }
             Rectangle {
                 visible: tab.position === root.destination && !tab.moving
-                x: root.destination < root.dragging ? 0 : parent.width - width
-                anchors.verticalCenter: parent.verticalCenter
-                width: Shared.DesktopStyle.focusWidth
-                height: parent.height - Shared.DesktopStyle.space2
-                radius: width / 2
+                y: root.destination < root.dragging ? 0 : parent.height - height
+                width: parent.width
+                height: Shared.DesktopStyle.focusWidth
+                radius: height / 2
                 color: Colors.accent
             }
             MouseArea {

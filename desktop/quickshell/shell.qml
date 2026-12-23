@@ -6,6 +6,7 @@ import Quickshell.Io
 import Quickshell.Hyprland
 import "shared" as Shared
 import "bar"
+import "bar/CommandLogic.js" as CommandLogic
 
 ShellRoot {
     id: shell
@@ -106,23 +107,54 @@ ShellRoot {
     ToolOverlay {
         id: commands
         Connections { target: SessionLock; function onLockedChanged() { if (SessionLock.locked) commands.close() } }
-        title: "Command palette"
+        title: "Command Palette"
+        showHeading: !!ticket
+        property string ticket: ""
+        onOpenedChanged: if (!opened) ticket = ""
         cardWidth: Shared.DesktopStyle.px(960)
         cardHeight: Shared.DesktopStyle.px(690)
         Loader {
             id: commandLoader
             Layout.fillWidth: true
             Layout.preferredHeight: commands.viewportHeight
-            active: commands.opened
+            active: commands.opened && !commands.ticket
+            visible: active
             sourceComponent: CommandPalette {
                 onDismiss: commands.close()
                 onNavigate: (page, target) => desktop.show(page, target)
                 onMeeting: jobId => { calendar.opened = false; notebook.openMeeting(jobId) }
             }
         }
+        Loader {
+            Layout.fillWidth: true
+            Layout.preferredHeight: commands.viewportHeight
+            active: commands.opened && !!commands.ticket
+            visible: active
+            sourceComponent: CommandPicker {
+                ticket: commands.ticket
+                onDismiss: commands.close()
+            }
+        }
     }
     IpcHandler {
         target: "commands"
+        function show(scope: string): bool {
+            if (!CommandLogic.scopes.some(s => s[0] === scope)) return false
+            if (SessionLock.locked || Shared.StationMode.gaming || commands.ticket || commandLoader.item?.executing) return true
+            commands.open()
+            if (!commands.opened || !commandLoader.item) return false
+            calendar.opened = false
+            commandLoader.item.enterScope(scope)
+            return true
+        }
+        function pick(ticket: string): bool {
+            if (SessionLock.locked || Shared.StationMode.gaming || commands.opened || !/^command-[a-z0-9_]{8}$/.test(ticket)) return false
+            commands.ticket = ticket
+            commands.open()
+            if (!commands.opened) { commands.ticket = ""; return false }
+            calendar.opened = false
+            return true
+        }
         function toggle(): bool {
             if (SessionLock.locked || Shared.StationMode.gaming) return true
             if (commands.opened) { commands.close(); return true }

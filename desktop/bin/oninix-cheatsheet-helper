@@ -77,7 +77,8 @@ HYPR_APP_LABELS = {'Slack', 'Telegram', 'Thunderbird', 'Obsidian'}
 HYPR_LABELS = {
     'retype the last word in the other layout': ('Launch & tools', 'Retype last word in the other layout', 'layout раскладка punto ghbdtn Перенабрать последнее слово в другой раскладке Запуск'),
     'terminal': ('Launch & tools', 'Open terminal', 'kitty shell консоль Терминал Запуск'),
-    'launcher: apps, AI agents, projects, documents': ('Launch & tools', 'Search apps, agents, projects and documents', 'launcher rofi лаунчер Поиск приложений, проектов и файлов Запуск'),
+    'launcher: apps, AI agents, projects, documents': ('Launch & tools', 'Command palette: apps, agents, projects and files', 'launcher command palette лаунчер палитра команд Поиск приложений, проектов и файлов Запуск'),
+    'command palette': ('Launch & tools', 'Command palette', 'command palette launcher палитра команд лаунчер Запуск'),
     'launchpad: apps in folders': ('Launch & tools', 'Open Launchpad', 'launchpad меню Лаунчпад с папками приложений Запуск'),
     'files': ('Launch & tools', 'Open Folio', 'files file manager Folio'),
     'notebook: notes, calculator and timers': ('Launch & tools', 'Notes, calculator and timers', 'notes obsidian заметки напоминания Блокнот, калькулятор и таймеры Запуск'),
@@ -268,7 +269,7 @@ ICONS = {
 def home_section(sections):
     hypr = next((s['rows'] for s in sections if s['name'] == 'Hyprland'), [])
     if hypr:
-        actions = ['launcher: apps, projects, files', 'launchpad: apps in folders',
+        actions = ['launcher: apps, AI agents, projects, documents', 'command palette', 'launchpad: apps in folders',
                    'terminal', 'control center', 'notebook: notes, calculator and timers',
                    'clipboard with previews', 'switch between all application windows',
                    'minimize window to the panel', 'show desktop / bring windows back',

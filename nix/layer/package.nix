@@ -179,7 +179,7 @@ in
 buildEnv {
   name = "oninix-layer";
   paths = [ share terminal integration ] ++ apps.packages ++ (with pkgs; [
-    quickshell fuzzel rofi imagemagick wl-clipboard cliphist grim slurp swappy wf-recorder
+    quickshell fuzzel tmux xdg-utils imagemagick wl-clipboard cliphist grim slurp swappy wf-recorder
     hyprpicker (tesseract.override { enableLanguages = [ "eng" "rus" ]; }) zbar
     brightnessctl playerctl pavucontrol hyprsunset satty papirus-icon-theme cava libcanberra sound-theme-freedesktop
     libnotify glib jq bubblewrap gum nvd pciutils whisper-cpp ffmpeg-headless btop

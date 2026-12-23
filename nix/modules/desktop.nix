@@ -339,6 +339,7 @@ lib.mkIf cfg.enable {
     quickshell
     hyprsunset
     kitty
+    xdg-utils
     fuzzel
     imagemagick
     wl-clipboard
@@ -365,11 +366,6 @@ lib.mkIf cfg.enable {
     kdePackages.kconfig
     papirus-icon-theme
     retrosmartIcons
-    (symlinkJoin {
-      name = "rofi-without-menu-entries";
-      paths = [ rofi ];
-      postBuild = "rm -r $out/share/applications";
-    })
     libnotify
     glib
     gsettings-desktop-schemas

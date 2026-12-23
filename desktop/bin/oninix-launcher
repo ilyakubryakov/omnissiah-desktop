@@ -1,300 +1,638 @@
 #!/usr/bin/env python3
+"""OniNix launcher: unified Command Palette, projects, live agent sessions and actions."""
 
+from itertools import chain
+import json
 import os
-import re
-from html import escape
 from pathlib import Path
-import shlex
+import re
+import shutil
 import subprocess
 import sys
+import time
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
-from oninix_agent_config import default_agent
-from oninix_agents import INSTRUCTION_FILES, default_launch_flags
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+import oninix_agent_config
+import oninix_agent_tmux as agent_tmux
+from oninix_agents import (
+    AGENTS,
+    AGENT_NAMES,
+    INSTRUCTION_FILES,
+    agy_conversations,
+    default_launch_flags,
+    peer_agents,
+)
 
 PROJECTS = Path(os.environ.get("ONINIX_PROJECTS") or Path.home() / "Projects").expanduser().resolve()
 EXCLUDED = {".git", "node_modules", ".venv", ".terraform", "__pycache__", "target", "build", "dist", ".next", ".cache"}
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "oninix-launcher"
+SELF = str(Path(__file__).resolve())
+TASK_WORKTREE_RE = re.compile(r"-task-[0-9a-f]{8,}$")
+CONVERSATION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$")
+
+SCOPES = {
+    "actions": "actions",
+    "agents": "agents",
+    "apps": "apps",
+    "files": "files",
+    "meetings": "meetings",
+    "notes": "notes",
+    "projects": "projects",
+    "search": "files",
+    "settings": "settings",
+    "shelf": "shelf",
+    "windows": "windows",
+}
+
+
+def is_task_worktree(name: str) -> bool:
+    return bool(TASK_WORKTREE_RE.search(name))
+
+
+def safe_text(text: str) -> bool:
+    return not any(ord(character) < 32 or ord(character) == 127 for character in text)
+
+
+def clean_label(text: str, limit: int | None = 60) -> str:
+    return re.sub(r"[\x00-\x1f\x7f]", " ", text)[:limit]
+
+
+def age(timestamp: int) -> str:
+    seconds = max(0, int(time.time()) - timestamp)
+    if seconds < 3600:
+        return f"{seconds // 60} min ago"
+    if seconds < 86400:
+        return f"{seconds // 3600} h ago"
+    return f"{seconds // 86400} d ago"
+
+
+def resolve_executable(tool: str) -> str | None:
+    # The panel can have a narrower PATH than an interactive shell.
+    extra = [str(Path.home() / ".nix-profile/bin"), str(Path.home() / ".local/bin")]
+    user = os.environ.get("USER")
+    if user:
+        extra.append(f"/etc/profiles/per-user/{user}/bin")
+    return shutil.which(tool) or shutil.which(tool, path=os.pathsep.join(extra))
+
+
+def fleet_launcher() -> str | None:
+    return resolve_executable("agent") if resolve_executable("fleet-search") else None
+
+
+def default_agent() -> str | None:
+    # Auto and Resume must follow the same Fleetwright preference.
+    fleet = fleet_launcher()
+    if fleet:
+        try:
+            result = subprocess.run([fleet, "--which"], stdin=subprocess.DEVNULL, capture_output=True,
+                                    text=True, timeout=2, errors="replace")
+            chosen = result.stdout.strip()
+            if result.returncode == 0 and chosen in AGENTS:
+                return chosen
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    chosen = oninix_agent_config.default_agent()
+    if chosen and resolve_executable(chosen):
+        return chosen
+    return next((name for name in AGENTS if resolve_executable(name)), None)
+
+
+def capabilities() -> dict:
+    agents = [tool for tool in AGENTS if resolve_executable(tool)]
+    return {
+        "terminal": bool(resolve_executable("kitty")),
+        "code": bool(resolve_executable("code")),
+        "emacs": bool(resolve_executable("emacsclient") or resolve_executable("emacs")),
+        "folder": bool(resolve_executable("folio") or resolve_executable("xdg-open")),
+        "agents": agents,
+        "hasAgent": bool(agents),
+    }
+
+
+def warm_cache() -> None:
+    subprocess.Popen([sys.executable, SELF, "refresh"],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+
 
 def refresh_cache() -> None:
-    import contextlib
     import fcntl
+    import tempfile
 
-    CACHE.mkdir(parents=True, exist_ok=True)
+    CACHE.mkdir(parents=True, mode=0o700, exist_ok=True)
     with (CACHE / "refresh.lock").open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        for mode, generate in [("projects", list_projects), ("files", list_files)]:
-            temporary = CACHE / f"{mode}.tmp"
-            with temporary.open("w") as stream, contextlib.redirect_stdout(stream):
-                generate()
-            temporary.replace(CACHE / mode)
+        stream = tempfile.NamedTemporaryFile(mode="w", dir=CACHE, delete=False)
+        temporary = Path(stream.name)
+        try:
+            with stream:
+                json.dump(list_projects(), stream, separators=(",", ":"))
+            temporary.replace(CACHE / "projects.json")
+            # Discard obsolete legacy text cache files after a successful refresh.
+            for legacy in ("projects", "files", "applications"):
+                (CACHE / legacy).unlink(missing_ok=True)
+        finally:
+            temporary.unlink(missing_ok=True)
 
-def emit_entry(path: Path, icon: str) -> None:
-    relative = str(path.relative_to(PROJECTS))
-    if any(character in str(path) for character in "\n\r\x00\x1f"):
-        return
-    print(f"{relative}\0icon\x1f{icon}\x1finfo\x1f{path}")
 
-def project_dirs(path):
+def has_agent(path: Path) -> bool:
+    return any((path / name).is_file() for name in INSTRUCTION_FILES)
+
+
+def project_dirs(path: Path) -> list[Path]:
+    from oninix_shelf import is_remote_path
+
+    if is_remote_path(path):
+        return []
     try:
-        return sorted((entry for entry in path.iterdir() if entry.name not in EXCLUDED
-                       and not entry.name.startswith(".") and not entry.is_symlink() and entry.is_dir()),
-                      key=lambda entry: (entry.name.casefold(), entry.name))
+        with os.scandir(path) as entries:
+            return sorted((Path(entry.path) for entry in entries if entry.name not in EXCLUDED
+                           and not entry.name.startswith(".") and safe_text(entry.name)
+                           and not is_task_worktree(entry.name) and not is_remote_path(entry.path)
+                           and entry.is_dir(follow_symlinks=False)),
+                          key=lambda entry: (entry.name.casefold(), entry.name))
     except OSError:
         return []
 
-def git_dir(path):
+
+def git_dir(path: Path, archive: bool = False) -> Path | None:
     marker = path / ".git"
     if marker.is_dir():
         return marker
-    try:
-        pointer = marker.read_text(errors="replace").strip()
-        if pointer.startswith("gitdir: "):
-            return path / pointer.removeprefix("gitdir: ")
-    except OSError:
-        pass
+    if marker.is_file():
+        try:
+            pointer = marker.read_text(errors="replace").strip()
+            if pointer.startswith("gitdir: "):
+                return path / pointer.removeprefix("gitdir: ")
+        except OSError:
+            pass
+        # A checked-out worktree can outlive its gitdir. Keep it as a project.
+        return marker
+    if archive and path.name.endswith(".git"):
+        return path
     return None
 
-def project_rows(path, depth=1):
-    git = git_dir(path)
-    marked = any((path / name).is_file() for name in INSTRUCTION_FILES)
-    children = project_dirs(path) if not git and depth < 5 and not (path / ".obsidian").is_dir() else []
-    if children and not marked:
-        return [row for child in children for row in project_rows(child, depth + 1)]
-    branch, dates = "", []
-    if git:
+
+def project_entry(path: Path, git: Path | None, agent: bool, real: bool) -> tuple:
+    branch = ""
+    times = []
+    if git is not None:
         try:
             head = (git / "HEAD").read_text(errors="replace").strip()
-            branch = head.removeprefix("ref: refs/heads/") if head.startswith("ref: refs/heads/") else (
-                head[:8] if re.fullmatch(r"[a-f\d]{40,64}", head) else "")
-            if any(c in branch for c in "\n\r\x00\x1f"):
+            branch = (head.removeprefix("ref: refs/heads/") if head.startswith("ref: refs/heads/")
+                      else f"detached {head[:8]}" if re.fullmatch(r"[a-f\d]{40,64}", head) else "")
+            if not safe_text(branch):
                 branch = ""
         except OSError:
             pass
-        for file in (git / "index", git / "logs/HEAD"):
+        for marker in (git / "logs/HEAD", git / "index"):
             try:
-                dates.append(file.stat().st_mtime)
+                times.append(marker.stat().st_mtime)
             except OSError:
                 pass
-    return [(path, branch, marked, max(dates, default=path.stat().st_mtime))]
-
-def list_projects():
-    for group in project_dirs(PROJECTS):
+    if not times:
         try:
-            rows = project_rows(group)
+            times.append(path.stat().st_mtime)
         except OSError:
-            continue
-        if len(rows) > 1:
-            print(f"<b>{escape(group.name)}</b>\0nonselectable\x1ftrue")
-        for path, branch, marked, _ in sorted(rows, key=lambda row: (-row[3], str(row[0]).casefold())):
-            if any(c in str(path) for c in "\n\r\x00\x1f"):
-                continue
-            label = escape(str(path.relative_to(PROJECTS)))
-            if branch:
-                label += "  ·  " + escape(branch)
-            icon = "utilities-terminal" if marked else "folder"
-            print(f"{label}\0icon\x1f{icon}\x1finfo\x1f{path}")
+            times.append(0)
+    return (path, agent, branch, max(times), real)
 
-def list_files() -> None:
-    if not PROJECTS.is_dir():
-        return
-    command = ["fd", "--type", "f", "--hidden", "--print0", "--base-directory", str(PROJECTS)]
-    for directory in sorted(EXCLUDED):
-        command.extend(["--exclude", directory])
-    result = subprocess.run(command, capture_output=True, check=True)
-    for name in sorted(result.stdout.split(b"\0")):
-        if name:
-            emit_entry(PROJECTS / os.fsdecode(name), "text-x-generic")
+
+def find_projects(path: Path, archive: bool = False, depth: int = 1) -> list[tuple]:
+    git = git_dir(path, archive)
+    is_agent = has_agent(path)
+    if git is not None or (path / ".obsidian").is_dir() or (depth == 2 and is_agent):
+        return [project_entry(path, git, is_agent, True)]
+    if depth >= 4:
+        return [project_entry(path, None, is_agent, False)]
+    nested = [entry for child in project_dirs(path) for entry in find_projects(child, archive, depth + 1)]
+    if depth == 1:
+        return nested or [project_entry(path, None, is_agent, False)]
+    if depth == 2 and not nested:
+        return [project_entry(path, None, is_agent, False)]
+    return nested
+
+
+def project_icon(path: Path, is_agent: bool) -> str:
+    if (path / ".obsidian").is_dir():
+        return "folder-obsidian,accessories-notes,folder"
+    return "folder-code,folder-development,folder" if is_agent else "folder"
+
+
+def _discover_projects() -> list[tuple]:
+    from oninix_shelf import is_remote_path
+
+    if is_remote_path(PROJECTS) or not PROJECTS.is_dir():
+        return []
+    groups = project_dirs(PROJECTS)
+    indexed = [(group, find_projects(group, group.name.casefold() == "archive", 1)) for group in groups]
+    recent = sorted((entry for group, entries in indexed if group.name.casefold() != "archive"
+                     for entry in entries if entry[4]), key=lambda entry: -entry[3])[:6]
+    ordered, seen = [], set()
+    for entry in chain(recent, *(entries for _, entries in indexed)):
+        if entry[0] in seen:
+            continue
+        seen.add(entry[0])
+        ordered.append(entry)
+    return ordered
+
+
+def list_projects() -> list[dict]:
+    from oninix_commands import allowed
+    from oninix_palette_sources import sensitive
+
+    rows = []
+    for path, is_agent, branch, worked, _ in _discover_projects():
+        if not allowed(path):
+            continue
+        relative = path.relative_to(PROJECTS)
+        group = relative.parts[0] if len(relative.parts) > 1 else ""
+        detail = " · ".join(filter(None, (group, str(relative), "AI" if is_agent else "", branch, age(int(worked)))))
+        if not sensitive(detail):
+            rows.append(dict(path=str(path), title=path.name, detail=detail, icon=project_icon(path, is_agent)))
+    return rows
+
+
+def agent_list() -> list[tuple[str, str, str]]:
+    """Discover local project directories suitable for agent sessions without private defaults."""
+    from oninix_commands import allowed
+
+    entries = [entry for entry in _discover_projects() if allowed(entry[0])]
+    # Surface projects with instruction files first, then recent repositories and folders.
+    entries.sort(key=lambda row: (not row[1], -row[3], str(row[0]).casefold()))
+    rows = []
+    for path, is_agent, branch, _, _ in entries:
+        relative = path.relative_to(PROJECTS).as_posix()
+        bits = ("Agent project" if is_agent else "Project", branch)
+        rows.append((path.name, relative, " · ".join(filter(None, bits))))
+    return rows
+
 
 def launch(command: list[str]) -> None:
-    if "HYPRLAND_INSTANCE_SIGNATURE" in os.environ:
+    if "HYPRLAND_INSTANCE_SIGNATURE" in os.environ and shutil.which("oninix-app"):
         command = ["oninix-app", *command]
     subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=True)
 
-def open_selection(action: int) -> None:
-    selected = os.environ.get("ROFI_INFO")
-    if not selected:
-        return
-    path = Path(selected).resolve()
-    if not path.is_relative_to(PROJECTS) or not path.exists():
-        return
-    directory = path if path.is_dir() else path.parent
-    kitty = "/usr/bin/kitty" if Path("/usr/bin/kitty").exists() else "kitty"
-    commands = {10: [kitty, "--detach", "--directory", str(directory)], 11: ["code", str(directory)]}
-    if action == 12:
-        agent = default_agent()
-        if agent:
-            launch([kitty, "--hold", "--directory", str(directory), agent, *default_launch_flags(agent)])
-        return
-    command = commands.get(action, ["xdg-open", str(path)])
-    launch(command)
 
-def workstation_actions() -> dict:
-    import shutil
+def agent_directory(relative: str) -> Path | None:
+    path = Path(relative)
+    if not path.parts or path.is_absolute() or ".." in path.parts or not safe_text(relative):
+        return None
+    from oninix_commands import allowed, inside
+    from oninix_shelf import is_remote_path
 
-    actions = {
-        "shortcuts": ("Keyboard shortcuts & desktop guide", "input-keyboard", ["oninix-shell", "ipc", "call", "cheat", "toggle"]),
-        "mixer": ("Audio: devices and application volumes", "audio-volume-high", ["pavucontrol"]),
-        "wallpaper": ("Appearance: themes and wallpapers", "preferences-desktop-wallpaper", ["oninix-shell", "ipc", "call", "desktop", "toggle", "appearance"]),
-        "nightlight": ("Night light: toggle", "weather-clear-night", ["oninix-theme-schedule", "--nightlight", "toggle"]),
-        "panel-restart": ("Restart desktop panels", "view-refresh", ["oninix-panel-restart"]),
-        "network": ("Network connections", "network-wired", ["kitty", "-e", "nmtui"]),
-    }
-    if shutil.which("oninix-notify"):
-        try:
-            modes = subprocess.run(["oninix-notify", "mode"], capture_output=True, text=True, timeout=2).stdout.splitlines()
-        except (OSError, subprocess.TimeoutExpired):
-            modes = []
-        state = "ON" if "do-not-disturb" in modes else "off"
-        actions.update({
-            "dnd": (f"Notifications: do not disturb [{state}] - toggle", "notifications-disabled", ["oninix-desktop", "dnd"]),
-            "notification-restore": ("Notifications: restore last", "preferences-system-notifications", ["oninix-notify", "restore"]),
-            "notification-dismiss": ("Notifications: dismiss visible", "edit-clear", ["oninix-notify", "dismiss", "--all"]),
-        })
-    if shutil.which("ollama"):
-        actions.update({
-            "ai-status": ("Ollama service status", "utilities-system-monitor", ["kitty", "--hold", "-e", "systemctl", "--no-pager", "status", "ollama.service"]),
-            "ai-start": ("Start Ollama", "media-playback-start", ["kitty", "--hold", "-e", "sudo", "systemctl", "start", "ollama.service"]),
-            "ai-stop": ("Stop Ollama (ends running jobs)", "media-playback-stop", ["kitty", "--hold", "-e", "sudo", "systemctl", "stop", "ollama.service"]),
-        })
-    if shutil.which("virt-manager"):
-        actions["vms"] = ("Virtual machines", "computer", ["virt-manager", "--connect", "qemu:///system"])
-    return {key: value for key, value in actions.items() if shutil.which(value[2][0])}
+    directory = PROJECTS / path
+    if (not allowed(directory) or is_remote_path(directory) or not inside(directory, PROJECTS)
+            or not directory.is_dir()):
+        return None
+    return directory
 
-def run_actions(action: int) -> None:
-    actions = workstation_actions()
-    if action == 1:
-        selected = actions.get(os.environ.get("ROFI_INFO", ""))
-        if selected:
-            launch(selected[2])
-        return
-    print("\0prompt\x1fActions")
-    print("\0message\x1fEnter: run   Tab / Shift+Tab: switch   Escape: cancel")
-    print("\0no-custom\x1ftrue")
-    for key, (label, icon, _) in actions.items():
-        print(f"{label}\0icon\x1f{icon}\x1finfo\x1f{key}")
 
-def run_mode(mode: str) -> None:
-    action = int(os.environ.get("ROFI_RETV", "0"))
-    if mode == "actions":
-        run_actions(action)
-        return
-    if action in {1, 10, 11} or (action == 12 and mode == "projects"):
-        open_selection(action)
-        return
-    print(f"\0prompt\x1f{mode.title()}")
-    print("\0message\x1fEnter: open   Alt+1 / Shift+Enter: terminal   Alt+2: VS Code   Alt+3: agent (Projects)   Tab / Shift+Tab: switch")
-    print("\0no-custom\x1ftrue")
-    print("\0use-hot-keys\x1ftrue")
-    if mode == "projects":
-        print("\0markup-rows\x1ftrue")
-    cached = CACHE / mode
-    if cached.exists():
-        sys.stdout.write(cached.read_text())
+def checked_project(path: Path) -> Path:
+    relative = path.relative_to(PROJECTS).as_posix()
+    if agent_directory(relative) != path:
+        raise ValueError("Project unavailable")
+    return path
+
+
+def agent_executable(tool: str) -> str:
+    executable = resolve_executable(tool)
+    if not executable:
+        raise FileNotFoundError(tool)
+    return executable
+
+
+def agent_window(directory: Path) -> list[str]:
+    kitty = resolve_executable("kitty")
+    if not kitty:
+        raise FileNotFoundError("kitty")
+    return [kitty, "--class", "oninix-agents", "--title", f"agent: {directory.name}",
+            "--directory", str(directory)]
+
+
+def agent_sessions(recover: bool = False) -> dict[str, list[agent_tmux.Session]]:
+    if not shutil.which("tmux"):
+        return {}
+    try:
+        result = agent_tmux.list_sessions(recover=recover)
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    return agent_tmux.parse_sessions(result.stdout) if result.returncode == 0 else {}
+
+
+def attach_session(directory: Path, entry: agent_tmux.Session) -> None:
+    launch([*agent_window(directory), SELF, "--attach", str(directory), entry.id, entry.name, entry.generation])
+
+
+def new_agent_session(directory: Path, tool: str, *args: str) -> None:
+    executable = agent_executable(tool)
+    flags = default_launch_flags(tool)
+    env_bin = resolve_executable("env") or "/usr/bin/env"
+    if shutil.which("tmux"):
+        launch([*agent_window(directory), env_bin, "-u", "TMUX", "-u", "TMUX_PANE",
+                SELF, "--tmux", tool, executable, *flags, *args])
     else:
-        (list_projects if mode == "projects" else list_files)()
+        launch([*agent_window(directory), "--hold", executable, *flags, *args])
 
-def cached_mode(mode: str, script: str) -> str:
-    headers = (f"\\0prompt\\37{mode.title()}\\n"
-               "\\0message\\37Enter: open   Alt+1 / Shift+Enter: terminal   Alt+2: VS Code   Alt+3: agent (Projects)   Tab / Shift+Tab: switch\\n"
-               "\\0no-custom\\37true\\n\\0use-hot-keys\\37true\\n")
-    if mode == "projects":
-        headers += "\\0markup-rows\\37true\\n"
-    reader = ('if [ "${ROFI_RETV:-0}" = 0 ] && [ -r "$1" ]; then '
-              f"printf {shlex.quote(headers)}; cat -- \"$1\"; "
-              'else exec "$2" "$3"; fi')
-    return mode.title() + ":" + shlex.join([
-        "sh", "-c", reader, "oninix-launcher-mode", str(CACHE / mode), script, mode])
 
-def desktop_cache_stale() -> bool:
-    dirs = [os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share"))]
-    dirs += os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")
-    stamp = []
-    for directory in dirs:
-        applications = Path(directory) / "applications"
-        if applications.is_dir():
-            stamp.append(f"{applications.resolve()} {applications.stat().st_mtime_ns}")
-    stamp = "\n".join(stamp) + "\n"
-    path = CACHE / "applications"
-    try:
-        if path.read_text() == stamp:
-            return False
-    except OSError:
-        pass
-    try:
-        CACHE.mkdir(parents=True, exist_ok=True)
-        path.write_text(stamp)
-    except OSError:
-        pass
-    return True
+def resume_in_directory(directory: Path, tool: str) -> None:
+    checked_project(directory)
+    if tool not in AGENT_NAMES:
+        raise ValueError("Unknown agent")
+    if tool == "agy":
+        # Global continuation requires an explicit choice in the shared picker.
+        raise ValueError("Choose an Antigravity conversation first")
+    picker = {"claude": "--resume", "codex": "resume"}.get(tool)
+    if picker is not None:
+        new_agent_session(directory, tool, picker)
+    elif tool:
+        agent_executable(tool)
+        if shutil.which("notify-send"):
+            launch(["notify-send", "--", "Resume conversation", f"No launcher picker for {AGENT_NAMES.get(tool, tool)}."])
 
-def main() -> None:
-    if sys.argv[1:] == ["--palette"]:
-        import oninix_commands
-        oninix_commands.serve(sys.modules[__name__])
+
+def resume_options(directory: Path) -> list[tuple[str, str, str]]:
+    checked_project(directory)
+    agent_executable("agy")
+    rows = []
+    for conv in agy_conversations(directory, limit=10):
+        if not CONVERSATION_ID_RE.fullmatch(conv["id"]) or conv["id"] == "continue":
+            continue
+        bits = ("running" if conv["status"] == "running" else "",
+                f"{conv['steps']} steps" if conv["steps"] else "",
+                age(conv["updated"]) if conv["updated"] else "")
+        rows.append((clean_label(conv["title"], limit=140), " · ".join(filter(None, bits)), conv["id"]))
+    rows.append(("Continue latest conversation (global)", "agy --continue", "continue"))
+    return rows
+
+
+def resume_agy(directory: Path, cid: str) -> None:
+    if cid not in {row[2] for row in resume_options(directory)}:
+        raise ValueError("Conversation unavailable")
+    if cid == "continue":
+        new_agent_session(directory, "agy", "--continue")
+    else:
+        new_agent_session(directory, "agy", "--conversation", cid)
+
+
+def open_agent_in(directory: Path, action: int, only_default: bool = False, *, engine=None) -> None:
+    if engine is not None and engine not in AGENT_NAMES:
+        raise ValueError("Unknown agent")
+    if action not in (1, 10, 11, 12, 15):
+        raise ValueError("Unknown agent action")
+    if action == 15:
+        code = resolve_executable("code")
+        if not code:
+            raise FileNotFoundError("code")
+        launch([code, str(directory)])
         return
-    if not sys.argv[1:] and os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+    # The Fleetwright launcher owns automatic project selection and session
+    # reuse. Explicit engines and literal tmux format characters stay local.
+    if engine is None and action in (1, 10) and "#" not in str(directory):
+        fleet = fleet_launcher()
+        if fleet and any(resolve_executable(tool) for tool in AGENTS):
+            launch([*agent_window(directory), "--hold", fleet, *(["--new"] if action == 10 else [])])
+            return
+    primary = engine or default_agent()
+    if engine is None and not primary:
+        raise FileNotFoundError("agent")
+    p1, p2 = peer_agents(primary) if primary else (None, None)
+    tool = engine or {11: p1, 12: p2}.get(action, primary)
+    if not tool:
+        raise FileNotFoundError("agent")
+    if action == 1:
+        live = agent_sessions(recover=True).get(os.path.realpath(directory), [])
+        live = [entry for entry in live if entry.tool in AGENT_NAMES]
+        if only_default or engine:
+            live = [entry for entry in live if entry.tool == tool]
+        # Prefer a detached session: an attached one is already on screen.
+        detached = [entry for entry in live if not entry.attached]
+        if detached or live:
+            attach_session(directory, (detached or live)[0])
+            return
+    new_agent_session(directory, tool)
+
+
+def open_project(path: Path, action: str, *, engine=None) -> None:
+    checked_project(path)
+    if engine is not None and (engine not in AGENT_NAMES or action not in ("agent", "new", "resume")):
+        raise ValueError("Invalid project engine")
+    if action in ("agent", "new"):
+        open_agent_in(path, 1 if action == "agent" else 10, only_default=True, engine=engine)
+    elif action == "resume":
+        chosen = engine or default_agent()
+        if not chosen:
+            raise FileNotFoundError("agent")
+        resume_in_directory(path, chosen)
+    elif action == "folder":
+        folio = resolve_executable("folio")
+        opener = folio or resolve_executable("xdg-open")
+        if not opener:
+            raise FileNotFoundError("folio")
+        launch([opener, "--", str(path)] if folio else [opener, str(path)])
+    elif action == "terminal":
+        kitty = resolve_executable("kitty")
+        if not kitty:
+            raise FileNotFoundError("kitty")
+        launch([kitty, "--detach", "--directory", str(path)])
+    elif action == "code":
+        code = resolve_executable("code")
+        if not code:
+            raise FileNotFoundError("code")
+        launch([code, str(path)])
+    elif action == "emacs":
+        emacsclient = resolve_executable("emacsclient")
+        emacs = resolve_executable("emacs")
+        if emacsclient:
+            launch([emacsclient, "-c", "-n", "-a", "", str(path)])
+        elif emacs:
+            launch([emacs, str(path)])
+        else:
+            raise FileNotFoundError("emacs")
+    else:
+        raise ValueError("Unknown project action")
+
+
+def live_agents() -> list[tuple[str, str, str, agent_tmux.Session]]:
+    """Expose session identity only to the palette worker. Never trust a client-supplied ID."""
+    sessions = agent_sessions()
+    if not sessions:
+        return []
+    root = PROJECTS.resolve()
+    rows = []
+    for real_path, entries in sessions.items():
+        path = Path(real_path)
+        if not path.is_relative_to(root) or path == root:
+            continue
+        relative = path.relative_to(root).as_posix()
+        if not agent_directory(relative):
+            continue
+        for entry in entries:
+            if entry.tool not in AGENT_NAMES:
+                continue
+            title = clean_label(entry.topic or entry.name, limit=140)
+            detail = " · ".join(filter(None, (
+                AGENT_NAMES.get(entry.tool, entry.tool), path.name,
+                "on screen" if entry.attached else "background", age(entry.activity),
+                "force-close pending" if entry.stop_pending else "", entry.name, relative)))
+            rows.append((title, detail, relative, entry))
+    rows.sort(key=lambda row: (row[3].activity, int(row[3].id[1:])), reverse=True)
+    return rows
+
+
+def run_session(relative: str, entry: agent_tmux.Session, action: str) -> None:
+    """The worker calls 'end' only after explicit confirmation for this exact session."""
+    directory = agent_directory(relative)
+    if directory is None:
+        raise ValueError("Project unavailable")
+    entries = agent_sessions(recover=True).get(os.path.realpath(directory), [])
+    current = agent_tmux.matching_session(entries, entry.id, entry.name)
+    if current is None or current.generation != entry.generation:
+        raise ValueError("Session changed")
+    if action == "attach":
+        attach_session(directory, current)
+    elif action == "end" and current.stop_pending == entry.stop_pending:
+        # --end-session repeats the check inside tmux before sending any keys.
+        launch([SELF, "--end-session", str(directory), current.id, current.name, current.generation,
+                "force" if current.stop_pending else "graceful"])
+    else:
+        raise ValueError("Invalid or stale session action")
+
+
+def _commands_available(command: list[str], extra_bins: tuple[str, ...] = ()) -> bool:
+    primary = command[0]
+    if "/" in primary:
+        if not os.access(primary, os.X_OK):
+            return False
+    elif not resolve_executable(primary):
+        return False
+    return all(bool(resolve_executable(name)) for name in extra_bins)
+
+
+def workstation_actions(*, probe: bool = True) -> dict:
+    share = Path(os.environ.get("ONINIX_SHARE") or Path(__file__).resolve().parents[1])
+    scripts = share / "hypr/scripts"
+    entries: dict[str, tuple[str, str, list[str], tuple[str, ...]]] = {
+        "control-station": ("Control Station: desktop, modes & services", "preferences-system",
+                            ["oninix-shell", "ipc", "call", "desktop", "toggle", "system"], ()),
+        "wallpaper": ("Appearance: themes and wallpapers", "preferences-desktop-wallpaper",
+                      ["oninix-shell", "ipc", "call", "desktop", "toggle", "appearance"], ()),
+        "launchpad": ("Launchpad: app grid and folders", "view-app-grid",
+                      ["oninix-shell", "ipc", "call", "launchpad", "toggle"], ()),
+        "displays": ("Displays: quick layout switcher", "video-display",
+                     ["oninix-shell", "ipc", "call", "displays", "toggle"], ()),
+        "shortcuts": ("Keyboard shortcuts: desktop guide", "input-keyboard",
+                      ["oninix-shell", "ipc", "call", "cheat", "toggle"], ()),
+        "nightlight": ("Night light: toggle blue-light filter", "weather-clear-night",
+                       ["oninix-theme-schedule", "--nightlight", "toggle"], ()),
+        "awake": ("Keep awake: toggle idle inhibition", "video-display",
+                  [str(scripts / "keep-awake.sh")], ()),
+        "doctor": ("OniNix Doctor: health & configuration checks", "utilities-system-monitor",
+                   ["kitty", "--hold", "-e", "oninix-doctor"], ("oninix-doctor",)),
+        "panel-restart": ("Desktop panel: restart Quickshell", "view-refresh",
+                          ["oninix-panel-restart"], ()),
+        "mixer": ("Audio: devices and application volumes", "audio-volume-high",
+                  ["pavucontrol"], ()),
+        "soundcheck": ("Studio soundcheck: audio & MIDI check", "audio-input-microphone",
+                       ["kitty", "--hold", "-e", "oninix-soundcheck"], ("oninix-soundcheck",)),
+        "tools": ("Tools: browse OniNix commands", "utilities-terminal",
+                  ["kitty", "--hold", "-e", "oninix-tools"], ("oninix-tools",)),
+        "network": ("Network: Wi-Fi & wired connections", "network-wired",
+                    ["kitty", "-e", "nmtui"], ("nmtui",)),
+        "frametimes": ("Game frame-time sessions: benchmarks", "utilities-system-monitor",
+                       ["kitty", "--hold", "-e", "oninix-frametimes", "list"], ("oninix-frametimes",)),
+        "spirit": ("Machine Spirit: ask the system to change itself", "applications-system",
+                   ["kitty", "--hold", "--class", "oninix-spirit", "--title", "Machine spirit", "oninix-spirit"],
+                   ("oninix-spirit",)),
+    }
+    if resolve_executable("oninix-notify"):
+        modes = []
+        if probe:
+            try:
+                import oninix_notify
+                modes = oninix_notify.modes()
+            except Exception:
+                modes = []
+        state = "ON" if "do-not-disturb" in modes else "off"
+        entries.update({
+            "dnd": (f"Notifications: do not disturb [{state}] - toggle", "notifications-disabled",
+                    ["oninix-desktop", "dnd"], ()),
+            "notification-restore": ("Notifications: restore last", "preferences-system-notifications",
+                                     ["oninix-notify", "restore"], ()),
+            "notification-dismiss": ("Notifications: dismiss visible", "edit-clear",
+                                     ["oninix-notify", "dismiss", "--all"], ()),
+        })
+    if resolve_executable("ollama") and resolve_executable("systemctl"):
+        entries.update({
+            "ai-status": ("Ollama service status", "utilities-system-monitor",
+                          ["kitty", "--hold", "-e", "systemctl", "--no-pager", "status", "ollama.service"], ()),
+            "ai-start": ("Start Ollama", "media-playback-start",
+                         ["kitty", "--hold", "-e", "systemctl", "--no-ask-password", "start", "ollama.service"], ()),
+            "ai-stop": ("Stop Ollama (ends running jobs)", "media-playback-stop",
+                        ["kitty", "--hold", "-e", "systemctl", "--no-ask-password", "stop", "ollama.service"], ()),
+        })
+    if resolve_executable("virt-manager"):
+        entries["vms"] = ("Virtual machines: libvirt / QEMU", "computer",
+                          ["virt-manager", "--connect", "qemu:///system"], ())
+    return {key: (label, icon, command) for key, (label, icon, command, extra) in entries.items()
+            if _commands_available(command, extra)}
+
+
+def run_action(key: str) -> None:
+    selected = workstation_actions(probe=False).get(key)
+    if not selected:
+        raise ValueError("Action unavailable")
+    launch(selected[2])
+
+
+def show_palette(scope: str | None) -> None:
+    args = ["show", scope] if scope else ["toggle"]
+    command = ["oninix-shell", "ipc", "call", "commands", *args]
+    try:
+        panel = subprocess.run(command, capture_output=True, timeout=2, check=False)
+        if panel.returncode == 0 and panel.stdout.strip() == b"true":
+            return
+    except (OSError, subprocess.SubprocessError):
+        pass
+    message = "Command Palette unavailable. Run oninix-panel-restart and try again."
+    if os.environ.get("WAYLAND_DISPLAY") and shutil.which("notify-send"):
         try:
-            panel = subprocess.run(["oninix-shell", "ipc", "call", "commands", "toggle"],
-                                   capture_output=True, timeout=2, check=False)
-            if not panel.returncode and panel.stdout.strip() == b"true":
-                return
+            subprocess.run(["notify-send", "--", "OniNix Launcher", message], capture_output=True, timeout=1)
         except (OSError, subprocess.SubprocessError):
             pass
-    show = {"--show-actions": "Actions", "--show-agents": "Agents", "--show-projects": "Projects",
-            "--show-search": "Files"}
-    selected = show.get(sys.argv[1]) if len(sys.argv) == 2 else None
-    if len(sys.argv) > 1 and not selected:
-        if sys.argv[1] == "refresh":
-            refresh_cache()
-            return
-        if sys.argv[1] == "agents":
-            if os.environ.get("ROFI_RETV", "0") == "1":
-                from oninix_commands import start_agent
-                directory = Path(os.environ.get("ROFI_INFO", "")).resolve()
-                if directory.is_relative_to(PROJECTS) and directory.is_dir():
-                    start_agent(sys.modules[__name__], directory)
-            else:
-                print("\0prompt\x1fAgents")
-                print("\0no-custom\x1ftrue")
-                print("\0markup-rows\x1ftrue")
-                list_projects()
-            return
-        if sys.argv[1] not in {"projects", "files", "actions"}:
-            raise SystemExit("Usage: oninix-launcher [refresh|projects|files|actions]")
-        run_mode(sys.argv[1])
-        return
-    script = str(Path(__file__).absolute())
-    share = Path(__file__).resolve().parents[1]
-    state = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state"))) / "theme"
-    icon_state = state / "icon-theme"
-    try:
-        colors = (state / "current/rofi-colors.rasi").read_text()
-    except FileNotFoundError:
-        colors = (share / "themes/omnissiah/out/rofi-colors.rasi").read_text()
-    try:
-        icon_theme = icon_state.read_text().strip() or "Papirus-Dark"
-    except OSError:
-        icon_theme = "Papirus-Dark"
-    reload = ["-drun-reload-desktop-cache"] if desktop_cache_stale() else []
-    command = ["rofi", "-no-config", "-drun-use-desktop-cache", *reload, "-show", selected or "drun", "-modes",
-               ",".join(["drun", cached_mode("projects", script), cached_mode("files", script),
-                         "Agents:" + shlex.join([script, "agents"]), "Actions:" + shlex.join([script, "actions"])]),
-               "-display-drun", "Apps", "-show-icons", "-icon-theme", icon_theme,
-               "-application-fallback-icon", "application-x-executable", "-matching", "fuzzy",
-               "-theme", str(share / "hypr/launcher.rasi"), "-theme-str", colors,
-               "-kb-accept-alt", "", "-kb-custom-1", "Alt+1,Shift+Return", "-kb-custom-2", "Alt+2", "-kb-custom-3", "Alt+3",
-               "-kb-row-tab", "", "-kb-element-next", "", "-kb-element-prev", "",
-               "-kb-mode-next", "Tab,Control+Tab",
-               "-kb-mode-previous", "ISO_Left_Tab,Control+ISO_Left_Tab"]
-    command.extend(["-run-command", "oninix-app {cmd}",
-                    "-run-shell-command", "oninix-app {terminal} -e {cmd}",
-                    "-terminal", "kitty"])
-    os.execvp(command[0], command)
+    raise SystemExit(message)
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    if args == ["--palette"]:
+        import oninix_commands
+        oninix_commands.serve(sys.modules[__name__])
+    elif len(args) == 5 and args[0] == "--attach":
+        raise SystemExit(agent_tmux.attach(*args[1:]))
+    elif len(args) == 6 and args[0] == "--end-session" and args[-1] in {"force", "graceful"}:
+        raise SystemExit(agent_tmux.end_session(*args[1:-1], force=args[-1] == "force"))
+    elif len(args) >= 3 and args[0] == "--tmux" and args[1] in AGENTS:
+        agent_tmux.run_in_tmux(args[1], args[2:])
+    elif args == ["refresh"]:
+        refresh_cache()
+    elif not args:
+        show_palette(None)
+    elif len(args) == 1 and args[0] in ("projects", "files", "agents", "actions"):
+        show_palette(SCOPES[args[0]])
+    elif len(args) == 1 and args[0].startswith("--show-") and args[0][7:] in SCOPES:
+        show_palette(SCOPES[args[0].removeprefix("--show-")])
+    else:
+        usage = "Usage: oninix-launcher [refresh|--show-{" + ",".join(SCOPES) + "}]"
+        if args in (["--help"], ["-h"]):
+            print(usage)
+        else:
+            raise SystemExit(usage)
+
 
 if __name__ == "__main__":
     main()

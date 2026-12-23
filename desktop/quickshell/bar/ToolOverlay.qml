@@ -9,6 +9,7 @@ PanelWindow {
     id: root
     readonly property real viewportHeight: flick.height
     property string title: ""
+    property bool showHeading: true
     property bool opened: false
     readonly property bool gaming: Shared.StationMode.gaming
     onGamingChanged: if (gaming) close()
@@ -58,6 +59,7 @@ PanelWindow {
             anchors { fill: parent; margins: Shared.DesktopStyle.space4 }
             spacing: Shared.DesktopStyle.space3
             RowLayout {
+                visible: root.showHeading
                 Layout.fillWidth: true
                 UiLabel { text: root.title; font.pixelSize: Shared.DesktopStyle.textHeadline; font.weight: Font.DemiBold; Layout.fillWidth: true }
                 UiButton { subtle: true; glyph: "󰅖"; Accessible.name: "Close " + root.title; onClicked: root.close() }

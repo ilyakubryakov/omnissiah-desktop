@@ -68,8 +68,6 @@ do
     end
 end
 
-hl.layer_rule({ match = { namespace = "^rofi$" }, no_anim = true })
-
 hl.window_rule({ match = { class = "^REAPER$", title = "^(FX: Track [0-9]+.*)$" }, float = true, no_anim = true })
 
 hl.window_rule({ match = { class = "^(unity-hub|unityhub)$" }, float = true, center = true })
