@@ -134,6 +134,19 @@ class Devices(unittest.TestCase):
         with patch.object(a, 'profiles', side_effect=FileNotFoundError):
             self.assertTrue(a.selection_conflicts(original, ARGV))
 
+    def test_reviewer_revocation_while_terminal_open_closes_pty(self):
+        def revoke(*_):
+            c.MANIFEST.write_text('{}')
+            return b'H'
+
+        with patch.object(c, 'read', return_value='false'), patch.object(a.sp, 'Popen') as launch, \
+                patch.object(a.select, 'select', return_value=([0], [], [])), \
+                patch.object(a.os, 'read', side_effect=revoke), patch.object(a.os, 'write'):
+            launch.return_value.poll.side_effect = [None, None, None, 0]
+            with self.assertRaises(c.Refused):
+                a.terminal(c, ['kitty'])
+            launch.return_value.terminate.assert_called_once()
+
     def test_terminal_cancel_after_h_closes_pty(self):
         with patch.object(c, 'locked', return_value=False), patch.object(a.sp, 'Popen') as launch, \
                 patch.object(a.select, 'select', return_value=([0], [], [])), \
