@@ -20,6 +20,27 @@
         "type": "github"
       }
     },
+    "forgebraid": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798055793,
+        "narHash": "sha256-8gbTSx4Hach7ckTe3Z11rb3Arbvm/56/F5LcmSjG5GY=",
+        "owner": "ilyakubryakov",
+        "repo": "forgebraid",
+        "rev": "00e4c908f6a901b51512de011f369a33b3474b53",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ilyakubryakov",
+        "repo": "forgebraid",
+        "rev": "00e4c908f6a901b51512de011f369a33b3474b53",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1797460341,
@@ -39,6 +60,7 @@
     "root": {
       "inputs": {
         "disko": "disko",
+        "forgebraid": "forgebraid",
         "nixpkgs": "nixpkgs"
       }
     }

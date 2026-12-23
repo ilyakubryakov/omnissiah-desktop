@@ -2,6 +2,7 @@
 let
   cfg = config.oninix;
   agents = cfg.agents;
+  forgebraid = cfg.forgebraid.package;
   fleetwright = pkgs.callPackage ../pkgs/fleetwright.nix { };
   tool = pkgs.callPackage ../pkgs/oninix-agents.nix {
     inherit fleetwright;
@@ -38,15 +39,20 @@ let
   };
 in
 {
+  options.oninix.forgebraid.package = lib.mkOption {
+    type = lib.types.package;
+    description = "ForgeBraid package for this host. The OniNix flake supplies the pinned release.";
+  };
+
   options.oninix.agents = {
     enable = lib.mkOption {
       type = lib.types.bool;
       default = cfg.features.ai;
       defaultText = lib.literalExpression "config.oninix.features.ai";
       description = ''
-        The Fleetwright agent harness: agent launcher, note search, usage ledger, review and budget tools,
-        two hourly user timers and a starter notes vault. It follows the AI set because that set installs
-        the agent CLIs. User units left by an earlier Fleetwright install.sh shadow the units of this
+        Set up the Fleetwright config, starter notes and hourly search and ledger timers.
+        The base OS includes ForgeBraid and Fleetwright even when this option is off.
+        User units left by an earlier Fleetwright install.sh shadow the units of this
         module; remove them with ./install.sh --uninstall.
       '';
     };
@@ -75,6 +81,7 @@ in
 
   config = lib.mkIf cfg.enable (lib.mkMerge [
     {
+      environment.systemPackages = [ forgebraid fleetwright ];
       environment.etc = lib.listToAttrs (map (file: {
         name = "oninix/agents/${baseNameOf file}";
         value = { source = lib.mkDefault "${instructions}/${file}"; mode = lib.mkDefault "0444"; };
@@ -95,7 +102,7 @@ in
     })
 
     (lib.mkIf agents.enable {
-      environment.systemPackages = [ fleetwright tool ];
+      environment.systemPackages = [ tool ];
       systemd.user.services = {
         oninix-agents-seed = {
           description = "Create the per-user agent files that are missing";

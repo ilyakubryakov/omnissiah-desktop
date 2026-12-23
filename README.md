@@ -177,16 +177,16 @@ DDC controls appear for detected monitors when laptop power support is enabled a
 
 ## Agents and the harness
 
+The OS configuration on this branch includes [ForgeBraid](https://github.com/ilyakubryakov/forgebraid) and [Fleetwright](https://github.com/ilyakubryakov/fleetwright) in the base system. The optional desktop layer leaves both installations to the host.
+
 | Task | Where to start |
 | --- | --- |
-| Find a repository and inspect its Git changes | Install [ForgeBraid](https://github.com/ilyakubryakov/forgebraid) separately. Version 1.1 follows the OniNix palette and can resume a coding session from the project tree. |
-| Resume a local session or look up a decision | [Fleetwright](https://github.com/ilyakubryakov/fleetwright) follows the AI set by default. Override it with `oninix.agents.enable`. Open a project terminal and run `agent` or `fleet-search`. |
+| Inspect a branch or read a patch | Open the repository in ForgeBraid. Version 1.1 can follow your OniNix palette. |
+| Check which Fleetwright installation ForgeBraid found | Run `fbraid fleetwright status` in a terminal. The first line shows the detected runtime. The installer revision refers to ForgeBraid's optional private copy. |
+| Inspect the same project in a terminal | Run `fbraid fleetwright show` in the repository. Open `agent-console` to choose a lead or use `fleet-search` to look up a decision. |
 | Review system settings | Follow the [Machine Spirit workflow](#the-machine-spirit) or the [manual procedure](nix/agents/reference/safe-change.md). |
 
-OniNix 0.5.1 [pins Fleetwright](nix/pkgs/fleetwright.nix) to a revision
-without `agent-console`. For the [ForgeBraid 1.1 integration](https://github.com/ilyakubryakov/forgebraid#optional-fleetwright-integration),
-choose **Agents > Install Fleetwright** if you have no other compatible checkout.
-ForgeBraid keeps its own copy and leaves the system commands in place.
+On **OniNix 0.5.1**, install ForgeBraid separately. The Fleetwright package in that release predates `agent-console`. Choose **Agents > Install Fleetwright** in ForgeBraid if you have no compatible checkout.
 
 ### Agent instructions
 
@@ -201,15 +201,17 @@ The instruction files are opt-in.
 - With it on, OniNix owns `/etc/claude-code/CLAUDE.md`, the two skills and `/etc/codex/config.toml`. A file you made by hand at one of those paths is replaced at activation, and turning the option off does not bring it back.
 - To keep your own while the option is on, define the same `environment.etc` entry in `settings.nix`: your definition wins, and if you give only `text` it is installed as a read-only copy unless you set `mode`.
 
-The harness itself (`oninix.agents.enable`, which follows the AI set) works without the instruction files.
+You can use Fleetwright without installing system-wide agent instructions.
 
 ### Sessions and project memory
 
-The harness is [Fleetwright](https://github.com/ilyakubryakov/fleetwright), packaged by OniNix. Open a terminal in a project and run `agent` to start Claude Code or Codex in a tmux session you can leave and come back to. `fleet-search` finds earlier decisions in your notes, `agent-ledger` shows where tokens went, and `agent-review` asks the other agent to check a change. Two user timers refresh the search index and the ledger every hour, and they wait while Game mode is on. If an earlier Fleetwright `install.sh` left its own units in `~/.config/systemd/user`, they shadow these ones: run `./install.sh --uninstall` from that checkout first.
+Install a coding agent through the AI set or on your own. Run `agent` in a project terminal to start or resume a tmux session. `fleet-search` finds earlier decisions in your notes, `agent-ledger` shows where tokens went, and `agent-review` asks the other agent to check a change.
 
-At first login OniNix creates `~/Vault` with Fleetwright's starter notes and `~/.config/fleetwright/config.toml`, only if they don't exist. It never overwrites them. `oninix.agents.vaultPath` only picks where that first seed goes; afterwards the notes folder is the `vault_path` in the Fleetwright config, and Control Station → Agents shows it next to whether the harness, the reference pages and the instruction files are in place, and tells you the settings line to add when the instructions are off. `oninix.agents.enable` turns the harness on or off on its own.
+With `oninix.agents.enable` on (the default with the AI set), two user timers refresh the search index and the ledger every hour, and they wait while Game mode is on. If an earlier Fleetwright `install.sh` left its own units in `~/.config/systemd/user`, they shadow the system units. To remove the old user units, run `./install.sh --uninstall` from that checkout.
 
-Machines installed before this release don't have `AGENTS.md` and `CLAUDE.md` in `/etc/nixos`, and OniNix doesn't write there by itself. With the harness installed (`oninix.agents.enable`), run `sudo oninix-agents config-docs` to add them. It only creates missing files, in a root-owned `/etc/nixos`.
+At login, the same option creates any missing starter vault (`~/Vault`) and config (`~/.config/fleetwright/config.toml`). It never overwrites them. `oninix.agents.vaultPath` sets the initial location. To change it later, edit `vault_path` in the Fleetwright config. Control Station → Agents shows the notes folder and installed instructions. Turning off `oninix.agents.enable` keeps the tools and your existing files.
+
+If your installation lacks `AGENTS.md` or `CLAUDE.md` in `/etc/nixos`, enable `oninix.agents.enable` and run `sudo oninix-agents config-docs` to add them. It only creates missing files, in a root-owned `/etc/nixos`.
 
 ## Install
 

@@ -28,7 +28,7 @@ runCommand "oninix-checks" { nativeBuildInputs = [ fleetwright nodejs testPython
   HOME=$TMPDIR python3 -IB nix/greeter/tests/test_greeter_guard.py
   HOME=$TMPDIR python3 -IB nix/greeter/tests/test_greeter_qml.py
   ONINIX_TEST_FLEETWRIGHT_LIB=${fleetwright}/libexec/fleetwright/lib HOME=$TMPDIR python3 -IB nix/tests/test_agents.py
-  for tool in agent fleet-search agent-ledger agent-budget agent-docs-check agent-drift agent-plan agent-ask agent-task agent-evals agent-smoke agent-review; do
+  for tool in agent agent-console agent-team agent-tool fleet-search agent-ledger agent-budget agent-docs-check agent-drift agent-plan agent-ask agent-task agent-evals agent-smoke agent-review; do
     HOME=$TMPDIR "$tool" --help > /dev/null
   done
   python3 -I -m py_compile nix/agents/oninix-agents

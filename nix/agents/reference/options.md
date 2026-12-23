@@ -43,7 +43,8 @@ Set these in `/etc/nixos/settings.nix` under `oninix`. Everything not listed her
 
 | Option | Type and default | What it does |
 |---|---|---|
-| `oninix.agents.enable` | bool, follows `features.ai` | The Fleetwright harness: tools, hourly timers, starter notes. |
+| `oninix.forgebraid.package` | package, pinned ForgeBraid | Override the desktop manager and its CLI for this host. |
+| `oninix.agents.enable` | bool, follows `features.ai` | Set up Fleetwright config, hourly timers and starter notes. The OS always includes the tools. |
 | `oninix.agents.instructions.enable` | bool, false (the installer sets true with the AI set) | System-wide instruction files for Claude Code and Codex. |
 | `oninix.agents.vaultPath` | string, `~/Vault` | Where the first seed creates the notes folder. Later changes go into the Fleetwright config. |
 | `oninix.voice.enable` | bool, true | Local dictation and voice for the machine spirit. |

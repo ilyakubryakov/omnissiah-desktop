@@ -186,11 +186,11 @@ sha256sum --ignore-missing -c SHA256SUMS</pre>
     <div class="features">
       <div class="card">
         <h3><a href="https://github.com/ilyakubryakov/forgebraid">ForgeBraid</a></h3>
-        <p>Install ForgeBraid separately to inspect a branch, read a patch and find a previous session. Version 1.1 can follow your OniNix palette. For its optional integration, choose <strong>Agents &gt; Install Fleetwright</strong> if prompted.</p>
+        <p>Inspect a branch, read a patch and find a previous session. The OS configuration on this branch includes ForgeBraid 1.1 and Fleetwright. On 0.5.1, install ForgeBraid separately. The desktop layer leaves both tools to the host.</p>
       </div>
       <div class="card">
         <h3><a href="https://github.com/ilyakubryakov/fleetwright">Fleetwright</a></h3>
-        <p>OniNix packages these tools when <code>oninix.agents.enable</code> is on. Run <code>agent</code> in the project terminal to start or resume a local session. The version in OniNix 0.5.1 predates the <code>agent-console</code> command that ForgeBraid needs.</p>
+        <p>Run <code>fbraid fleetwright status</code> to check detection, then <code>agent-console</code> to choose a lead. The <code>oninix.agents.enable</code> option controls initial setup and hourly jobs. On 0.5.1, choose <strong>Agents &gt; Install Fleetwright</strong> in ForgeBraid if prompted.</p>
       </div>
     </div>
   </section>

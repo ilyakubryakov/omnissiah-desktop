@@ -28,7 +28,7 @@ Start with a [live VM](../README.md#try-in-a-vm). The [online manual](https://on
 | --- | --- |
 | [Machine Spirit](../README.md#the-machine-spirit) | Inspect the proposal before activation. |
 | [Recovery](../README.md#updates-and-going-back) | Distinguish undo, update recovery and boot generations. |
-| [Agent workflow](../README.md#agents-and-the-harness) | Use Fleetwright and the optional ForgeBraid desktop app. |
+| [Agent workflow](../README.md#agents-and-the-harness) | Inspect a project with ForgeBraid and Fleetwright. |
 
 ## Reference
 

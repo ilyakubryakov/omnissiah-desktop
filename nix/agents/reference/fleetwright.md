@@ -2,7 +2,7 @@
 
 OniNix reference · [Options](options.md) · [Commands](tools.md) · [System changes](safe-change.md)
 
-Fleetwright is the agent harness installed with `oninix.agents.enable`. Its documentation is in `/run/current-system/sw/share/doc/fleetwright` (the `docs` folder and the example config) and at https://github.com/ilyakubryakov/fleetwright.
+The base OS includes ForgeBraid and Fleetwright. Run `fbraid fleetwright status` to check the detected runtime. The `oninix.agents.enable` option controls initial config, starter notes and background timers. Fleetwright documentation is in `/run/current-system/sw/share/doc/fleetwright` (the `docs` folder and the example config) and at https://github.com/ilyakubryakov/fleetwright.
 
 ## Where things are
 
@@ -15,6 +15,7 @@ Fleetwright is the agent harness installed with `oninix.agents.enable`. Its docu
 
 | Command | Use |
 |---|---|
+| `agent-console` | Choose a lead and inspect tasks in the terminal. |
 | `agent` | Start or reattach an agent for the current project in tmux. `agent --list`, `agent --set codex`, `agent --new`. |
 | `fleet-search query WORDS --no-save` | Ranked sections from notes and projects. Read the returned path and line, not the whole file. `fleet-search index` refreshes. |
 | `agent-ledger usage --by entry` | Token use per session. `agent-ledger import` reads new transcripts. |

@@ -3,13 +3,17 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    forgebraid = {
+      url = "github:ilyakubryakov/forgebraid/00e4c908f6a901b51512de011f369a33b3474b53";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     disko = {
       url = "github:nix-community/disko";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
 
-  outputs = { self, nixpkgs, disko, ... }:
+  outputs = { self, nixpkgs, disko, forgebraid, ... }:
     let
       system = "x86_64-linux";
       lib = nixpkgs.lib;
@@ -74,8 +78,10 @@
       demoConfig = self.nixosConfigurations.demo.config;
     in
     {
-      nixosModules.default = {
+      nixosModules.default = { pkgs, ... }: {
+        key = "oninix-system";
         imports = [ ./nix/modules ];
+        oninix.forgebraid.package = lib.mkDefault forgebraid.packages.${pkgs.stdenv.hostPlatform.system}.forgebraid;
         oninix.sourceRevision = lib.mkDefault (self.rev or self.dirtyRev or "");
         oninix.sourceNarHash = lib.mkDefault (self.narHash or "");
       };
@@ -110,19 +116,62 @@
       packages.${system} = {
         iso = self.nixosConfigurations.iso.config.system.build.isoImage;
         layer = nixpkgs.legacyPackages.${system}.callPackage ./nix/layer/package.nix { };
+        forgebraid = forgebraid.packages.${system}.forgebraid;
         fleetwright = pkgs.callPackage ./nix/pkgs/fleetwright.nix { };
       };
       checks.${system} = {
         demo = self.nixosConfigurations.demo.config.system.build.toplevel;
         tests = pkgs.callPackage ./nix/checks.nix { };
         fleetwright = self.packages.${system}.fleetwright;
+        project-tools =
+          let inherit (self.packages.${system}) forgebraid fleetwright;
+          in pkgs.runCommand "oninix-project-tools" {
+            nativeBuildInputs = [ pkgs.git pkgs.jq ];
+          } ''
+            export HOME="$TMPDIR/home"
+            mkdir -p "$HOME"
+            # Mirror the system profile. Only executable symlinks are on PATH.
+            mkdir -p "$TMPDIR/sw/bin"
+            for package in ${forgebraid} ${fleetwright}; do
+              for path in etc/xdg/autostart lib/systemd share/systemd; do
+                test ! -e "$package/$path"
+              done
+              ln -s "$package"/bin/* "$TMPDIR/sw/bin/"
+            done
+            export PATH="$TMPDIR/sw/bin:$PATH"
+            git init -q sample
+            cd sample
+            test -x ${forgebraid}/bin/forgebraid
+            test -f ${forgebraid}/share/applications/forgebraid.desktop
+            fbraid fleetwright status | grep -Fx 'Fleetwright: ${fleetwright}'
+            fbraid fleetwright show --json | jq -e '.warnings == [] and (.agents | type == "array")'
+            test ! -e "$HOME/.config/fleetwright"
+            test ! -e "$HOME/.config/forgebraid"
+            test ! -e "$HOME/Vault"
+            mkdir "$HOME/stubs"
+            ln -s ${pkgs.runtimeShell} "$HOME/stubs/codex"
+            export PATH="$HOME/stubs:$PATH"
+            agent-console set codex
+            test "$(agent --which)" = codex
+            fbraid fleetwright show --json | jq -e '.lead == "codex" and .warnings == []'
+            touch "$out"
+          '';
         agents-module =
           let
             on = agentsOn.config;
             etc = on.environment.etc;
             jobs = [ "fleetwright-ledger" "fleetwright-search" ];
             sorted = lib.sort lib.lessThan;
+            hasProjectTools = cfg:
+              let names = map lib.getName cfg.environment.systemPackages;
+              in builtins.elem "forgebraid" names && builtins.elem "fleetwright" names;
           in
+          assert lib.all hasProjectTools [
+            agentsOff.config agentsExplicitOff.config on demoConfig self.nixosConfigurations.iso.config
+          ];
+          assert lib.all (cfg: !(hasUnit cfg "services" "oninix-agents-seed")) [
+            agentsOff.config agentsExplicitOff.config
+          ];
           assert on.oninix.agents.enable;
           assert !agentsOff.config.oninix.agents.enable;
           assert agentsForced.config.oninix.agents.enable;
