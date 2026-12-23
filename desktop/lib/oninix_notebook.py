@@ -255,7 +255,10 @@ def restore_conflict(path, staged, ours, new):
             keep_conflict(held)
     finally:
         if local:
-            held.unlink()
+            # A writer can still be editing the inode we briefly published.
+            rollback = STATE / 'rollback' / path.name
+            rollback.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            retain_previous(path, held, rollback)
 
 
 def keep_conflict(staged):
@@ -330,7 +333,7 @@ def retain_previous(path, source, previous):
     except OSError as exc:
         if exc.errno != errno.EXDEV:
             raise
-        backup = '.notebook-previous-' + hashlib.sha256(os.fsencode(path.name)).hexdigest()
+        backup = f'.notebook-{previous.parent.name}-' + hashlib.sha256(os.fsencode(path.name)).hexdigest()
         os.replace(source, path.with_name(backup))
 
 
@@ -339,7 +342,7 @@ def publish_edit(path, original, content):
     # displaced by publication, including writes after the initial revision check.
     conflict = 'The note changed during save. Check the original and save your draft as a copy.'
     previous = STATE / 'previous' / path.name
-    atomic(previous, original)
+    previous.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     old, new = original.encode(), content.encode()
     staged = path.with_name('.notebook-' + uuid.uuid4().hex)
     atomic(staged, content)
@@ -690,6 +693,9 @@ def handle(request):
                 write_json('draft.json', {})
             return result
         if op in ('save', 'new'): return save_note(request, new=op == 'new')
+        if op == 'draft':
+            write_json('draft.json', draft_fields(request))
+            return {}
         if op == 'delete': return trash_note(request)
         if op == 'calculate': return calculate(request.get('expression', ''))
         if op in ('add', 'done', 'snooze', 'pause', 'resume'): return change_job(request)

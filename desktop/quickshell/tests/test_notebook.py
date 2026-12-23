@@ -35,6 +35,34 @@ class NotebookDeleteTest(unittest.TestCase):
         files = self.trash / 'files'
         return sorted(p.name for p in files.iterdir()) if files.is_dir() else []
 
+    def test_failed_publication_keeps_previous_open_writer(self):
+        note = notebook.handle(dict(op='new', title='A', body='Initial'))
+        path = notebook.note_path(note['id'])
+        with path.open('a') as external:
+            note = notebook.handle(dict(note, op='save', body='Local'))
+            external.write('Late write')
+        with patch.object(notebook, 'exchange', side_effect=OSError('IO')), self.assertRaises(OSError):
+            notebook.handle(dict(note, op='save', body='Next'))
+        self.assertTrue((self.state/'previous'/note['id']).read_text().endswith('Late write'))
+
+    def test_rollback_retains_writer_and_draft_edits_do_not_publish(self):
+        note = notebook.handle(dict(op='new', title='A', body='Initial'))
+        path = notebook.note_path(note['id'])
+        exchange = notebook.exchange
+        def race(staged, original):
+            original.write_text('Remote')
+            exchange(staged, original)
+            external.append(original.open('a'))
+        external = []
+        with patch.object(notebook, 'exchange', race), self.assertRaises(notebook.NotebookError):
+            notebook.handle(dict(note, op='save', body='Local'))
+        with external[0] as writer:
+            writer.write('Late write')
+        self.assertTrue((self.state/'rollback'/note['id']).read_text().endswith('Late write'))
+        notebook.handle(dict(note, op='draft', body='Still typing'))
+        self.assertEqual(notebook.handle(dict(op='status'))['draft']['body'], 'Still typing')
+        self.assertEqual(path.read_text(), 'Remote')
+
     def test_edit_observes_last_moment_sync_and_keeps_each_version(self):
         for change in ('overwrite', 'replace', 'delete'):
             with self.subTest(change=change):

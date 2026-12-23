@@ -102,10 +102,16 @@ Singleton {
     function edit(newTitle, newBody) {
         externalId = ""
         title = newTitle; body = newBody; dirty = true; generation++
-        saveState = "Saving…"; autosave.restart()
+        saveState = conflict ? "Saving local draft…" : "Saving…"
+        autosave.restart()
     }
     function save(copy) {
-        if (saving || (!copy && (conflict || !dirty))) return
+        if (saving || loading || (!copy && !dirty)) return
+        if (!copy && conflict) {
+            autosave.stop()
+            call({op:"draft", id:note.id || "", revision:note.revision || "", title:title, body:body})
+            return
+        }
         if (!note.id && !title.trim() && !body.trim()) { dirty = false; return }
         saving = true
         call({op:copy || !note.id ? "new" : "save", id:note.id || "", revision:note.revision || "", title:title, body:body})
@@ -148,6 +154,11 @@ Singleton {
         delete pending[response.requestId]
         const writing = request.op === "save" || request.op === "new"
         if (request.background && (loading || saving || deleting || dirty || conflict || request.generation !== generation)) return
+        if (request.op === "draft") {
+            if (request.generation === generation && conflict && !saving)
+                saveState = response.ok ? "Draft kept locally" : "Unsaved. Copy this text before closing."
+            return
+        }
         if (writing) saving = false
         if (["read", "reload", "vault"].includes(request.op)) loading = false
         if (request.op === "delete") deleting = false
@@ -164,6 +175,7 @@ Singleton {
             if (writing) {
                 externalId = ""; nextNote = ""
                 conflict = true
+                if (request.generation !== generation) autosave.restart()
                 saveState = response.draftSaved && request.generation === generation
                     ? "Draft kept locally" : "Unsaved. Copy this text before closing."
             }
@@ -245,7 +257,7 @@ Singleton {
             root.outbox = []
             root.call({op:"status"})
             root.call({op:"sync"})
-            if (root.dirty && !root.conflict) autosave.restart()
+            if (root.dirty) autosave.restart()
         }
         stdout: SplitParser { onRead: line => {
             try { root.handle(JSON.parse(line)) } catch (_) { root.error = "Notebook response could not be read." }
