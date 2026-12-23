@@ -1,6 +1,11 @@
 <a id="top"></a>
 
-<h1 align="center"><img src="docs/assets/masthead.svg" width="1080" alt="OniNix"></h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/relay-dark.svg">
+    <img src="docs/assets/relay-light.svg" width="1080" alt="OniNix">
+  </picture>
+</h1>
 
 <p align="center">A declarative Linux workstation built on NixOS and Hyprland.<br>Edit the configuration yourself or ask an agent. Review the diff before you switch.</p>
 
@@ -10,10 +15,12 @@
   <a href="https://oninix.k3lmiir.eu/iso/SHA256SUMS">Checksums</a> ·
   <a href="#try-in-a-vm">Try in a VM</a> ·
   <a href="docs/README.md">Guides</a> ·
-  <a href="https://github.com/ilyakubryakov/omnissiah-desktop/releases">Releases</a>
+  <a href="https://github.com/ilyakubryakov/oninix/releases">Releases</a>
 </p>
 
 ![BeOS / Haiku desktop style on OniNix](docs/screenshots/beos-haiku.png)
+
+*BeOS / Haiku layout in OniNix 0.5.1. The Relay artwork in the README header is new to the project documentation.*
 
 Boot the live image to explore the desktop before installing. Switch from
 twin panels to a Haiku-style Deskbar, pin a window and change the palette
@@ -25,10 +32,10 @@ without signing out.
 
 ## Release and test status
 
-[OniNix 0.5.1](https://github.com/ilyakubryakov/omnissiah-desktop/releases/tag/v0.5.1) adds a clearer change review, checks during installation and recovery after an interrupted update.
+[OniNix 0.5.1](https://github.com/ilyakubryakov/oninix/releases/tag/v0.5.1) adds a clearer change review, checks during installation and recovery after an interrupted update.
 
 Check the version in the [test matrix and known limits](docs/testing.md) before choosing a test environment.
-[Share a result](https://github.com/ilyakubryakov/omnissiah-desktop/issues/new?template=boot-report.yml) for the version you actually ran. The ISO link follows the latest published release.
+[Share a result](https://github.com/ilyakubryakov/oninix/issues/new?template=boot-report.yml) for the version you actually ran. The ISO link follows the latest published release.
 
 ## New in 0.5
 
@@ -69,13 +76,13 @@ The live ISO auto-logs straight into the Hyprland desktop (user `nixos`). From t
 If you already have Nix with flakes enabled and prefer building a preconfigured demo VM (`demo` / `demo`) from source:
 
 ```sh
-nix --extra-experimental-features 'nix-command flakes' build github:ilyakubryakov/omnissiah-desktop#nixosConfigurations.demo.config.system.build.vm
+nix --extra-experimental-features 'nix-command flakes' build github:ilyakubryakov/oninix#nixosConfigurations.demo.config.system.build.vm
 ./result/bin/run-oninix-demo-vm
 ```
 
 (The first build downloads several gigabytes; the prebuilt ISO above is faster if you just want to look around.)
 
-> **Tried the live ISO or installer?** Please share a 1-minute [Boot / VM test report](https://github.com/ilyakubryakov/omnissiah-desktop/issues/new?template=boot-report.yml) (your VM or hardware, whether it reached the desktop, and where you got stuck).
+> **Tried the live ISO or installer?** Please share a 1-minute [Boot / VM test report](https://github.com/ilyakubryakov/oninix/issues/new?template=boot-report.yml) (your VM or hardware, whether it reached the desktop, and where you got stuck).
 
 ## The machine spirit
 
@@ -231,8 +238,8 @@ sh <(curl -L https://nixos.org/nix/install) --daemon
 Open a new terminal so Nix is on your path:
 
 ```sh
-git clone https://github.com/ilyakubryakov/omnissiah-desktop.git
-cd omnissiah-desktop
+git clone https://github.com/ilyakubryakov/oninix.git
+cd oninix
 nix --extra-experimental-features 'nix-command flakes' build .#iso
 cp -L result/iso/*.iso .
 ```
@@ -369,7 +376,7 @@ If I booted an older entry from GRUB, the system profile and the running system 
 
 The updater copies `/etc/nixos` before it builds, so that tree has limits. It may hold plain files and directories only; a symlink or a special file stops the update and the message names the path. Everything must belong to root and not be writable by others, each file may be at most 1 MiB, the whole tree 64 MiB, at most 4000 entries and 8 levels deep. A `.git` directory and a `result` symlink at the top are left out, and so are the updater's own temporary files at the top, named like `.settings.nix.0123abcd.oninix-new`. Empty directories and a `result` directory in a subfolder are kept.
 
-I can follow `next` instead of releases. In `/etc/nixos/flake.nix` I change the input to `inputs.oninix.url = "github:ilyakubryakov/omnissiah-desktop/next";` and update. Fair warning: `next` is where I work. It can be half finished or broken for a day, and the panel will offer a new revision whenever I push one. Going back to `main` is the same edit in reverse. Installs that point at the old `oninix` branch keep working.
+I can follow `next` instead of releases. In `/etc/nixos/flake.nix` I change the input to `inputs.oninix.url = "github:ilyakubryakov/oninix/next";` and update. Fair warning: `next` is where I work. It can be half finished or broken for a day, and the panel will offer a new revision whenever I push one. Going back to `main` is the same edit in reverse. Installs that point at the old `oninix` branch keep working.
 
 I use `oninix-doctor` to check failed services, disk health, crashes and backups. It leaves out crashes of headless browsers that agents use for screenshots and of programs built in `/tmp`, and `oninix-doctor --ack-crashes` marks what I've already looked at. `oninix-doctor --events` shows the last day of activity, and `/var/lib/oninix-maintenance/last-rebuild.txt` shows the package changes from my last switch.
 
