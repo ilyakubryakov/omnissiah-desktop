@@ -497,9 +497,11 @@ ColumnLayout {
             Loader {
                 Layout.fillWidth: true
                 // Keep a started request and its preview when navigating between tabs.
-                property bool opened: false
-                active: opened || (wallpaperGroup.visible && !root.liveWallpaperView)
-                onLoaded: opened = true
+                objectName: "wallpaperGenerator"
+                readonly property bool requested: wallpaperGroup.visible && !root.liveWallpaperView
+                active: false
+                onRequestedChanged: if (requested) active = true
+                Component.onCompleted: if (requested) active = true
                 sourceComponent: WallpaperStudio {
                     slot: root.targetSlot
                     onApplyImage: (slot, path) => root.act(["wallpaper", slot, path])
