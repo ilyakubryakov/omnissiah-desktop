@@ -100,6 +100,7 @@ Singleton {
         generation++; noteLoaded()
     }
     function edit(newTitle, newBody) {
+        externalId = ""
         title = newTitle; body = newBody; dirty = true; generation++
         saveState = "Saving…"; autosave.restart()
     }
@@ -128,6 +129,7 @@ Singleton {
         return true
     }
     function select(id) {
+        externalId = ""
         if (deleting) return
         if (saving || dirty) { nextNote = id; save(false); return }
         if (id === "new") adopt({})

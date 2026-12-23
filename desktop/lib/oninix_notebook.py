@@ -263,9 +263,75 @@ def keep_conflict(staged):
     # or promote an unexpected link into a Markdown document.
     if stat.S_ISREG(staged.lstat().st_mode):
         visible = staged.with_name('Recovered note ' + uuid.uuid4().hex + '.md')
-        move_exclusive(staged, visible)
+        install_exclusive(staged, visible)
         staged = visible
     raise NotebookError('conflict', f'The note changed again. Check Quick Notes/{staged.name} and save your draft as a copy.')
+
+
+UNSUPPORTED_RENAME = {errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP}
+
+
+def install_exclusive(source, target):
+    """Use a hard link if a mounted vault only implements basic rename."""
+    try:
+        move_exclusive(source, target)
+    except OSError as exc:
+        if exc.errno not in UNSUPPORTED_RENAME:
+            raise
+        try:
+            os.link(source, target, follow_symlinks=False)
+        except OSError as link_error:
+            if link_error.errno not in UNSUPPORTED_RENAME | {errno.EPERM}:
+                raise
+            raise NotebookError('filesystem', 'This vault cannot publish safely. Use a local vault or edit in Obsidian.') from None
+        source.unlink()
+
+
+def publish_mounted(path, staged, old, previous):
+    # Hold the displaced inode, then publish only to an unoccupied name.
+    # Filesystems without either no-replace rename or links fail before
+    # the original is moved. Leave the recovery file if interrupted.
+    held = path.with_name('.notebook-' + uuid.uuid4().hex)
+    try:
+        move_exclusive(path, held)
+    except OSError as exc:
+        if exc.errno not in UNSUPPORTED_RENAME:
+            raise
+        # Probe link support and reserve our own slot. Never link then
+        # unlink a live name that Sync might have replaced meanwhile.
+        try:
+            os.link(staged, held)
+        except OSError:
+            raise NotebookError('filesystem', 'This vault cannot publish safely. Use a local vault or edit in Obsidian.') from None
+        try:
+            os.replace(path, held)
+        except OSError:
+            if os.path.samestat(held.lstat(), staged.lstat()):
+                held.unlink()
+            raise
+    try:
+        if not matches(held, old):
+            raise NotebookError('conflict', 'This note changed during save. Save a copy or reload.')
+        install_exclusive(staged, path)
+    except BaseException:
+        try:
+            install_exclusive(held, path)
+        except OSError:
+            keep_conflict(held)
+        raise
+    retain_previous(path, held, previous)
+
+
+def retain_previous(path, source, previous):
+    # Keep one original inode, including writes through an outstanding
+    # descriptor. Cross-mount copies cannot provide this guarantee.
+    try:
+        os.replace(source, previous)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        backup = '.notebook-previous-' + hashlib.sha256(os.fsencode(path.name)).hexdigest()
+        os.replace(source, path.with_name(backup))
 
 
 def publish_edit(path, original, content):
@@ -283,20 +349,15 @@ def publish_edit(path, original, content):
             exchange(staged, path)
         except FileNotFoundError:
             raise NotebookError('conflict', conflict) from None
-        if not matches(staged, old):
-            restore_conflict(path, staged, ours, new)
-            raise NotebookError('conflict', conflict)
-        # Keep the actual old inode where possible, including late writes
-        # through a file descriptor that the other editor still has open.
-        try:
-            os.replace(staged, previous)
         except OSError as exc:
-            if exc.errno != errno.EXDEV:
+            if exc.errno not in UNSUPPORTED_RENAME:
                 raise
-            # A different mount cannot accept the inode. Keep one hidden
-            # recovery version on the vault mount for outstanding writers.
-            backup = '.notebook-previous-' + hashlib.sha256(os.fsencode(path.name)).hexdigest()
-            os.replace(staged, path.with_name(backup))
+            publish_mounted(path, staged, old, previous)
+        else:
+            if not matches(staged, old):
+                restore_conflict(path, staged, ours, new)
+                raise NotebookError('conflict', conflict)
+            retain_previous(path, staged, previous)
         fd = os.open(path.parent, os.O_DIRECTORY)
         try:
             os.fsync(fd)

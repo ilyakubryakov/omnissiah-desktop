@@ -253,7 +253,7 @@ PanelWindow {
                 Layout.fillWidth: true
                 CalendarField { Layout.fillWidth: true; visible: !root.editing; placeholderText: "Search notes…"; text: NotebookData.query; onTextEdited: NotebookData.query = text }
                 UiButton { text: root.editing ? "All notes" : "New note"; glyph: root.editing ? "\u{F004D}" : "\u{F0415}"; onClicked: {
-                    if (root.editing) { NotebookData.save(false); root.editing = false }
+                    if (root.editing) { NotebookData.externalId = ""; NotebookData.save(false); root.editing = false }
                     else { NotebookData.select("new"); root.editing = true }
                 } }
                 UiButton { visible: root.editing; glyph: "\u{F0192}"; enabled: !selection.running; onClicked: selection.running = true; Accessible.name: "Add selected text (Super+Shift+N)" }

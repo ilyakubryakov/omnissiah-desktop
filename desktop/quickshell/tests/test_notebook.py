@@ -115,6 +115,25 @@ class NotebookDeleteTest(unittest.TestCase):
         self.assertTrue(backup.read_text().endswith('Late write'))
         self.assertTrue(path.read_text().endswith('Local'))
 
+    def test_mount_without_exchange_can_save_or_detect_a_competing_edit(self):
+        note = notebook.handle(dict(op='new', title='A', body='Initial'))
+        path = notebook.note_path(note['id'])
+        unsupported = OSError(notebook.errno.EOPNOTSUPP, 'No exchange')
+        with patch.object(notebook, 'exchange', side_effect=unsupported):
+            note = notebook.handle(dict(note, op='save', body='Edit'))
+            self.assertEqual(note['body'], 'Edit')
+            move = notebook.move_exclusive
+
+            def concurrent(source, target):
+                if target == path and not path.exists():
+                    path.write_text('Remote')
+                move(source, target)
+
+            with patch.object(notebook, 'move_exclusive', concurrent), self.assertRaises(notebook.NotebookError):
+                notebook.handle(dict(note, op='save', body='Local'))
+        self.assertEqual(path.read_text(), 'Remote')
+        self.assertEqual(notebook.handle(dict(op='status'))['draft']['body'], 'Local')
+
     def test_same_note_in_other_vault_rejects_old_confirmation(self):
         note = notebook.handle(dict(op='new', title='A', body='Initial'))
         first = notebook.note_path(note['id'])
