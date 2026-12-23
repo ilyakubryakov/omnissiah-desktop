@@ -144,6 +144,7 @@ def preview(c, origin, argv):
 
     def watch():
         try:
+            c.require_current()
             if c.now() < deadline and not c.locked() and not select.select([0], [], [], 0)[0]:
                 return True
         except Exception:
