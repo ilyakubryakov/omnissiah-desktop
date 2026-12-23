@@ -519,8 +519,14 @@ class CommandPaletteBackendTest(unittest.TestCase):
 
 class CommandPaletteQmlOffscreenTest(unittest.TestCase):
     def test_sidebar_drag_compact_mode_and_tab_query_preservation(self):
-        def prepare(source, bin_dir):
-            (bin_dir / "oninix-launcher").symlink_to(BIN / "oninix-launcher")
+        # The source shebang uses /usr/bin/env until patchShebangs runs at
+        # install time. Use the test interpreter to run the real worker here.
+        helper = f"""#!{sys.executable}
+import runpy
+runpy.run_path({str(BIN / 'oninix-launcher')!r}, run_name="__main__")
+"""
+
+        def prepare(source, _bin_dir):
             docs = source.parent / "Documents"
             docs.mkdir()
             for name in ("Fixture A.pdf", "Fixture B.pdf"):
@@ -553,6 +559,7 @@ ShellRoot {
             console.log("Click", palette.scope)
             palette.searchText = "fixture"
             for (let i = 0; i < 40 && palette.rows.length < 2; i++) pointer.wait(30)
+            console.log("FileResults", palette.rows.length, palette.online)
             palette.move(1)
             const selected = palette.selection?.key
             pointer.mousePress(apps, apps.width / 2, apps.height / 2)
@@ -592,10 +599,11 @@ ShellRoot {
     }
     Timer { running: true; interval: 6000; onTriggered: Qt.quit() }
 }
-""", prepare=prepare, desktop_entries={"fixture": "Fixture app"})
+""", helpers={"oninix-launcher": helper}, prepare=prepare, desktop_entries={"fixture": "Fixture app"})
         order = "all,files,windows,settings,projects,agents,meetings,shelf,notes,actions,apps"
         for check in (
             "Click files",
+            "FileResults 2 true",
             "Drag 1 10",
             "Preserved true",
             "Dropped files 1 fixture " + order,
