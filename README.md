@@ -1,26 +1,34 @@
-<p align="center"><img src="desktop/quickshell/assets/mechanicus.png" width="120" alt="OniNix"></p>
+<a id="top"></a>
 
-<h1 align="center">OniNix</h1>
-<p align="center">A declarative Linux workstation built on NixOS and Hyprland. Edit your configuration by hand or ask an agent. Review the changes before you apply them.</p>
+<h1 align="center"><img src="docs/assets/masthead.svg" width="1080" alt="OniNix"></h1>
+
+<p align="center">A declarative Linux workstation built on NixOS and Hyprland.<br>Edit the configuration yourself or ask an agent. Review the diff before you switch.</p>
+
 <p align="center">
-  <a href="https://oninix.k3lmiir.eu/"><b>Website</b></a> ·
-  <a href="https://oninix.k3lmiir.eu/docs/">Documentation</a> ·
-  <a href="https://oninix.k3lmiir.eu/iso/oninix-latest-x86_64.iso"><b>Download ISO</b></a> ·
+  <a href="https://oninix.k3lmiir.eu/">Website</a> ·
+  <a href="https://oninix.k3lmiir.eu/iso/oninix-latest-x86_64.iso">Download ISO</a> ·
+  <a href="https://oninix.k3lmiir.eu/iso/SHA256SUMS">Checksums</a> ·
   <a href="#try-in-a-vm">Try in a VM</a> ·
-  <a href="https://oninix.k3lmiir.eu/iso/SHA256SUMS">SHA256SUMS</a> ·
-  <a href="#the-machine-spirit">Machine spirit</a> ·
-  <a href="#install">Install</a> ·
+  <a href="docs/README.md">Guides</a> ·
   <a href="https://github.com/ilyakubryakov/omnissiah-desktop/releases">Releases</a>
 </p>
 
 ![BeOS / Haiku desktop style on OniNix](docs/screenshots/beos-haiku.png)
 
-OniNix puts a Hyprland desktop and a graphical installer on one live NixOS image. Try the desktop first. Switch from twin panels to a Haiku-style Deskbar, pin a window above your work and change the palette without signing out.
+Boot the live image to explore the desktop before installing. Switch from
+twin panels to a Haiku-style Deskbar, pin a window and change the palette
+without signing out.
 
-## Testing the next update
+[Online manual](https://oninix.k3lmiir.eu/docs/) · [Install](#install) · [Machine Spirit](#the-machine-spirit) · [Developer tools](#agents-and-the-harness) · [Desktop layer](#on-ubuntu-fedora-or-arch)
 
-See the [test matrix and known limits](docs/testing.md) before choosing a test environment.
-[Share a result](https://github.com/ilyakubryakov/omnissiah-desktop/issues/new?template=boot-report.yml) for the version you actually ran. The ISO download still points to the published release.
+<a id="testing-the-next-update"></a>
+
+## Release and test status
+
+[OniNix 0.5.1](https://github.com/ilyakubryakov/omnissiah-desktop/releases/tag/v0.5.1) adds a clearer change review, checks during installation and recovery after an interrupted update.
+
+Check the version in the [test matrix and known limits](docs/testing.md) before choosing a test environment.
+[Share a result](https://github.com/ilyakubryakov/omnissiah-desktop/issues/new?template=boot-report.yml) for the version you actually ran. The ISO link follows the latest published release.
 
 ## New in 0.5
 
@@ -71,18 +79,24 @@ nix --extra-experimental-features 'nix-command flakes' build github:ilyakubryako
 
 ## The machine spirit
 
+![A proposal is built for review. Decline to keep the current system or approve the reviewed change. Undo has separate checks.](docs/diagrams/review.svg)
+
 Press **Super+A**, or hold **Right Ctrl** and say it. "Install Blender." "Turn on the gaming set." "Add the German layout."
 
 1. Claude Code, Codex, or Antigravity edits a scratch copy of `settings.nix` in a sandbox. Set up an account and choose the default in **Control Station → Agents** first (the AI set packages Claude Code, Codex and Ollama; Antigravity works when installed with file-backed OAuth or `GEMINI_API_KEY`, as the sandbox does not expose desktop keyring OAuth). OniNix takes only that file as a configuration proposal. The agent CLI can refresh its own login. Your request and configuration can go to the provider, so keep secrets out of both.
-2. OniNix builds the proposal. If it doesn't build, nothing happens.
+2. OniNix builds the proposal. If the build fails, the running system stays active.
 3. You get the config diff and the package diff.
 4. **Apply** asks for sudo and switches to exactly the build you looked at. `oninix-spirit undo` puts the previous settings back, byte for byte, and activates the previous system again as a new generation.
 
 If I already have a complete `settings.nix` from somewhere else, `oninix-spirit apply-settings FILE` does steps 2 to 4 for it without an agent: I see the same diffs and confirm at the terminal, and `--preview` stops after the diffs. `oninix-spirit undo` works for it too. A separate `--preview` reserves nothing: the apply builds from the system as it is then and shows its own diff, and that is the one I confirm. Undo belongs to the user who made the change and refuses if something else changed the system afterwards.
 
-I read the diff before I apply. You should too: a NixOS config can change anything an admin can. Rollback covers system software and config. Your home files keep their current contents.
+> **Review before applying.** A NixOS configuration can change anything an administrator can. Rollback covers system software and configuration. Files in your home directory keep their current contents.
 
-**On the 0.5.1 development branch**, Spirit records only the time, scope and operation of successful changes in `$XDG_STATE_HOME/oninix/spirit/events.jsonl` (by default under `~/.local/state`). Each write keeps at most 100 events from the past 30 days. Older installations may still have a separate `history.jsonl` containing requests. Review that file privately before deciding whether to keep it. Undo and recovery need separate configuration snapshots. Keep credentials out of configuration files and prompts.
+### Local history and privacy
+
+- In 0.5.1, Spirit records only the time, scope and operation of successful changes in `$XDG_STATE_HOME/oninix/spirit/events.jsonl` (by default under `~/.local/state`). Each write keeps at most 100 events from the past 30 days.
+- Older installations may still have a separate `history.jsonl` containing requests. Review that file privately before deciding whether to keep it.
+- Undo and recovery need separate configuration snapshots. Keep credentials out of configuration files and prompts.
 
 ## Voice
 
@@ -94,64 +108,44 @@ For first-run troubleshooting, see the [dictation status on a VM without GPU acc
 
 ## What is inside
 
+### Desktop and windows
+
 - Four live-switchable desktop styles: Classic (two panels with islands that join when windows fill the screen), Omarchy Dock (NixOS-marked top bar with Quiet telemetry and a compact Dock on the bottom, left or right), BeOS / Haiku (vertical Deskbar with live replicants, window list and yellow Haiku window title tabs), and KDE Plasma 6 Breeze (floating panel, Kickoff menu and system tray drawer). Panel and compositor styles are independent.
 - Tiling or floating per workspace: a floating workspace works like a classic desktop, with windows at a comfortable size, shadows and titlebars (animated left-aligned Pin button, close, maximize, minimize to the panel).
 - Folio handles folders and file dialogs. Open a file from the Shelf or drop several there to keep them handy between apps.
 - `Print` copies the focused display to both the clipboard and the Shelf. Remove sensitive captures from both. You can take a scrolling screenshot with `Ctrl+Shift+Print` or sample a color with `Super+Print`.
+
+### Media and power
+
 - Live wallpapers from Wallpaper Engine's Steam Workshop with the Gaming set: browse, customize and place them; they pause under your windows, step aside in Game mode and when another app needs the video memory.
 - Auto-lock respects visible fullscreen windows, visible Wayland idle requests and systemd idle blockers. A maximized editor or a background D-Bus ScreenSaver request alone will not keep the session unlocked.
+
+### Panels and appearance
+
 - Control Center keeps everyday toggles and sound one chord away. Tools puts capture, clipboard and workspace actions on the bar. Control Station is the searchable home for deeper settings, including agent accounts, active idle/sleep inhibitor locks, saved Wi-Fi priority, manual Night Light warmth, and notifications.
 - Square or Soft panel corners, separate app-window corners, Retrosmart (Haiku-inspired 3D isometric), Papirus and Breeze icon themes, and palette tint for Launchpad, Dock and pinned icons. The Dock can use generated monochrome app icons.
 - A resizable Launchpad, a searchable launcher, clipboard history with previews, a file Shelf, and Alt+Tab across workspaces.
+
+### Widgets and daily tools
+
 - Movable desktop cards for today's agenda and an audio spectrum. The music visualizer also opens in its own window, and the lock screen can show audio levels.
 - Notebook: Markdown notes (point it at an Obsidian vault), calculator, timers, dictation and meeting transcripts.
 - Notification history stacks messages by app. Choose where popup stacks land and use do not disturb and delivery rules to quiet noisy apps.
 - Calendars: Google, Microsoft 365, iCalendar feeds.
 - Palettes with day and night switching, wallpapers, lock screen, all in the same colors.
+
+### Gaming and boot
+
 - Game mode with the Gaming set: switches on by itself when a game starts, pauses selected apps and services and restores them when the game closes.
 - GRUB, boot splash, login screen, Reboot to UEFI, and fastfetch in Mechanicus style. Of course.
 
-| Control Station (desktop styles & settings) | KDE Plasma 6 Breeze and Kickoff |
-|---|---|
-| ![Control Station](docs/screenshots/control-station.png) | ![KDE Plasma 6 Breeze desktop style](docs/screenshots/plasma-breeze.png) |
+### Screenshots
 
-| Folio file manager | Floating titlebars with Pin button |
-|---|---|
-| ![Folio on OniNix](docs/screenshots/folio.png) | ![Floating workspace with titlebars and Pin](docs/screenshots/floating.png) |
+| Desktop settings | Plasma Breeze |
+| --- | --- |
+| ![Control Station](docs/screenshots/control-station.png) | ![Plasma Breeze and Kickoff](docs/screenshots/plasma-breeze.png) |
 
-| Welcome to OniNix | Command palette |
-|---|---|
-| ![First login layout choices](docs/screenshots/welcome.png) | ![Search commands with Super+K](docs/screenshots/commands.png) |
-
-| Palette Studio | Prepared partitions |
-|---|---|
-| ![Edit colors in Palette Studio](docs/screenshots/palette-studio.png) | ![Select prepared partitions](docs/screenshots/prepared.png) |
-
-| GPU ColorPicker loupe | Icon themes (Papirus, Breeze, Retrosmart) |
-|---|---|
-| ![Zoomable GPU ColorPicker](docs/screenshots/color-picker.png) | ![Control Station icon themes](docs/screenshots/control-station-icons.png) |
-
-| Panels | Notebook |
-|---|---|
-| ![Panels](docs/screenshots/panels.png) | ![Notebook](docs/screenshots/notebook.png) |
-| ![Light palette](docs/screenshots/palette-light.png) | ![Music visualizer](docs/screenshots/music-visualizer.png) |
-| ![Today card](docs/screenshots/today-card.png) | ![Control Center](docs/screenshots/control-center.png) |
-
-| Omarchy Dock | Notification centre |
-|---|---|
-| ![Omarchy top bar and Dock](docs/screenshots/omarchy-dock.png) | ![Notification centre](docs/screenshots/notification-centre.png) |
-
-| Launchpad in color | The same Launchpad grid in Monochrome |
-|---|---|
-| ![Top-level Launchpad with color icons](docs/screenshots/launchpad.png) | ![Top-level Launchpad with monochrome icons](docs/screenshots/mono-icons.png) |
-
-| Agents and local models | Login |
-|---|---|
-| ![Installed agents, signed out, and a local Ollama model](docs/screenshots/agents.png) | ![Login](docs/screenshots/greeter.png) |
-
-| Boot | |
-|---|---|
-| ![GRUB](docs/screenshots/grub.png) | |
+[Browse all screenshots](docs/gallery.md) · [Desktop shortcuts](#keys-worth-knowing)
 
 <details>
 <summary>Installer walkthrough</summary>
@@ -176,11 +170,33 @@ DDC controls appear for detected monitors when laptop power support is enabled a
 
 ## Agents and the harness
 
-With the AI set, an installed OniNix is ready for coding agents without setup. Claude Code and Codex come with instructions that explain this system: it is a NixOS flake in `/etc/nixos`, `settings.nix` is the file to change, build and read the diff before you switch, and `nixos-rebuild switch --rollback` takes you back. They also know the `oninix.*` options and the `oninix-*` tools.
+| Task | Where to start |
+| --- | --- |
+| Find a repository and inspect its Git changes | Install [ForgeBraid](https://github.com/ilyakubryakov/forgebraid) separately. Version 1.1 follows the OniNix palette and can resume a coding session from the project tree. |
+| Resume a local session or look up a decision | [Fleetwright](https://github.com/ilyakubryakov/fleetwright) follows the AI set by default. Override it with `oninix.agents.enable`. Open a project terminal and run `agent` or `fleet-search`. |
+| Review system settings | Follow the [Machine Spirit workflow](#the-machine-spirit) or the [manual procedure](nix/agents/reference/safe-change.md). |
+
+OniNix 0.5.1 [pins Fleetwright](nix/pkgs/fleetwright.nix) to a revision
+without `agent-console`. For the [ForgeBraid 1.1 integration](https://github.com/ilyakubryakov/forgebraid#optional-fleetwright-integration),
+choose **Agents > Install Fleetwright** if you have no other compatible checkout.
+ForgeBraid keeps its own copy and leaves the system commands in place.
+
+### Agent instructions
+
+When you select the AI set in the installer, Claude Code and Codex get instructions that explain this system: it is a NixOS flake in `/etc/nixos`, `settings.nix` is the file to change, build and read the diff before you switch, and `nixos-rebuild switch --rollback` takes you back. They also know the `oninix.*` options and the `oninix-*` tools.
 
 The instructions live in the system, so an OniNix update updates them. Claude Code reads `/etc/claude-code/CLAUDE.md` and two skills from `/etc/claude-code/.claude/skills`. Codex reads the same two skills from `/etc/codex/skills` and a short pointer from `/etc/codex/config.toml`. If you set your own `developer_instructions` in `~/.codex/config.toml`, it replaces that pointer. The longer pages (options, safe changes, tools, workflow) are in `/etc/oninix/agents`, which exists on every OniNix machine, and agents open them only when they need them. Your own `~/.claude` and `~/.codex` files stay yours.
 
-The instruction files are opt-in. `oninix.agents.instructions.enable` is off by default, and the installer writes `oninix.agents.instructions.enable = true;` into `settings.nix` when you choose the AI set. If you are upgrading from 0.3, nothing in `/etc/claude-code` or `/etc/codex` changes until you add that line yourself, so an update never takes over agent policy you manage by hand. With it on, OniNix owns `/etc/claude-code/CLAUDE.md`, the two skills and `/etc/codex/config.toml`. A file you made by hand at one of those paths is replaced at activation, and turning the option off does not bring it back. To keep your own while the option is on, define the same `environment.etc` entry in `settings.nix`: your definition wins, and if you give only `text` it is installed as a read-only copy unless you set `mode`. The harness itself (`oninix.agents.enable`, which follows the AI set) works without the instruction files.
+The instruction files are opt-in.
+
+- `oninix.agents.instructions.enable` is off by default, and the installer writes `oninix.agents.instructions.enable = true;` into `settings.nix` when you choose the AI set.
+- If you are upgrading from 0.3, nothing in `/etc/claude-code` or `/etc/codex` changes until you add that line yourself, so an update never takes over agent policy you manage by hand.
+- With it on, OniNix owns `/etc/claude-code/CLAUDE.md`, the two skills and `/etc/codex/config.toml`. A file you made by hand at one of those paths is replaced at activation, and turning the option off does not bring it back.
+- To keep your own while the option is on, define the same `environment.etc` entry in `settings.nix`: your definition wins, and if you give only `text` it is installed as a read-only copy unless you set `mode`.
+
+The harness itself (`oninix.agents.enable`, which follows the AI set) works without the instruction files.
+
+### Sessions and project memory
 
 The harness is [Fleetwright](https://github.com/ilyakubryakov/fleetwright), packaged by OniNix. Open a terminal in a project and run `agent` to start Claude Code or Codex in a tmux session you can leave and come back to. `fleet-search` finds earlier decisions in your notes, `agent-ledger` shows where tokens went, and `agent-review` asks the other agent to check a change. Two user timers refresh the search index and the ledger every hour, and they wait while Game mode is on. If an earlier Fleetwright `install.sh` left its own units in `~/.config/systemd/user`, they shadow these ones: run `./install.sh --uninstall` from that checkout first.
 
@@ -431,3 +447,7 @@ The video below was added locally as a video project. Installed video projects p
 ## Licenses
 
 MIT for my code. Palettes, fonts and the rest keep their own licenses, see [NOTICE](NOTICE).
+
+---
+
+[Back to top](#top) · [Documentation](docs/README.md) · [ForgeBraid](https://github.com/ilyakubryakov/forgebraid) · [Fleetwright](https://github.com/ilyakubryakov/fleetwright)

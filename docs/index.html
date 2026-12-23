@@ -8,38 +8,50 @@
 <link rel="icon" href="assets/mechanicus.png">
 <style>
 :root {
-  --bg: #121010; --panel: #1b1715; --deep: #0a0909; --line: #3a2418;
-  --fg: #d9c4a3; --muted: #a68a6f; --dim: #6e6052; --bright: #f3cba2;
-  --brass: #c1893e; --glow: #e0a95a; --crimson: #b8473a; --steel: #7d93a1;
-  --radius: 14px;
+  color-scheme: dark;
+  --bg: #171719; --panel: #222224; --deep: #101012; --line: #524d48;
+  --fg: #e7e2d9; --muted: #d6cec1; --dim: #bbb3a7; --bright: #f5efe1;
+  --brass: #ff9953; --glow: #ffac74; --crimson: #ff9953; --radius: 10px;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #fbf8f2; --panel: #f3efe7; --deep: #fffdf9; --line: #cbc1b4;
+    --fg: #292725; --muted: #504b44; --dim: #645e58; --bright: #171719;
+    --brass: #903e0e; --glow: #903e0e; --crimson: #b94f10;
+  }
 }
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }
 body {
   margin: 0; background: var(--bg); color: var(--fg);
   font: 17px/1.6 Inter, "Segoe UI", system-ui, sans-serif;
-  background-image: radial-gradient(ellipse at top, #2a1a12 0%, var(--bg) 55%);
-  background-attachment: fixed;
+  overflow-wrap: anywhere;
 }
 a { color: var(--glow); }
 .wrap { max-width: 1120px; margin: 0 auto; padding: 0 16px; }
-header { text-align: center; padding: 72px 0 40px; }
-header .mark { width: 132px; height: 132px; filter: drop-shadow(0 0 32px rgba(224,169,90,.35)); }
-h1 { font-size: clamp(44px, 9vw, 84px); letter-spacing: .08em; margin: 12px 0 0; color: var(--bright); font-weight: 800; }
-.kicker { letter-spacing: .35em; text-transform: uppercase; color: var(--brass); font-size: 13px; margin-top: 6px; }
+header { text-align: center; padding: 28px 0 0; }
+h1 { margin: 0; }
+h1 img, .diagram { display: block; width: 100%; height: auto; }
+.diagram { max-width: 860px; margin: 24px auto; }
+nav { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px 24px; margin: 22px 0; }
+nav a { font: 600 15px/1.6 "JetBrains Mono", ui-monospace, monospace; }
+a { text-underline-offset: .2em; }
+a:focus-visible { outline: 3px solid var(--glow); outline-offset: 4px; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 .lead { font-size: clamp(18px, 2.4vw, 22px); max-width: 760px; margin: 22px auto 0; color: var(--fg); }
 .cta { display: inline-flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-top: 28px; }
-.btn { display: inline-block; padding: 12px 22px; border-radius: 999px; text-decoration: none; font-weight: 600; border: 1px solid var(--brass); }
+.btn { display: inline-block; padding: 12px 22px; border-radius: var(--radius); text-decoration: none; font-weight: 600; border: 1px solid var(--brass); }
 .btn.primary { background: var(--brass); color: var(--deep); }
 .btn.ghost { color: var(--glow); }
-.shot { border-radius: var(--radius); border: 1px solid var(--line); width: 100%; height: auto; display: block; box-shadow: 0 24px 80px rgba(0,0,0,.6); }
-.hero-shot { margin: 40px 0 0; }
+.shot { border-radius: var(--radius); border: 1px solid var(--line); width: 100%; height: auto; display: block;  }
+.hero-shot { margin: 24px 0 0; }
 section { padding: 64px 0 8px; }
 h2 { font-size: clamp(26px, 4vw, 38px); color: var(--bright); margin: 0 0 8px; }
 .sub { color: var(--muted); margin: 0 0 28px; max-width: 760px; }
 .steps { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); counter-reset: step; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; }
-.steps .card::before { counter-increment: step; content: counter(step); display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--line); color: var(--glow); font-weight: 700; margin-bottom: 10px; }
+.steps .card::before { counter-increment: step; content: counter(step); display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--deep); color: var(--glow); font-weight: 700; margin-bottom: 10px; }
 .card h3 { margin: 0 0 6px; color: var(--bright); font-size: 18px; }
 .card p { margin: 0; color: var(--fg); }
 .quote { border-left: 3px solid var(--crimson); padding: 6px 0 6px 18px; margin: 28px 0 0; color: var(--bright); font-size: clamp(18px, 2.2vw, 21px); }
@@ -56,16 +68,23 @@ tr:last-child td { border-bottom: 0; }
 pre { background: var(--deep); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; overflow-x: auto; color: var(--bright); font: 14px/1.5 "JetBrains Mono", ui-monospace, monospace; }
 kbd { background: var(--deep); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; padding: 1px 7px; font: 13px "JetBrains Mono", ui-monospace, monospace; color: var(--bright); }
 footer { padding: 64px 0 48px; color: var(--dim); font-size: 14px; text-align: center; }
-@media (max-width: 600px) { td:first-child { white-space: normal; } header { padding-top: 48px; } }
+@media (max-width: 600px) { td:first-child { white-space: normal; } header { padding-top: 14px; } section { padding-top: 42px; } .btn { padding: 10px 16px; } }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
-    <img class="mark" src="assets/mechanicus.png" alt="OniNix mark">
-    <h1>ONINIX</h1>
-    <div class="kicker">Hyprland on NixOS</div>
-    <p class="lead">A Hyprland desktop on NixOS with four live-switchable styles (including BeOS / Haiku and KDE Plasma 6 Breeze), local dictation, and a machine spirit that builds and previews system changes with a diff and an undo.</p>
+    <h1><img src="assets/masthead.svg" width="1080" height="246" alt="OniNix"></h1>
+    <p class="lead">Try four layouts on a live NixOS desktop. Review system changes before switching, by hand or with an agent.</p>
+    <nav aria-label="On this page">
+      <a href="#spirit">Machine Spirit</a>
+      <a href="#voice">Dictation</a>
+      <a href="#look">Gallery</a>
+      <a href="#inside">Features</a>
+      <a href="#projects">Projects</a>
+      <a href="#apps">Apps</a>
+      <a href="#install">Install</a>
+    </nav>
     <div class="cta">
       <a class="btn primary" href="https://oninix.k3lmiir.eu/iso/oninix-latest-x86_64.iso">Download ISO</a>
       <a class="btn ghost" href="#try">Try in a VM</a>
@@ -95,11 +114,13 @@ sha256sum --ignore-missing -c SHA256SUMS</pre>
     <p class="sub">Press <kbd>Super</kbd> <kbd>A</kbd>, or hold <kbd>Right Ctrl</kbd> and say it. "Install Blender." "Turn on the gaming set." "Add the German layout."</p>
     <div class="steps">
       <div class="card"><h3>It edits a copy</h3><p>Claude Code, Codex, or Antigravity proposes changes to a copy of settings.nix. Sign in first (Antigravity needs file-backed OAuth or <code>GEMINI_API_KEY</code>; desktop keyring OAuth is not exposed in the sandbox). The request and configuration can be sent to the agent provider.</p></div>
-      <div class="card"><h3>It builds first</h3><p>OniNix builds the new system from that copy. If it does not build, nothing changes.</p></div>
-      <div class="card"><h3>You see the diff</h3><p>The config change and the package list, before anything happens.</p></div>
-      <div class="card"><h3>Apply or undo</h3><p>Apply asks for sudo and activates the reviewed build. Undo restores the preceding settings and generation.</p></div>
+      <div class="card"><h3>It builds first</h3><p>OniNix builds the new system from that copy. If the build fails, the running system stays active.</p></div>
+      <div class="card"><h3>You see the diff</h3><p>Check the settings and package changes before activation.</p></div>
+      <div class="card"><h3>Apply or undo</h3><p>Apply asks for sudo and activates the reviewed build. Undo checks for later changes before restoring the previous system and settings.</p></div>
     </div>
-    <p>If no agent is set up, enable the AI set, then sign in to Claude Code or Codex from Control Station → Agents (or configure Antigravity with file-backed OAuth or <code>GEMINI_API_KEY</code>).</p>
+    <p>For a manual review on an installed system, use <code>oninix-spirit apply-settings FILE --preview</code> with a complete settings file. Running without <code>--preview</code> builds again and asks you to review the current diff.</p>
+    <p>For agent proposals, enable the AI set, then sign in to Claude Code or Codex from Control Station → Agents (or configure Antigravity with file-backed OAuth or <code>GEMINI_API_KEY</code>).</p>
+    <img class="diagram" src="diagrams/review.svg" width="960" height="312" loading="lazy" alt="Build a proposal, inspect the diff and decide whether to activate it. Declining keeps the current system.">
     <p class="quote">Read the diff before applying. A NixOS configuration can change anything an administrator can configure. Generation rollback restores system software and configuration. User data keeps its current contents.</p>
   </section>
 
@@ -159,6 +180,21 @@ sha256sum --ignore-missing -c SHA256SUMS</pre>
     </div>
   </section>
 
+  <section id="projects">
+    <h2>Work on a project</h2>
+    <p class="sub">Start in the repository. Keep the same project open as you move between the desktop and terminal.</p>
+    <div class="features">
+      <div class="card">
+        <h3><a href="https://github.com/ilyakubryakov/forgebraid">ForgeBraid</a></h3>
+        <p>Install ForgeBraid separately to inspect a branch, read a patch and find a previous session. Version 1.1 can follow your OniNix palette. For its optional integration, choose <strong>Agents &gt; Install Fleetwright</strong> if prompted.</p>
+      </div>
+      <div class="card">
+        <h3><a href="https://github.com/ilyakubryakov/fleetwright">Fleetwright</a></h3>
+        <p>OniNix packages these tools when <code>oninix.agents.enable</code> is on. Run <code>agent</code> in the project terminal to start or resume a local session. The version in OniNix 0.5.1 predates the <code>agent-console</code> command that ForgeBraid needs.</p>
+      </div>
+    </div>
+  </section>
+
   <section id="apps">
     <h2>Small tools for everyday work</h2>
     <p class="sub">We love the desktop apps from the <a href="https://github.com/omacom">Omarchy team</a>. OniNix packages Folio, Omasnap, Omaview and Omacalc with Nix. Capture an image with Omasnap, open the Shelf with <kbd>Super</kbd> <kbd>Y</kbd> and drag it into your work.</p>
@@ -176,6 +212,7 @@ nix --extra-experimental-features 'nix-command flakes' build .#iso</pre>
 </div>
 <footer>
   <div class="wrap">
+    <p><a href="https://oninix.k3lmiir.eu/docs/">Online manual</a> · <a href="https://github.com/ilyakubryakov/omnissiah-desktop/tree/main/docs">Repository guides</a></p>
     OniNix is an unofficial fan project. Warhammer 40,000 and Adeptus Mechanicus are trademarks of Games Workshop Limited; this project is not made, endorsed or supported by Games Workshop. Code under MIT.
   </div>
 </footer>

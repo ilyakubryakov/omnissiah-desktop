@@ -1,5 +1,7 @@
 # Fleetwright on this system
 
+OniNix reference · [Options](options.md) · [Commands](tools.md) · [System changes](safe-change.md)
+
 Fleetwright is the agent harness installed with `oninix.agents.enable`. Its documentation is in `/run/current-system/sw/share/doc/fleetwright` (the `docs` folder and the example config) and at https://github.com/ilyakubryakov/fleetwright.
 
 ## Where things are

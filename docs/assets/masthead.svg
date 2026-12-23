@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="246" viewBox="0 0 1080 246" role="img" aria-labelledby="name description">
+<title id="name">OniNix</title>
+<desc id="description">A widescreen workstation facing the setting sun.</desc>
+<defs>
+  <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" stroke="#48403c" stroke-width="1"/></pattern>
+  <pattern id="lines" width="4" height="5" patternUnits="userSpaceOnUse"><path d="M0 0H4" stroke="#171719" stroke-width="1.5"/></pattern>
+  <linearGradient id="fade"><stop stop-color="#171719"/><stop offset="1" stop-color="#171719" stop-opacity="0"/></linearGradient>
+  <linearGradient id="sunset" x2="0" y2="1"><stop stop-color="#ffbf70"/><stop offset="1" stop-color="#f16b31"/></linearGradient>
+</defs>
+<rect width="1080" height="246" rx="14" fill="#171719"/>
+<path d="M530 0H1066Q1080 0 1080 14V232Q1080 246 1066 246H530Z" fill="url(#grid)"/>
+<rect x="530" width="200" height="246" fill="url(#fade)"/>
+<g stroke-linecap="round" stroke-linejoin="round">
+<path d="M60 66h35" fill="none" stroke="#ff9953" stroke-width="4" />
+<text x="114" y="73" font-family="JetBrains Mono,DejaVu Sans Mono,monospace" font-size="21" font-weight="bold" letter-spacing="2" fill="#ff9953">NIXOS   /   HYPRLAND</text>
+<text x="53" y="179" fill="#f5efe1" font-family="DejaVu Sans,Arial,sans-serif" font-size="108" font-weight="bold" letter-spacing="-4">OniNix</text>
+<g transform="translate(831 123)">
+<circle cx="0" cy="0" r="95" fill="none" stroke="#5a493e" stroke-width="1"/>
+<circle cx="0" cy="0" r="136" fill="none" stroke="#5a493e" stroke-width="1"/>
+<circle cx="0" cy="0" r="188" fill="none" stroke="#5a493e" stroke-width="1"/>
+<path d="M-213 0H213 M0 -120V120" fill="none" stroke="#796454" stroke-width="1" stroke-dasharray="3 7"/>
+<path d="M-186 -79h10m-5 -5v10" fill="none" stroke="#ff9953" stroke-width="1.8" />
+<path d="M176 79h10m-5 -5v10" fill="none" stroke="#ff9953" stroke-width="1.8" />
+<path d="M176 -79h10m-5 -5v10" fill="none" stroke="#ff9953" stroke-width="1.8" />
+<path d="M-186 79h10m-5 -5v10" fill="none" stroke="#ff9953" stroke-width="1.8" />
+<path d="M-25 46L-30 75 -58 84H58L30 75 25 46Z" fill="#171719" stroke="#f5efe1" stroke-width="2" />
+<path d="M-28 68H28" fill="none" stroke="#887d72" stroke-width="2" />
+<rect x="-144" y="-84" width="288" height="143" rx="10" fill="#171719" stroke="#f5efe1" stroke-width="3"/>
+<rect x="-135" y="-75" width="270" height="119" rx="4" fill="#262426" stroke="#887d72" stroke-width="1"/>
+<circle cx="7" cy="-14" r="49" fill="url(#sunset)" stroke="none" stroke-width="2"/>
+<circle cx="7" cy="-14" r="49" fill="url(#lines)" stroke="none" stroke-width="2"/>
+<path d="M-134 6L-91 -23 -37 18 -13 7 11 19 63 -21 85 -7 112 -26 134 -13V43H-134Z" fill="#533429" stroke="#ff9953" stroke-width="1.6" />
+<path d="M-134 30L-65 -7 -28 18 2 4 38 25 83 3 134 14V43H-134Z" fill="#171719" stroke="#f5efe1" stroke-width="2" />
+<path d="M-133 41L-65 3 -32 26 3 12 38 32 84 11 134 22M-87 40L-62 19 -28 38 0 24 30 40M47 42L86 21 133 31" fill="none" stroke="#887d72" stroke-width="1.4" />
+<path d="M-6 51H6" fill="none" stroke="#ff9953" stroke-width="3" />
+<path d="M-81 94H81L95 108H-95Z" fill="#171719" stroke="#f5efe1" stroke-width="1.8" />
+<path d="M-69 100H-30M-20 100H23M34 100H68" fill="none" stroke="#ff9953" stroke-width="2.4" />
+</g>
+</g>
+</svg>

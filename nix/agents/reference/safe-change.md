@@ -1,5 +1,7 @@
 # Changing the system safely
 
+OniNix reference · [Options](options.md) · [Commands](tools.md) · [Fleetwright](fleetwright.md)
+
 The machine is declarative: the files in `/etc/nixos` describe it and the system is built from them. Each switch keeps the previous generation.
 
 ## Files
