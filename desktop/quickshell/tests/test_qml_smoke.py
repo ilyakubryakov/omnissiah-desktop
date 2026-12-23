@@ -213,6 +213,7 @@ import Quickshell
 import "bar"
 ShellRoot {
     CalData { id: agenda }
+    WidgetGenerator { id: generator }
     Variants {
         id: islands
         model: ShellLayout.isLagoon ? Quickshell.screens : []
@@ -239,9 +240,19 @@ ShellRoot {
         interval: 80
         running: true
         repeat: true
+        property bool attempted: false
         onTriggered: {
             if (!ShellLayout.loaded || !islands.instances.length || !desktopWidgets.instances.length) return
-            console.log("LAGOON_SMOKE", ShellLayout.layout, islands.instances.length, desktopWidgets.instances.length)
+            if (!attempted) {
+                console.log("LAGOON_SMOKE", ShellLayout.layout, islands.instances.length, desktopWidgets.instances.length)
+                attempted = true
+                // The fixture PATH is empty. Failed starts must release both editors.
+                generator.generate("sample", "", {})
+                ShellLayout.change(["layout", "classic"])
+                return
+            }
+            if (generator.busy || ShellLayout.busy || ShellLayout.changingStyle) return
+            console.log("FAILED_START_RELEASED", !!generator.error, !!ShellLayout.error)
             Qt.quit()
         }
     }
@@ -264,6 +275,7 @@ ShellRoot {
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
             self.assertIn("LAGOON_SMOKE lagoon 1 1", output)
+            self.assertIn("FAILED_START_RELEASED true true", output)
             self.assertNotRegex(output, r"(?:TypeError|ReferenceError|Binding loop|Required property|Unable to assign)")
 
 if __name__ == "__main__":

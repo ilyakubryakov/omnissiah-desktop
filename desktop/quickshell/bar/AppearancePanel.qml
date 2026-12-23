@@ -84,11 +84,11 @@ ColumnLayout {
         "Spacing unit": ["panelTab", "text"], "Focus ring width": ["panelTab", "text"],
         "Desktop widgets": ["panelTab", "cards"], "Widget gallery": ["panelTab", "cards"],
         "Widget presets": ["panelTab", "cards"], "Widget surface": ["panelTab", "cards"],
-        "Desktop cards": ["panelTab", "cards"], "Show Today card": ["panelTab", "cards"], "Show agent office": ["panelTab", "cards"], "Show music visualizer": ["panelTab", "cards"]
+        "Desktop cards": ["panelTab", "cards"]
     })
     function reveal(target) {
-        const toolTitles = {"Show Today card": "Meeting agenda", "Show agent office": "Agent office", "Show music visualizer": "Visualizer"}
-        const tab = targetTabs[target]
+        const tool = ["Meeting agenda", "Agent office", "Visualizer"].includes(target)
+        const tab = targetTabs[tool ? "Widget gallery" : target]
         let changed = false
         if (["UI metrics", "Spacing unit", "Focus ring width"].includes(target) && !root.advancedMetrics) {
             root.advancedMetrics = true
@@ -98,10 +98,7 @@ ColumnLayout {
             root[tab[0]] = tab[1]
             changed = true
         }
-        if (toolTitles[target]) {
-            const title = toolTitles[target]
-            Qt.callLater(() => { if (widgetLoader.item) widgetLoader.item.showTool(title) })
-        }
+        if (!changed && tool && widgetLoader.item) widgetLoader.item.showTool(target)
         return changed
     }
 
@@ -568,7 +565,7 @@ ColumnLayout {
         }
         SettingsRow {
             title: "Panel mode"
-            subtitle: "Auto adapts each display by width (Laptop below 2200 px, Desktop on wide screens)"
+            subtitle: "Auto uses Laptop on built-in displays and below 2200 px, Desktop on wider external displays"
             Segmented {
                 model: [{id: "auto", title: "Auto"}, {id: "laptop", title: "Laptop"}, {id: "desktop", title: "Desktop"}]
                 current: ShellLayout.panelMode

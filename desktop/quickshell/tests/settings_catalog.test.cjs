@@ -26,7 +26,24 @@ assert.ok(context.matches('a', 'network').length <= 3);
 assert.ok(context.search('desktop cards').some(p => p.id === 'panels'));
 assert.equal(context.matches('today', 'panels')[0].target, 'Show Today card');
 assert.equal(context.matches('show agent office', 'panels')[0].target, 'Show agent office');
-assert.match(fs.readFileSync(__dirname + '/../bar/AppearancePanel.qml', 'utf8'), /"Show agent office": \["panelTab", "cards"\]/);
+{
+  const desktop = fs.readFileSync(__dirname + '/../bar/DesktopPanel.qml', 'utf8');
+  const appearance = fs.readFileSync(__dirname + '/../bar/AppearancePanel.qml', 'utf8');
+  const aliases = vm.runInNewContext('(' + desktop.match(/const gallery = (\{[^}]+\})/)[1] + ')');
+  const targetTabs = vm.runInNewContext(appearance.match(/property var targetTabs: (\(\{[\s\S]+?\}\))/)[1]);
+  const reveal = appearance.match(/^    function reveal\(target\) \{[\s\S]*?^    \}/m)[0];
+  for (const [legacyTarget, title] of [['Show Today card', 'Meeting agenda'], ['Show agent office', 'Agent office'],
+                                       ['Show music visualizer', 'Visualizer'], ['Desktop cards', 'Widget gallery']]) {
+    const calls = [];
+    const panel = {root:{panelTab:'look'}, targetTabs, widgetLoader:{item:{showTool: t => calls.push(t)}}};
+    vm.runInNewContext(reveal, panel);
+    assert.equal(aliases[legacyTarget], title);
+    assert.equal(panel.reveal(title), true);
+    assert.equal(panel.root.panelTab, 'cards');
+    assert.equal(panel.reveal(title), false);
+    assert.deepEqual(calls, title === 'Widget gallery' ? [] : [title]);
+  }
+}
 assert.equal(context.matches('autostart', 'session')[0].target, 'Startup Apps');
 const apps = fs.readFileSync(__dirname + '/../bar/ApplicationSettings.qml', 'utf8');
 for (const [query, label] of [['duotone', 'Icon tint'], ['monochrome', 'Icon tint'], ['монохром', 'Icon tint'],

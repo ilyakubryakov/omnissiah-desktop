@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -108,6 +109,167 @@ out.write_bytes(b'result')
         with patch.dict(os.environ, PATH=str(self.root), CODEX_HOME=str(auth), OPENAI_API_KEY='fixture'):
             result = studio.generate('example prompt', [('photo.png', b'thumbnail')], sandbox)
         self.assertEqual(result.read_bytes(), b'result')
+
+    def test_cancel_during_reference_read_stops_before_generation(self):
+        previous = signal.getsignal(signal.SIGTERM)
+        def interrupt(_):
+            self.assertTrue(callable(signal.getsignal(signal.SIGTERM)))
+            signal.raise_signal(signal.SIGTERM)
+        with patch.object(studio, 'references', side_effect=interrupt), \
+                patch.object(studio, 'generate') as generate, self.assertRaises(SystemExit):
+            self.call(folder='file:///fixture')
+        generate.assert_not_called()
+        self.assertIs(signal.getsignal(signal.SIGTERM), previous)
+        self.assertFalse((self.root/'Pictures').exists())
+
+    def test_late_cancel_reports_the_published_file(self):
+        previous = signal.getsignal(signal.SIGTERM)
+        link = os.link
+        def completed(src, dst):
+            link(src, dst)
+            self.assertEqual(signal.getsignal(signal.SIGTERM), signal.SIG_IGN)
+            signal.raise_signal(signal.SIGTERM)
+        output = io.StringIO()
+        with patch.object(studio, 'screens', return_value=[self.screen]), \
+                patch.object(studio, 'generate'), patch.object(studio, 'raster', return_value=b'png'), \
+                patch.object(os, 'link', side_effect=completed):
+            studio.request(io.BytesIO(json.dumps(self.req).encode()), output)
+        self.assertEqual(Path(json.loads(output.getvalue())['path']).read_bytes(), b'png')
+        self.assertIs(signal.getsignal(signal.SIGTERM), previous)
+
+    @unittest.skipUnless(shutil.which('quickshell'), 'Quickshell required')
+    def test_refresh_folder_and_late_cancel_offscreen(self):
+        shell = shutil.which('quickshell')
+        helper = self.root/'.local/bin/oninix-desktop'
+        helper.parent.mkdir(parents=True)
+        helper.write_text(f"#!{sys.executable}\n" + """import json, signal, sys, time
+from pathlib import Path
+if sys.argv[1:] != ['wallpaper-studio']:
+    print('{}')
+    sys.exit(0)
+req = json.load(sys.stdin)
+if req['op'] == 'info':
+    counter = Path.home()/'refresh'
+    n = int(counter.read_text()) + 1 if counter.exists() else 0
+    counter.write_text(str(n))
+    names = [['DP', 'HDMI'], ['HDMI', 'DP'], ['DP'], ['DP', 'HDMI']][min(3, n)]
+    outputs = [dict(name=name, width=3200 if name == 'HDMI' else 1920, height=1080) for name in names]
+    print(json.dumps(dict(outputs=outputs, colors={}, installed=True)))
+elif req['op'] == 'references':
+    if req['folder'] != 'file:///fixture':
+        print(json.dumps(dict(error='Unreadable folder')))
+        sys.exit(1)
+    print(json.dumps(dict(refs=[dict(name='fixture.png')])))
+elif req['op'] == 'generate':
+    assert req['output']['name'] == 'HDMI'
+    assert req['refs'][0]['name'] == 'fixture.png'
+    if req['prompt'] == 'first':
+        print(json.dumps(dict(path='/first.png', directory='file:///fixture')))
+        sys.exit(0)
+    if req['prompt'] == 'retry':
+        print(json.dumps(dict(error='No image')))
+        sys.exit(1)
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    (Path.home()/'committed').touch()
+    time.sleep(0.35)
+    print(json.dumps(dict(path='/fixture.png', directory='file:///fixture')), flush=True)
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    signal.raise_signal(signal.SIGTERM)
+""")
+        helper.chmod(0o700)
+        source = self.root/'quickshell'
+        shutil.copytree(Path(__file__).resolve().parents[1], source, ignore=shutil.ignore_patterns("tests", "assets"))
+        fixture = source/'studio.qml'
+        fixture.write_text("""import QtQuick
+import QtTest
+import Quickshell
+import Quickshell.Io
+import "bar"
+
+ShellRoot {
+    FloatingWindow {
+        implicitWidth: 680; implicitHeight: 640
+        WallpaperStudio { id: studio; slot: "shared"; width: 660 }
+        FileView { id: saved; path: Quickshell.env("HOME") + "/committed"; printErrors: false
+                   watchChanges: true; onFileChanged: reload() }
+        TestCase {
+            when: true
+            function test_studio() {
+                tryVerify(() => !studio.busy && studio.outputs.length === 2)
+                const display = findChild(studio, "wallpaperDisplay")
+                display.currentIndex = 1
+                findChild(studio, "wallpaperPrompt").text = "fixture"
+                compare(studio.screen.name, "HDMI")
+                studio.start({op:"info"})
+                studio.start({op:"references", folder:"file:///fixture"})
+                tryVerify(() => !studio.busy)
+                compare(display.currentIndex, 0)
+                compare(studio.screen.name, "HDMI")
+                compare(studio.folder, "file:///fixture")
+                compare(studio.refs.length, 1)
+                studio.start({op:"info"})
+                tryVerify(() => !studio.busy)
+                compare(studio.missingOutput, "HDMI")
+                verify(!studio.ready)
+                studio.start({op:"info"})
+                tryVerify(() => studio.ready)
+                compare(studio.screen.width, 3200)
+                studio.start({op:"references", folder:"file:///fixture"})
+                studio.start({op:"references", folder:"file:///unreadable"})
+                compare(studio.folder, "")
+                compare(studio.refs.length, 0)
+                studio.start({op:"info"})
+                tryVerify(() => !studio.busy)
+                compare(studio.referenceError, "Unreadable folder")
+                verify(!studio.ready)
+                studio.generate()
+                verify(!studio.busy)
+                studio.clearReferences()
+                verify(studio.ready)
+                studio.start({op:"references", folder:"file:///fixture"})
+                tryVerify(() => studio.ready && studio.refs.length === 1)
+                const prompt = findChild(studio, "wallpaperPrompt")
+                prompt.text = "first"
+                studio.generate()
+                tryVerify(() => !studio.busy)
+                compare(studio.result.path, "/first.png")
+                prompt.text = "retry"
+                studio.generate()
+                studio.start({op:"info"})
+                tryVerify(() => !studio.busy)
+                compare(studio.generationError, "No image")
+                compare(studio.result.path, "/first.png")
+                prompt.text = "cancel"
+                studio.generate()
+                tryVerify(() => { saved.reload(); return saved.loaded }, 1500)
+                studio.start({op:"info"})
+                verify(studio.refreshQueued)
+                studio.cancel()
+                verify(!studio.refreshQueued)
+                tryVerify(() => !studio.busy)
+                verify(studio.refreshRequired && !studio.ready)
+                compare(studio.lateDirectory, "file:///fixture")
+                compare(studio.result.path, "/first.png")
+                console.log("STUDIO_OK")
+            }
+            function cleanupTestCase() { Qt.callLater(Qt.quit) }
+        }
+    }
+}
+""")
+        runtime = self.root/'run'
+        runtime.mkdir(mode=0o700)
+        bus = f'unix:path={runtime}/absent'
+        env = dict(HOME=str(self.root), PATH=str(helper.parent), LANG='C.UTF-8', XDG_RUNTIME_DIR=str(runtime),
+                   XDG_STATE_HOME=str(self.root), QT_QPA_PLATFORM='offscreen', QT_QUICK_BACKEND='software',
+                   DBUS_SESSION_BUS_ADDRESS=bus, DBUS_SYSTEM_BUS_ADDRESS=bus, PIPEWIRE_RUNTIME_DIR=str(runtime))
+        result = subprocess.run([shell, '--no-color', '-p', str(fixture)], env=env, text=True,
+                                capture_output=True, timeout=10)
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn('STUDIO_OK', output)
+        self.assertEqual((self.root/'refresh').read_text(), '5')
+        self.assertNotRegex(output, r'Binding loop|TypeError|ReferenceError|FAIL!')
 
     def test_cancel_does_not_save(self):
         with patch.object(studio, 'generate', side_effect=SystemExit(143)), self.assertRaises(SystemExit):

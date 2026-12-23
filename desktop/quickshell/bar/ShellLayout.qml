@@ -38,7 +38,9 @@ Singleton {
     }
     function desktopPayload(data) {
         return data.extras ? Object.assign({}, data, {
-            widgets: data.widgets.filter(id => !Lagoon.toolId(id)), sets: {}
+            widgets: data.widgets.filter(id => !Lagoon.toolId(id)),
+            // Keep persisted mode selections separate from the inherited tools added for display.
+            sets: Lagoon.settings(layout === "lagoon" ? state.lagoon : state.desktopWidgets?.[layout]).sets
         }) : data
     }
     function forMode(data) {
@@ -70,14 +72,17 @@ Singleton {
             delete update.widgets
         }
         if (selection.extras && (update.widgets || update.sets)) {
-            if (!ShellPrefs.loaded) return false
+            if (!ShellPrefs.loaded || !DesktopCardPrefs.loaded) return false
             update.extras = false
             update.widgets = update.widgets ?? selection.widgets
             if (!update.sets) {
+                const saved = desktopPayload(selection).sets
                 update.sets = {}
-                for (const [mode, ids] of Object.entries(selection.sets))
-                    update.sets[mode] = update.widgets.filter(id => !Lagoon.toolId(id))
+                for (const [mode, ids] of Object.entries(selection.sets)) {
+                    // Only inherited modes follow an edit to the shared selection.
+                    update.sets[mode] = saved[mode] ? ids : update.widgets.filter(id => !Lagoon.toolId(id))
                         .concat(ids.filter(id => Lagoon.toolId(id)))
+                }
             }
         }
         const next = Lagoon.settings(Object.assign({}, selection, update))
@@ -385,7 +390,8 @@ Singleton {
     }
     property var queue: []
     property string error: ""
-    readonly property bool busy: writer.running || queue.length > 0
+    property bool startingWriter: false
+    readonly property bool busy: startingWriter || writer.running || queue.length > 0
     function change(args) {
         if (args[0] === "layout") changingStyle = true
         const patch = isLagoon ? Lagoon.dockPatch(args[0], args[1]) : null
@@ -394,17 +400,32 @@ Singleton {
         pump()
     }
     function pump() {
-        if (writer.running || !queue.length) return
+        if (startingWriter || writer.running || !queue.length) return
+        startingWriter = true
         const args = queue[0]
         queue = queue.slice(1)
         writer.command = ["oninix-desktop", "appearance"].concat(args)
         writer.running = true
     }
+    // Quickshell does not emit onExited when the executable cannot start.
+    Timer {
+        interval: 500
+        running: root.startingWriter && !writer.running
+        onTriggered: {
+            if (!root.startingWriter || writer.running) return
+            root.startingWriter = false
+            root.error = "Could not start the layout helper. Try again."
+            store.reload()
+            root.pump()
+        }
+    }
     Process {
         id: writer
+        onStarted: root.startingWriter = false
         stdout: StdioCollector { onStreamFinished: { try { const result = JSON.parse(text); if (result.error) root.error = result.error } catch (_) {} } }
         stderr: StdioCollector { onStreamFinished: if (text.trim()) root.error = text.trim() }
         onExited: (code, status) => {
+            root.startingWriter = false
             if (code === 0) {
                 root.error = ""
                 ShellPrefs.refresh()

@@ -210,6 +210,14 @@ function matchesApp(id, c, apps) {
     return cls === key || cls === CLASS_OF[key] || (!!entry && (entry.startupClass || "").toLowerCase() === cls)
 }
 
+function dockClientId(client, pinned, apps, index) {
+    for (var i = 0; i < pinned.length; i++) {
+        if (matchesApp(pinned[i], client, apps)) return pinned[i]
+    }
+    var cls = className(client)
+    return index[cls] || ("class:" + cls)
+}
+
 function isMinimized(c) {
     return !!(c && c.workspace && c.workspace.name === "special:minimized")
 }
@@ -513,16 +521,11 @@ function dockSlots(clients, pinnedIds, apps, minimizedOrder, showRunning, groupi
 
     for (var j = 0; j < list.length; j++) {
         var c = list[j]
-        var matchedPin = ""
-        for (var k = 0; k < pinned.length; k++) {
-            if (matchesApp(pinned[k], c, apps)) { matchedPin = pinned[k]; break }
-        }
-        if (matchedPin) {
-            byPinned[matchedPin].push(c)
+        var resolved = dockClientId(c, pinned, apps, index)
+        if (byPinned[resolved]) {
+            byPinned[resolved].push(c)
             continue
         }
-        var cls = className(c)
-        var resolved = index[cls] || ("class:" + cls)
         if (isVisibleRegular(c)) {
             if (showRunning) {
                 if (!unpinnedRunning[resolved]) {
@@ -558,8 +561,8 @@ function dockSlots(clients, pinnedIds, apps, minimizedOrder, showRunning, groupi
     })
     for (var m = 0; m < minClients.length; m++) {
         var mc = minClients[m]
-        if (pinned.some(function (id) { return matchesApp(id, mc, apps) })) continue
-        var mId = index[className(mc)] || ("class:" + className(mc))
+        var mId = dockClientId(mc, pinned, apps, index)
+        if (byPinned[mId]) continue
         if (!unpinnedRunning[mId] && unpinnedMinOnlyIds.indexOf(mId) < 0) unpinnedMinOnlyIds.push(mId)
     }
 

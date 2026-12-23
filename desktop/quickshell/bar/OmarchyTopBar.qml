@@ -32,12 +32,12 @@ PanelWindow {
     readonly property string screenName: topBar.modelData ? topBar.modelData.name : (topBar.screen ? topBar.screen.name : "")
     readonly property int screenWidth: topBar.width > 0 ? topBar.width : (topBar.modelData ? topBar.modelData.width : Shared.DesktopStyle.px(1920))
     readonly property bool laptopMode: ShellLayout.panelMode === "laptop"
-        || (ShellLayout.panelMode !== "desktop" && (Sys.laptop || /^(?:eDP|LVDS|DSI)(?:-|$)/i.test(screenName) || screenWidth < Shared.DesktopStyle.px(2200)))
+        || (ShellLayout.panelMode !== "desktop" && (/^(?:eDP|LVDS|DSI)(?:-|$)/i.test(screenName) || screenWidth < 2200))
     readonly property string telemetry: ["full", "quiet", "hub"].includes(ShellLayout.dockTelemetry) ? ShellLayout.dockTelemetry : "auto"
     readonly property bool compactTelemetry: laptopMode
     readonly property bool customized: Widgets.hasOverrides(ShellPrefs.widgetLayouts.omarchy)
         || Widgets.omarchyReordered(ShellPrefs.widgetLayouts.omarchy)
-        || Object.keys(ShellPrefs.widgetLibrary).some(id => ShellPrefs.widgetLibrary[id].target !== "desktop")
+        || Object.keys(ShellPrefs.widgetLibrary).some(id => id.startsWith("w_") && ShellPrefs.widgetLibrary[id].target !== "desktop")
         || Widgets.telemetry.some(id => WidgetData.alerts[id])
     readonly property bool hubTelemetry: telemetry === "hub"
     readonly property bool shortClock: screenWidth < Shared.DesktopStyle.px(1000)

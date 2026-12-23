@@ -33,6 +33,23 @@ class DockStyleTest(unittest.TestCase):
     def shell_config(self):
         return json.loads((self.state / "theme/shell.json").read_text())
 
+    def test_inherited_widget_baseline_preserves_tools_and_detects_conflicts(self):
+        before = dict(widgets=["controls", "oninixtoday"], extras=True, placement="mirror",
+                      screens="main", tint="wallpaper", opacity=88, radius=18, width=264,
+                      island="pill", align="center", dockPosition="bottom", dockVisibility="always",
+                      dockIconSize=40, dockMagnify="off")
+        after = before | dict(widgets=["clock"], extras=False)
+        appearance.appearance_action(["layout", "lagoon"])
+        appearance.appearance_action(["lagoon", json.dumps(before)])
+        def update(snapshot):
+            appearance.appearance_action(["lagoon", "lagoon", "widgets,extras",
+                                          json.dumps(after), json.dumps(snapshot)])
+        with self.assertRaisesRegex(ValueError, "Desktop widgets changed"):
+            update(before | dict(widgets=[]))
+        update(before)
+        self.assertEqual(self.shell_config()["lagoon"]["widgets"], ["clock"])
+        self.assertFalse(self.shell_config()["lagoon"]["extras"])
+
     def test_style_changes_preserve_panel_preferences(self):
         if not {"beos", "plasma"}.issubset(getattr(appearance, "VALID_LAYOUTS", ())):
             self.skipTest("Requires the v0.4.2 appearance helper from p042-scripts")

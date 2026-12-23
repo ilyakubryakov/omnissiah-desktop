@@ -51,8 +51,8 @@ function selection(saved, base, modes) {
     const data = settings(saved)
     if (!data.extras) return data
     data.widgets = withTools(data.widgets, base)
-    for (const mode of Object.keys(modes))
-        data.sets[mode] = withTools(data.widgets, Object.assign({}, base, modes[mode]))
+    for (const mode of Object.keys(Object.assign({}, modes, data.sets)))
+        data.sets[mode] = withTools(data.sets[mode] ?? data.widgets, Object.assign({}, base, modes[mode]))
     return data
 }
 

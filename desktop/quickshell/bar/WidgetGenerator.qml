@@ -39,6 +39,16 @@ Item {
         interval: 100000
         onTriggered: { root.cancel(); root.error = "Generation timed out." }
     }
+    // A missing executable emits neither onExited nor a completed stdout stream.
+    Timer {
+        interval: 500
+        running: root.pending && !worker.running
+        onTriggered: {
+            if (!root.pending || worker.running) return
+            root.cancel()
+            root.error = "Could not run the widget helper. Try again."
+        }
+    }
     Process {
         id: worker
         command: [DesktopData.helper, "widget-draft"]

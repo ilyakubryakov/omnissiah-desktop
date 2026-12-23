@@ -559,3 +559,12 @@ assert.equal(ctx.topBarItemRadius(4, 6, 22), 2, 'tighter top bar softens Seg chi
 assert.equal(ctx.topBarItemRadius(0, 10, 22), 0, 'square top bar squares workspace pills');
 assert.equal(ctx.topBarItemRadius(10, 0, 22), 0, 'Panel corners = Square zeroes top bar items');
 assert.equal(ctx.topBarItemRadius(10, 10, -4), 0, 'negative unlaid-out height never returns negative radius');
+
+// A laptop can drive built-in and external outputs at the same time.
+const compact = source('OmarchyTopBar.qml').match(/property bool laptopMode: ([\s\S]*?)\n    readonly/)[1];
+for (const [screenName, screenWidth, panelMode, expected] of [
+    ['eDP-1', 3200, 'auto', true], ['DP-2', 3440, 'auto', false], ['HDMI-A-1', 2199, 'auto', true],
+    ['DP-2', 2200, 'auto', false], ['eDP-1', 1600, 'desktop', false], ['DP-2', 3440, 'laptop', true],
+]) {
+    assert.equal(vm.runInNewContext(compact, {screenName, screenWidth, ShellLayout:{panelMode}, Sys:{laptop:true}}), expected);
+}

@@ -350,10 +350,12 @@ def normalize_preferences(value):
                 result.setdefault('widgetLayouts', {})[style] = layout
     legacy = result.get('widgetLayouts', {}).get('omarchy', {})
     if 'hubFollowAi' not in value and any(legacy.get(k) for k in ('modes', 'groups', 'pins')):
-        hidden = {k for k, v in legacy['modes'].items() if v == 'hidden'}
-        if 'care' in hidden and 'updates' not in legacy['order'] and not legacy['modes'].get('updates'):
-            hidden.add('updates')
-        result['hubPins'] = [key for key in HUB_PIN_IDS if key not in hidden]
+        # Preserve explicitly saved pins, including an empty selection.
+        if not isinstance(hub_pins, list):
+            hidden = {k for k, v in legacy['modes'].items() if v == 'hidden'}
+            if 'care' in hidden and 'updates' not in legacy['order'] and not legacy['modes'].get('updates'):
+                hidden.add('updates')
+            result['hubPins'] = [key for key in HUB_PIN_IDS if key not in hidden]
         result['hubFollowAi'] = False
     else:
         result['hubFollowAi'] = value.get('hubFollowAi') is not False

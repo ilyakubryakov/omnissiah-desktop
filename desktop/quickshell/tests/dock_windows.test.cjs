@@ -87,4 +87,34 @@ dock.dragSlotKey = anchor.slotKey;
 dock.dragAppId = "kitty";
 render([third]);
 assert.equal(dock.dragAppId, "");
+
+// StartupWMClass and Terminal=true must use the same app for splitting and live title changes.
+const binding = read("DockWindows.qml").match(/readonly property var inputs: (\{[\s\S]*?^    \})/m)[1];
+for (const style of ["omarchy", "lagoon"]) {
+    for (const pinned of [[], ["CustomTool"]]) {
+        const client = { ...kitty("0x42", "shell"), class: "tool-window" };
+        const env = {
+            Dock, ShellLayout: { layout: style, isDock: true, dockGrouping: "terminals", dockRunning: true },
+            PinnedApps: { visibleIds: pinned }, Minimized: { order: {} },
+            AppIcons: { apps: { CustomTool: { startupClass: "tool-window", runInTerminal: true } } },
+            Hypr: { clients: [client], title: () => "agent: codex" },
+        };
+        state.inputs = vm.runInNewContext("(function () " + binding + ")()", env);
+        state.refresh();
+        const slot = (pinned.length ? state.model.pinned : state.model.extra)[0];
+        assert.equal(slot.appId, "CustomTool");
+        assert.equal(slot.agentKey, "codex");
+    }
+}
+
+const customized = read("OmarchyTopBar.qml").match(/property bool customized: ([\s\S]*?)\n    readonly/)[1];
+const prefs = { widgetLayouts:{}, widgetLibrary:{resources: {target:"panel", threshold:85}} };
+const bar = { Widgets:{hasOverrides:()=>false, omarchyReordered:()=>false, telemetry:["resources"]},
+              ShellPrefs:prefs, WidgetData:{alerts:{}} };
+assert.equal(vm.runInNewContext(customized, bar), false, "threshold edits preserve rich telemetry");
+bar.WidgetData.alerts.resources = true;
+assert.equal(vm.runInNewContext(customized, bar), true, "an active critical condition still displaces rich telemetry");
+bar.WidgetData.alerts = {};
+prefs.widgetLibrary.w_123456789abc = {target:"both"};
+assert.equal(vm.runInNewContext(customized, bar), true, "custom panel widget is shown");
 console.log("Dock window lifecycle passed");

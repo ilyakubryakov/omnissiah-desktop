@@ -91,7 +91,9 @@ FloatingWindow {
         DesktopData.page = page; CalendarAccounts.opened = page === "calendars"
         requiredStyle = section === "panels" && typeof Catalog.styleHint === "function"
             ? Catalog.styleHint(target, ShellLayout.layout) : ""
-        focusText = target === "Desktop widgets" ? "Widget gallery" : requiredStyle ? "Desktop style"
+        const gallery = {"Desktop widgets": "Widget gallery", "Desktop cards": "Widget gallery",
+            "Show Today card": "Meeting agenda", "Show agent office": "Agent office", "Show music visualizer": "Visualizer"}
+        focusText = section === "panels" && Object.prototype.hasOwnProperty.call(gallery, target) ? gallery[target] : requiredStyle ? "Desktop style"
             : target === "Panel widgets" && ShellLayout.isBeos ? "Deskbar replicants" : target || ""
         highlightY = -1; restoreScroll.restart()
         DesktopData.refresh()

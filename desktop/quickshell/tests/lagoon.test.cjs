@@ -94,3 +94,25 @@ assert.deepEqual(plain(ctx.dockPatch('dock-radius', 'default')), { dockRadius: n
 assert.equal(ctx.dockPatch('unknown-cmd', 'x'), null);
 
 console.log('Lagoon logic: catalog, clamping, layout pages, overflow and dockPatch passed');
+
+// Mode-specific content survives legacy visibility expansion, even without card overrides.
+const legacyModes = ctx.selection({widgets: ["controls"], extras: true, sets: {work: ["clock", "tasks"], call: []}},
+    {today: true}, {work: {today: false, office: true}})
+assert.deepEqual(Array.from(legacyModes.sets.work), ["clock", "tasks", "oninixoffice"])
+assert.deepEqual(Array.from(legacyModes.sets.call), ["oninixtoday"])
+
+// A membership edit may freeze inherited tools only after both preference sources are ready.
+const shell = fs.readFileSync(path.join(dir, 'ShellLayout.qml'), 'utf8');
+const writes = [];
+const editor = vm.createContext({Lagoon: ctx, ShellPrefs: {loaded: true}, DesktopCardPrefs: {loaded: false},
+    loaded: true, changingStyle: false, ownWidgets: false, selection: legacyModes,
+    state: {lagoon:{sets:{work:['clock','tasks'], call:[]}}}, layout:'lagoon', change: args => writes.push(args)});
+for (const name of ['desktopPayload', 'patchDesktop']) {
+    vm.runInContext(shell.match(new RegExp('^    function ' + name + '\\([^\\n]*\\) \\{[\\s\\S]*?^    \\}', 'm'))[0], editor);
+}
+assert.equal(editor.patchDesktop({widgets:['clock']}), false);
+assert.equal(writes.length, 0);
+editor.DesktopCardPrefs.loaded = true;
+assert.equal(editor.patchDesktop({widgets:['clock']}), true);
+assert.deepEqual(JSON.parse(writes[0][4]).sets, editor.state.lagoon.sets);
+assert.deepEqual(JSON.parse(writes[0][3]).sets, plain(legacyModes.sets));

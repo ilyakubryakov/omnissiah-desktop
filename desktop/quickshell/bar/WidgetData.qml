@@ -30,7 +30,10 @@ Singleton {
         Sys.users += subscribed ? 1 : -1
     }
     onNeedSamplesChanged: syncSamples()
-    Component.onCompleted: syncSamples()
+    Component.onCompleted: {
+        syncSamples()
+        Qt.callLater(updateAlerts)
+    }
     Component.onDestruction: { if (subscribed) Sys.users-- }
 
     function defaultSpec(source) {

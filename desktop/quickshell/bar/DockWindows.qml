@@ -11,9 +11,13 @@ Singleton {
         if (!ShellLayout.isDock) return null
         const titles = {}
         if (ShellLayout.dockGrouping !== "grouped") {
-            for (const c of Hypr.clients)
-                if (Dock.isDockClient(c) && Dock.isTerminalApp("", c, AppIcons.apps))
-                    titles[c.address] = Hypr.title(c)
+            const apps = AppIcons.apps
+            const index = Dock.classIndex(apps)
+            for (const c of Hypr.clients) {
+                if (!Dock.isDockClient(c)) continue
+                const id = Dock.dockClientId(c, PinnedApps.visibleIds, apps, index)
+                if (Dock.isTerminalApp(id, c, apps)) titles[c.address] = Hypr.title(c)
+            }
         }
         return { clients: Hypr.clients, pinned: PinnedApps.visibleIds, apps: AppIcons.apps,
                  minimized: Minimized.order, running: ShellLayout.dockRunning,

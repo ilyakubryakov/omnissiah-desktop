@@ -29,6 +29,22 @@ class ShellPreferencesWidgetTest(unittest.TestCase):
     def read_prefs(self):
         return json.loads((self.tmp / "state/theme/control-center.json").read_text())
 
+    def test_hub_pins_survive_legacy_layout_and_round_trip(self):
+        for pins in ([], ["resources"]):
+            plain = oninix_shell.normalize_preferences({"hubPins": pins})
+            self.assertTrue(plain["hubFollowAi"])
+            self.assertEqual(plain["hubPins"], pins)
+            for follow in (None, False, True):
+                data = {"hubPins": pins, "widgetLayouts": {"omarchy": {"modes": {"care": "hidden"}}}}
+                if follow is not None:
+                    data["hubFollowAi"] = follow
+                saved = oninix_shell.normalize_preferences(data)
+                self.assertEqual(saved["hubPins"], pins)
+                self.assertEqual(saved["hubFollowAi"], follow is True)
+                again = oninix_shell.normalize_preferences(saved)
+                self.assertEqual(again["hubPins"], pins)
+                self.assertEqual(again["hubFollowAi"], follow is True)
+
     def test_custom_widget_create_edit_and_delete(self):
         wid = oninix_shell.save_widget(oninix_shell.preferences(), {
             "id": "",

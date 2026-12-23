@@ -147,7 +147,21 @@ def generate(prompt, images, tmp):
     return files[0]
 
 
-def request(stream):
+def request(stream, output=None):
+    def cancel(*_):
+        raise SystemExit(143)
+
+    previous = signal.signal(signal.SIGTERM, cancel)
+    try:
+        result = _request(stream)
+        if output is not None:
+            print(json.dumps(result), file=output, flush=True)
+        return result
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+def _request(stream):
     raw = stream.read(16385)
     if len(raw) > 16384:
         raise ValueError('Request too large.')
@@ -172,19 +186,16 @@ def request(stream):
               f'Compose for a centered crop to {size} pixels. Keep the focal point inside the safe area, '
               'leaving calm space for icons. No UI, text or watermark. Match the color roles, prioritize '
               f'background and accent: {json.dumps(colors)}. Scene: {json.dumps(prompt, ensure_ascii=False)}')
-    def cancel(*_):
-        raise SystemExit(143)
-    previous = signal.signal(signal.SIGTERM, cancel)
-    try:
-        with tempfile.TemporaryDirectory(prefix='wallpaper-', dir=os.getenv('XDG_RUNTIME_DIR') or None) as scratch:
-            png = raster(generate(prompt, refs, Path(scratch)), size)
-        target = Path.home()/'Pictures'/'Wallpapers'/'Generated'
-        target.mkdir(mode=0o700, parents=True, exist_ok=True)
-        path = target/f'Wallpaper-{size}-{uuid.uuid4().hex[:12]}.png'
-        with tempfile.NamedTemporaryFile(dir=target, prefix='.render-') as f:
-            f.write(png)
-            f.flush()
-            os.link(f.name, path)
-        return dict(path=str(path), url=path.as_uri(), directory=target.as_uri())
-    finally:
-        signal.signal(signal.SIGTERM, previous)
+    with tempfile.TemporaryDirectory(prefix='wallpaper-', dir=os.getenv('XDG_RUNTIME_DIR') or None) as scratch:
+        png = raster(generate(prompt, refs, Path(scratch)), size)
+    target = Path.home()/'Pictures'/'Wallpapers'/'Generated'
+    target.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = target/f'Wallpaper-{size}-{uuid.uuid4().hex[:12]}.png'
+    with tempfile.NamedTemporaryFile(dir=target, prefix='.render-') as f:
+        f.write(png)
+        f.flush()
+        # Commit point. Finish the atomic link and flush its reply together.
+        # A late cancellation must still tell the panel where the file went.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        os.link(f.name, path)
+    return dict(path=str(path), url=path.as_uri(), directory=target.as_uri())

@@ -361,10 +361,9 @@ def merge_lagoon_widgets(saved, draft, keys, before):
         if 'extras' in saved and (saved['extras'] is True) != before['extras']:
             raise ValueError(conflict)
         if 'widgets' in keys and isinstance(saved.get('widgets'), list):
-            widgets = selection(saved['widgets'])
-            if before['extras']:
-                widgets = [item for item in widgets if isinstance(item, str) and not item.startswith('oninix')]
-            if widgets != before['widgets']:
+            def comparable(ids):
+                return [item for item in selection(ids) if not before['extras'] or not item.startswith('oninix')]
+            if comparable(saved['widgets']) != comparable(before['widgets']):
                 raise ValueError(conflict)
     for key in keys & {'sets', 'cards'}:
         old = before.get(key, {}) if before else {}
