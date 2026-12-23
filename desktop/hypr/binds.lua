@@ -33,6 +33,11 @@ end
 bind("SUPER + N", hl.dsp.exec_cmd("oninix-shell ipc call notebook toggle"), "notebook: notes, calculator and timers")
 bind("SUPER + SHIFT + N", hl.dsp.exec_cmd("oninix-shell ipc call notebook capture"), "notebook: add selected text to the open note")
 bind("SUPER + Y", hl.dsp.exec_cmd("oninix-shell ipc call shelf toggle"), "shelf: drop box for files, pictures and text")
+if os.getenv("ONINIX_DEVICE_CONTROL") == "1" then
+    local devices = "/run/current-system/sw/bin/oninix-devices"
+    bind("SUPER + CTRL + Escape", hl.dsp.exec_cmd(devices .. " stop"), "stop sharing this desktop", { locked = true })
+    bind("SUPER + ALT + R", hl.dsp.exec_cmd(devices), "choose a trusted device")
+end
 if installed("1password") then
     bind("CTRL + ALT + space", app("1password --quick-access"), "1Password quick access")
 end

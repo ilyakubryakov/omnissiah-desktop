@@ -14,6 +14,9 @@ Set these in `/etc/nixos/settings.nix` under `oninix`. Everything not listed her
 | `oninix.hardware.gpu` | `nvidia`, `amd`, `intel` or `none` | Graphics driver profile. |
 | `oninix.hardware.laptop` | bool, false | Laptop lid, backlight and power handling. |
 | `oninix.hardware.autoMount` | bool, false | Mount removable media in the desktop session. |
+| `oninix.trustedDevices.devices` | attribute set, empty | Device identities and public keys, including the local device. See [pairing](../../../docs/trusted-devices.md). |
+| `oninix.trustedDevices.desktop` | bool, false | Share an unlocked display with a paired device for up to five minutes. |
+| `oninix.trustedDevices.approvals` | bool, false | Review one prebuilt system over a separate paired SSH terminal. |
 
 ## Desktop and greeter
 

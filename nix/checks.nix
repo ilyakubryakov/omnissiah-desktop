@@ -20,6 +20,7 @@ runCommand "oninix-checks" { nativeBuildInputs = [ fleetwright nodejs testPython
   HOME=$TMPDIR python3 -IB nix/tests/test_agents_live.py
   HOME=$TMPDIR python3 -IB nix/tests/test_shelf_dictation.py
   HOME=$TMPDIR python3 -IB nix/tests/test_updates.py
+  HOME=$TMPDIR python3 -IB nix/tests/test_trusted_devices.py
   HOME=$TMPDIR python3 -IB nix/tests/test_core_hypr.py
   HOME=$TMPDIR python3 -IB nix/tests/test_icon_themes.py
   HOME=$TMPDIR python3 -IB nix/tests/test_noctalia_additions.py
