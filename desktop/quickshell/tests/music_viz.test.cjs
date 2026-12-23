@@ -228,8 +228,8 @@ assert.match(cards, /Region \{ item: visualizer\.visible && !root\.editing \? vi
 assert.match(cards, /WlrLayershell\.layer: WlrLayer\.Bottom/);
 assert.match(cards, /WlrLayershell\.keyboardFocus: WlrKeyboardFocus\.None/);
 assert.match(viewSource, /readonly property bool controlsShown: !card \|\| \(actionsEnabled && pointer\.hovered\)/);
-assert.match(read('bar/AppearancePanel.qml'), /"Show music visualizer": \["panelTab", "cards"\]/);
-const searchLabel = read('bar/AppearancePanel.qml').match(/"Show music visualizer": "([^"]+)"/)[1];
+assert.match(read('bar/AppearancePanel.qml'), /"Widget gallery": \["panelTab", "cards"\]/);
+const searchLabel = read('bar/DesktopPanel.qml').match(/"Show music visualizer": "([^"]+)"/)[1];
 const galleryTitle = read('bar/LagoonLogic.js').match(/id:\s*"oninixvisualizer",\s*title:\s*"([^"]+)",\s*group: "Desktop"/)[1];
 assert.ok(galleryTitle.toLowerCase().includes("visualizer"));
 assert.equal(searchLabel, galleryTitle, 'appearance search opens the matching visualizer gallery item');

@@ -76,7 +76,7 @@ ColumnLayout {
         if (worker.running) worker.signal(15)
     }
     readonly property string activeTheme: DesktopData.appearance.schedule?.palette || ""
-    onActiveThemeChanged: if (outputs.length) start({op: "info"})
+    onActiveThemeChanged: if (outputs.length || worker?.pending) start({op: "info"})
     Component.onCompleted: start({op: "info"})
     Component.onDestruction: cancel()
 

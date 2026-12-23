@@ -152,9 +152,11 @@ if req['op'] == 'info':
     counter = Path.home()/'refresh'
     n = int(counter.read_text()) + 1 if counter.exists() else 0
     counter.write_text(str(n))
-    names = [['DP', 'HDMI'], ['HDMI', 'DP'], ['DP'], ['DP', 'HDMI']][min(3, n)]
+    if n == 0:
+        time.sleep(0.25)
+    names = [['DP', 'HDMI'], ['DP', 'HDMI'], ['HDMI', 'DP'], ['DP'], ['DP', 'HDMI']][min(4, n)]
     outputs = [dict(name=name, width=3200 if name == 'HDMI' else 1920, height=1080) for name in names]
-    print(json.dumps(dict(outputs=outputs, colors={}, installed=True)))
+    print(json.dumps(dict(outputs=outputs, colors=dict(accent='#123456' if n else '#ffffff'), installed=True)))
 elif req['op'] == 'references':
     if req['folder'] != 'file:///fixture':
         print(json.dumps(dict(error='Unreadable folder')))
@@ -173,6 +175,7 @@ elif req['op'] == 'generate':
     (Path.home()/'committed').touch()
     time.sleep(0.35)
     print(json.dumps(dict(path='/fixture.png', directory='file:///fixture')), flush=True)
+    Path(__file__).chmod(0o600)
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
     signal.raise_signal(signal.SIGTERM)
 """)
@@ -195,7 +198,11 @@ ShellRoot {
         TestCase {
             when: true
             function test_studio() {
+                tryVerify(() => studio.busy && !studio.outputs.length)
+                DesktopData.appearance = Object.assign({}, DesktopData.appearance, {schedule:{palette:"other"}})
+                verify(studio.refreshQueued)
                 tryVerify(() => !studio.busy && studio.outputs.length === 2)
+                compare(studio.colors.accent, "#123456")
                 const display = findChild(studio, "wallpaperDisplay")
                 display.currentIndex = 1
                 findChild(studio, "wallpaperPrompt").text = "fixture"
@@ -250,6 +257,10 @@ ShellRoot {
                 verify(studio.refreshRequired && !studio.ready)
                 compare(studio.lateDirectory, "file:///fixture")
                 compare(studio.result.path, "/first.png")
+                // The fixture removed its execute bit. Quickshell emits no exit on failed start.
+                studio.start({op:"info"})
+                tryVerify(() => !studio.busy, 3000)
+                verify(!!studio.error && !studio.ready)
                 console.log("STUDIO_OK")
             }
             function cleanupTestCase() { Qt.callLater(Qt.quit) }
@@ -268,7 +279,7 @@ ShellRoot {
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
         self.assertIn('STUDIO_OK', output)
-        self.assertEqual((self.root/'refresh').read_text(), '5')
+        self.assertEqual((self.root/'refresh').read_text(), '6')
         self.assertNotRegex(output, r'Binding loop|TypeError|ReferenceError|FAIL!')
 
     def test_cancel_does_not_save(self):
