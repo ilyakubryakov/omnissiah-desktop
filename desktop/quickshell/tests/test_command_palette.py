@@ -130,7 +130,7 @@ class CommandPaletteBackendTest(unittest.TestCase):
 
     def test_launcher_cli_routes_all_scopes_via_ipc_and_offers_recovery(self):
         main = runpy.run_path(str(BIN / "oninix-launcher"))["main"]
-        with patch.dict(os.environ, WAYLAND_DISPLAY="", PATH=""), patch.object(sys, "argv", ["oninix-launcher"]), \
+        with patch.dict(os.environ, WAYLAND_DISPLAY="", PATH="", USER=""), patch.object(sys, "argv", ["oninix-launcher"]), \
                 patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=b"true\n")) as ipc:
             main()
             self.assertEqual(ipc.call_args.args[0], ["oninix-shell", "ipc", "call", "commands", "toggle"])
@@ -342,7 +342,7 @@ class CommandPaletteBackendTest(unittest.TestCase):
         # parse_sessions ignores malformed lines and sorts by activity
         parsed = agent_tmux.parse_sessions(
             f"{project}\t10\tclaude-demo\t0\t$2\t1:100\t0\t✳ Topic A\n"
-            f"{project}\t20\tcodex-demo\t1\t$5\t1:101\t1\tTopic B\n"
+            f"{project}\t20\tcodex-demo\t1\t$5\t1:101\t%1:243\tTopic B\n"
             "bad\tline\n"
         )
         entries = parsed[os.path.realpath(project)]
@@ -376,13 +376,14 @@ class CommandPaletteBackendTest(unittest.TestCase):
         project = self.home
         name, sid, generation = "codex-demo", "$0", "33:999"
         for pending in (False, True):
-            output = f"{project}\t10\t{name}\t0\t{sid}\t{generation}\t{int(pending)}\tTopic\n"
+            token = "%1:243" if pending else ""
+            output = f"{project}\t10\t{name}\t0\t{sid}\t{generation}\t{token}\tTopic\n"
             failed = SimpleNamespace(returncode=1, stderr="")
             with patch.object(agent_tmux, "list_sessions", return_value=SimpleNamespace(returncode=0, stdout=output)), \
-                    patch.object(agent_tmux, "agent_pane", return_value=None), \
+                    patch.object(agent_tmux, "agent_pane", return_value=("%1", "243")), \
                     patch.object(agent_tmux, "tmux", return_value=failed) as command, \
                     patch.object(agent_tmux, "notify") as notify:
-                self.assertEqual(agent_tmux.end_session(project, sid, name, generation, pending), 1)
+                self.assertEqual(agent_tmux.end_session(project, sid, name, generation, pending, token), 1)
                 self.assertEqual(command.call_args.args[-1], agent_tmux.REFUSED)
                 self.assertIn("refused", notify.call_args.args[0])
             with patch.object(agent_tmux, "list_sessions", return_value=SimpleNamespace(returncode=0, stdout=output)), \
@@ -392,8 +393,48 @@ class CommandPaletteBackendTest(unittest.TestCase):
                 wait.assert_called_once()
 
     @unittest.skipUnless(shutil.which("tmux"), "requires a private tmux server")
+    def test_force_close_is_bound_to_the_confirmed_process(self):
+        server = ["tmux", "-f", "/dev/null", "-S", str(self.home / "force.sock")]
+        tmux = agent_tmux.tmux
+        name = Path(sys.executable).name + "-demo"
+
+        def current():
+            return agent_tmux.verified_sessions(agent_tmux.list_sessions().stdout)[str(self.home)][0]
+
+        with patch.object(agent_tmux, "TMUX", server), patch.object(agent_tmux, "notify"), \
+                patch.dict(os.environ, SHELL="/bin/sh"):
+            try:
+                agent = [sys.executable, "-c", "import signal,time; signal.signal(signal.SIGINT,signal.SIG_IGN); "
+                         "open('ready','w').close(); time.sleep(15)"]
+                tmux("new-session", "-d", "-c", str(self.home), "-s", name, "--", *agent).check_returncode()
+                for _ in range(100):
+                    if (self.home / "ready").exists():
+                        break
+                    time.sleep(.02)
+                entry = current()
+                old = ":".join(agent_tmux.agent_pane(entry.id, entry.tool))
+                ticks = iter([0, 11])
+                clock = SimpleNamespace(monotonic=lambda: next(ticks), sleep=lambda _: None)
+                with patch.object(agent_tmux, "time", clock):
+                    self.assertEqual(agent_tmux.end_session(self.home, entry.id, name, entry.generation, False), 1)
+                self.assertEqual(current().pending_token, old)
+                args = (self.home, entry.id, entry.name, entry.generation, True)
+                tmux("respawn-pane", "-k", "-t", "%0", "--", *agent).check_returncode()
+                self.assertFalse(current().stop_pending)
+                self.assertEqual(agent_tmux.end_session(*args, old), 1)
+                new = ":".join(agent_tmux.agent_pane(entry.id, entry.tool))
+                self.assertNotEqual(old, new)
+                tmux("set-option", "-t", entry.id, agent_tmux.STOP_PENDING, new).check_returncode()
+                self.assertEqual(agent_tmux.end_session(*args, old), 1)
+                self.assertEqual(current().pending_token, new)
+                self.assertEqual(agent_tmux.end_session(*args, new), 0)
+                self.assertNotEqual(tmux("has-session", "-t", entry.id).returncode, 0)
+            finally:
+                tmux("kill-server")
+
+    @unittest.skipUnless(shutil.which("tmux"), "requires a private tmux server")
     def test_tmux_pane_identity_after_first_interrupt(self):
-        for action in ("move", "respawn", "exit-split", "exit-session"):
+        for action in ("move", "move-sole", "respawn", "exit-split", "exit-session"):
             with self.subTest(action=action):
                 self._replace_agent_pane(action)
 
@@ -428,7 +469,7 @@ time.sleep(15)
                     time.sleep(.02)
                 self.assertTrue((self.home / "ready").exists())
                 tmux("new-session", "-d", "-s", "other", "--", "sleep", "15").check_returncode()
-                if action != "exit-session":
+                if action not in ("exit-session", "move-sole"):
                     tmux("split-window", "-t", "$0", "-d", "--", "sleep", "15").check_returncode()
                 entries = agent_tmux.parse_sessions(agent_tmux.list_sessions().stdout)
                 entry = next(s for s in entries[str(self.home)] if s.name == "codex-demo")
@@ -445,7 +486,7 @@ time.sleep(15)
                                 if (self.home / "interrupts").exists():
                                     break
                                 time.sleep(.01)
-                            if action == "move":
+                            if action.startswith("move"):
                                 tmux("move-pane", "-s", "%0", "-t", "$1").check_returncode()
                             elif action == "respawn":
                                 tmux("respawn-pane", "-k", "-t", "%0", "--", "sleep", "15").check_returncode()
@@ -466,7 +507,7 @@ time.sleep(15)
                 self.assertEqual(rc, 1)
                 self.assertEqual(results, [0, 1])
                 self.assertEqual(tmux("display-message", "-t", "%0", "-p", "#{session_id}").stdout.strip(),
-                                 "$1" if action == "move" else "$0")
+                                 "$1" if action.startswith("move") else "$0")
             finally:
                 tmux("kill-server")
 

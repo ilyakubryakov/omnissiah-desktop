@@ -28,6 +28,7 @@ class Session(NamedTuple):
     id: str
     generation: str
     stop_pending: bool
+    pending_token: str = ""
 
     @property
     def tool(self):
@@ -140,9 +141,11 @@ def parse_sessions(output):
             continue
         # Strip leading status glyphs. The default hostname is not a topic.
         title = re.sub(r"^[^\w(\[]+", "", title).strip()
+        # Legacy boolean flags cannot authorize an unknown process.
+        token = pending if re.fullmatch(r"%[0-9]+:[1-9][0-9]*", pending) else ""
         sessions.setdefault(os.path.realpath(path), []).append(
             Session(int(activity), name, attached != "0", "" if title == hostname else title,
-                    sid, generation, pending == "1"))
+                    sid, generation, bool(token), token))
     for entries in sessions.values():
         entries.sort(key=lambda entry: (entry.activity, int(entry.id[1:])), reverse=True)
     return sessions
@@ -293,7 +296,16 @@ def agent_pane(sid, tool):
     return None
 
 
-def end_session(directory, sid, name, generation, force):
+def verified_sessions(output):
+    sessions = parse_sessions(output)
+    for entries in sessions.values():
+        for index, entry in enumerate(entries):
+            if entry.stop_pending and agent_pane(entry.id, entry.tool) != tuple(entry.pending_token.split(":")):
+                entries[index] = entry._replace(stop_pending=False, pending_token="")
+    return sessions
+
+
+def end_session(directory, sid, name, generation, force, expected_token=""):
     def current():
         result = list_sessions(recover=True)
         if result.returncode:
@@ -301,7 +313,7 @@ def end_session(directory, sid, name, generation, force):
             if result.stderr.startswith("no server running on ") or "No such file or directory" in result.stderr:
                 return None
             raise ValueError(result.stderr.strip() or f"tmux exited with status {result.returncode}")
-        entries = parse_sessions(result.stdout).get(os.path.realpath(directory), [])
+        entries = verified_sessions(result.stdout).get(os.path.realpath(directory), [])
         target = matching_session(entries, sid, name)
         return target if target is not None and target.generation == generation else None
 
@@ -310,7 +322,7 @@ def end_session(directory, sid, name, generation, force):
         # calls, including the pane id used for the second Ctrl+C.
         condition = session_condition(sid, generation)
         if force:
-            condition = "#{&&:" + condition + ",#{==:#{" + STOP_PENDING + "},1}}"
+            condition = "#{&&:" + condition + ",#{==:#{" + STOP_PENDING + "}," + session.pending_token + "}}"
         target = sid
         if pane:
             # move-pane can change the owner, and respawn-pane can reuse both
@@ -319,15 +331,18 @@ def end_session(directory, sid, name, generation, force):
             identity = "#{pane_id}:#{pane_pid}:#{pane_dead}"
             expected = target + ":" + pid + ":0"
             condition = "#{&&:" + condition + ",#{==:" + identity + "," + expected + "}}"
-        result = tmux("if-shell", "-F", "-t", target, condition, shlex.join(command), REFUSED)
+        # A leading % followed by a colon-bearing token is a tmux parser
+        # directive even though shlex considers it safe without quotes.
+        action = shlex.join(command)
+        if command[0] == "set-option":
+            action = shlex.join(command[:-1]) + " '" + command[-1] + "'"
+        result = tmux("if-shell", "-F", "-t", target, condition, action, REFUSED)
         if result.returncode:
             raise ValueError(result.stderr.strip() or "Session or pane changed. Action refused.")
 
     def exited(pane):
         # A split can outlive the agent. Check all sessions to distinguish
         # disappearance from move-pane. Never adopt a replacement process.
-        if current() is None:
-            return True
         result = tmux("list-panes", "-a", "-F", "#{pane_id}\t#{session_id}\t#{pane_pid}\t#{pane_dead}")
         if result.returncode:
             if current() is None:
@@ -344,40 +359,41 @@ def end_session(directory, sid, name, generation, force):
 
     try:
         session = current()
-        if session is None or force != session.stop_pending:
+        if (session is None or force != session.stop_pending
+                or (force and expected_token != session.pending_token)):
             notify(f"{name} changed or is no longer live. Nothing was closed.")
             return 1
         if force:
-            guarded("kill-session", "-t", sid)
+            guarded("kill-session", "-t", sid, pane=tuple(session.pending_token.split(":")))
             return 0
         # Pin the pane that actually started the agent. Do not interrupt a shell
         # in a split, or switch targets if the first Ctrl+C closes the pane.
         pane = agent_pane(sid, session.tool)
-        if pane:
-            deadline = time.monotonic() + 10
-            guarded("send-keys", "-t", pane[0], "C-c", pane=pane)
-            time.sleep(0.5)
-            try:
-                guarded("send-keys", "-t", pane[0], "C-c", pane=pane)
-            except ValueError:
-                # The agent can exit between the first and second interrupts.
-                if exited(pane):
-                    return 0
-                raise
-            while time.monotonic() < deadline:
-                if exited(pane):
-                    return 0
-                time.sleep(0.25)
-        if current() is None:
-            return 0
+        if not pane:
+            raise ValueError("No matching agent process. Nothing was closed.")
+        deadline = time.monotonic() + 10
+        guarded("send-keys", "-t", pane[0], "C-c", pane=pane)
+        time.sleep(0.5)
         try:
-            guarded("set-option", "-t", sid, STOP_PENDING, "1", pane=pane)
+            guarded("send-keys", "-t", pane[0], "C-c", pane=pane)
         except ValueError:
-            if pane and exited(pane):
+            # The agent can exit between the first and second interrupts.
+            if exited(pane):
                 return 0
             raise
-        reason = "did not exit" if pane else "has no identifiable agent pane"
-        notify(f"{name} {reason}. Open Actions again to offer Force close.")
+        while time.monotonic() < deadline:
+            if exited(pane):
+                return 0
+            time.sleep(0.25)
+        if exited(pane):
+            return 0
+        try:
+            guarded("set-option", "-t", sid, STOP_PENDING, ":".join(pane), pane=pane)
+        except ValueError:
+            if exited(pane):
+                return 0
+            raise
+        notify(f"{name} did not exit. Open Actions again to offer Force close.")
         return 1
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         notify(f"Could not end {name}: {error}")

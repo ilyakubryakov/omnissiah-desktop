@@ -323,9 +323,9 @@ def agent_sessions(recover: bool = False) -> dict[str, list[agent_tmux.Session]]
         return {}
     try:
         result = agent_tmux.list_sessions(recover=recover)
+        return agent_tmux.verified_sessions(result.stdout) if result.returncode == 0 else {}
     except (OSError, subprocess.TimeoutExpired):
         return {}
-    return agent_tmux.parse_sessions(result.stdout) if result.returncode == 0 else {}
 
 
 def attach_session(directory: Path, entry: agent_tmux.Session) -> None:
@@ -499,10 +499,11 @@ def run_session(relative: str, entry: agent_tmux.Session, action: str) -> None:
         raise ValueError("Session changed")
     if action == "attach":
         attach_session(directory, current)
-    elif action == "end" and current.stop_pending == entry.stop_pending:
+    elif (action == "end" and current.stop_pending == entry.stop_pending
+          and current.pending_token == entry.pending_token):
         # --end-session repeats the check inside tmux before sending any keys.
         launch([SELF, "--end-session", str(directory), current.id, current.name, current.generation,
-                "force" if current.stop_pending else "graceful"])
+                *(["force", current.pending_token] if current.stop_pending else ["graceful"])])
     else:
         raise ValueError("Invalid or stale session action")
 
@@ -621,8 +622,10 @@ def main() -> None:
         oninix_commands.serve(sys.modules[__name__])
     elif len(args) == 5 and args[0] == "--attach":
         raise SystemExit(agent_tmux.attach(*args[1:]))
-    elif len(args) == 6 and args[0] == "--end-session" and args[-1] in {"force", "graceful"}:
-        raise SystemExit(agent_tmux.end_session(*args[1:-1], force=args[-1] == "force"))
+    elif len(args) == 6 and args[0] == "--end-session" and args[-1] == "graceful":
+        raise SystemExit(agent_tmux.end_session(*args[1:-1], force=False))
+    elif len(args) == 7 and args[0] == "--end-session" and args[-2] == "force":
+        raise SystemExit(agent_tmux.end_session(*args[1:-2], force=True, expected_token=args[-1]))
     elif len(args) >= 3 and args[0] == "--tmux" and args[1] in AGENTS:
         agent_tmux.run_in_tmux(args[1], args[2:])
     elif args == ["refresh"]:
