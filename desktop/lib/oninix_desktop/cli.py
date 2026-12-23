@@ -155,6 +155,9 @@ def main():
                 before = shell.snapshot()
                 result = action(command, args)
                 shell.remember(before)
+        elif command == 'wallpaper-studio' and not args:
+            from . import wallpaper_studio
+            result = wallpaper_studio.request(sys.stdin.buffer)
         elif command == 'wallpaper-preview' and len(args) <= 1:
             result = appearance.wallpaper_thumbnail(*args)
         elif command == 'data' and args in (['agent-budget'], ['agent-budget', '--refresh']):

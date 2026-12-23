@@ -45,6 +45,7 @@ var items = {
              ["Schedule", "light dark schedule sun day night светлая темная расписание"],
              ["Wallpaper", "wallpaper background обои фон"], ["Dim & blur behind windows", "dim blur wallpaper windows затемнение размытие обои окна"],
              ["Open wallpaper gallery", "gallery picker галерея"],
+             ["Generate wallpaper", "prompt palette codex references background генерация обоев палитра"],
              ["Saved looks", "preset look сохраненный вид пресет"]],
     panels: [["Desktop style", "classic omarchy dock beos haiku plasma breeze layout стиль док омарчи беос хайку плазма бриз"],
              ["Terminal opacity", "kitty terminal transparency opacity blur терминал прозрачность размытие блюр"],

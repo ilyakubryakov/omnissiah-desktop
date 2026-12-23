@@ -55,11 +55,12 @@ ColumnLayout {
         "Telegram": ["themeTab", "palette"], "Slack": ["themeTab", "palette"],
         "Schedule": ["themeTab", "schedule"], "Day palette": ["themeTab", "schedule"],
         "Wallpaper": ["themeTab", "wallpaper"], "Open wallpaper gallery": ["themeTab", "wallpaper"],
+        "Generate wallpaper": ["themeTab", "wallpaper"],
         "Dim & blur behind windows": ["themeTab", "wallpaper"],
         "Saved looks": ["themeTab", "looks"],
         "Panel size": ["panelTab", "look"], "Panel opacity": ["panelTab", "look"], "Rounded corners": ["panelTab", "look"],
         "Panel shape": ["panelTab", "look"], "Group colors": ["panelTab", "look"], "Button accents": ["panelTab", "look"],
-        "Dock visibility": ["panelTab", "layout"], "Dock icons": ["panelTab", "layout"], "Dock magnification": ["panelTab", "layout"],
+        "Dock visibility": ["panelTab", "layout"], "Window grouping": ["panelTab", "layout"], "Dock icons": ["panelTab", "layout"], "Dock magnification": ["panelTab", "layout"],
         "Dock corner radius": ["panelTab", "layout"], "Position": ["panelTab", "layout"],
         "Deskbar": ["panelTab", "layout"], "Deskbar replicants": ["panelTab", "look"],
         "Window tab double-click": ["panelTab", "layout"],
@@ -474,6 +475,22 @@ ColumnLayout {
             title: "Image"
             subtitle: root.selectedWallpaper ? root.selectedWallpaper.split("/").pop() : "No image selected"
             UiButton { text: "Open wallpaper gallery"; glyph: "\u{F02E9}"; onClicked: DesktopData.showWallpapers(root.targetSlot) }
+        }
+        SettingsRow {
+            visible: !root.liveWallpaperView
+            title: "Generate wallpaper"
+            stacked: true
+            Loader {
+                Layout.fillWidth: true
+                // Keep a started request and its preview when navigating between tabs.
+                property bool opened: false
+                active: opened || (wallpaperGroup.visible && !root.liveWallpaperView)
+                onLoaded: opened = true
+                sourceComponent: WallpaperStudio {
+                    slot: root.targetSlot
+                    onApplyImage: (slot, path) => root.act(["wallpaper", slot, path])
+                }
+            }
         }
         SettingsRow {
             title: "Dim & blur behind windows"
