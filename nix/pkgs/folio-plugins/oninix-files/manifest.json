@@ -1,0 +1,15 @@
+{
+  "folio": 1,
+  "poll": { "command": ["./run", "list"], "every": 86400 },
+  "section": { "title": "Paired Folders" },
+  "actions": [
+    {
+      "id": "import-media",
+      "label": "Import Camera Media",
+      "command": ["./run", "import"],
+      "types": ["image/*", "video/*"],
+      "files": true,
+      "busy": "Importing camera media…"
+    }
+  ]
+}

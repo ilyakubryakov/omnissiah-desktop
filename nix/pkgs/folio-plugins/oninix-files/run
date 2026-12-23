@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""Opt-in Folio shortcuts for existing SSHFS mounts and selected camera media."""
+from contextlib import ExitStack, contextmanager
+import ctypes
+from datetime import datetime
+import errno
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+import sys
+
+MEDIA = {".jpg", ".jpeg", ".heic", ".png", ".dng", ".mov", ".mp4", ".m4v"}
+LIMIT = 32768
+BATCH = 256
+
+
+def local(value):
+    if not isinstance(value, str) or not value.isprintable():
+        raise ValueError
+    if value.startswith("~/"):
+        value = str(Path.home()) + value[1:]
+    path = Path(value)
+    if path.anchor != "/" or path == Path("/") or ".." in path.parts or str(path) != value:
+        raise ValueError
+    return path
+
+
+@contextmanager
+def directory(path):
+    flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW
+    with ExitStack() as stack:
+        fd = os.open("/", flags)
+        stack.callback(os.close, fd)
+        for part in path.parts[1:]:
+            fd = os.open(part, flags, dir_fd=fd)
+            stack.callback(os.close, fd)
+        yield fd
+
+
+def private(fd):
+    info = os.fstat(fd)
+    if info.st_uid != os.getuid() or info.st_mode & 0o022:
+        raise ValueError
+
+
+def regular(parent, name):
+    # Inspect before opening for I/O, including for device nodes and FIFOs.
+    fd = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=parent)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError
+        return open(f"/proc/self/fd/{fd}", "rb")
+    finally:
+        os.close(fd)
+
+
+def settings():
+    base = os.environ.get("XDG_CONFIG_HOME") or "~/.config"
+    try:
+        with directory(local(base + "/oninix")) as folder, regular(folder, "folio-devices.json") as stream:
+            private(stream.fileno())
+            data = stream.read(LIMIT + 1)
+    except FileNotFoundError:
+        return {}, None
+    if len(data) > LIMIT:
+        raise ValueError
+    config = json.loads(data)
+    if not isinstance(config, dict) or config.keys() - {"folders", "camera"}:
+        raise ValueError
+    entries = config.get("folders", [])
+    if not isinstance(entries, list) or len(entries) > 16:
+        raise ValueError
+    folders = {}
+    for entry in entries:
+        if not isinstance(entry, dict) or entry.keys() != {"name", "mount", "source"}:
+            raise ValueError
+        name, mount, source = entry["name"], local(entry["mount"]), entry["source"]
+        if not isinstance(name, str) or not name.strip() or not name.isprintable() or len(name) > 64:
+            raise ValueError
+        if not isinstance(source, str) or not re.fullmatch(r"[\w.-]+@[\w.-]+:/[^\x00-\x1f]*", source):
+            raise ValueError
+        key = hashlib.sha256(json.dumps([name, str(mount), source]).encode()).hexdigest()
+        folders[key] = (name, mount, source)
+    camera = config.get("camera")
+    if camera is not None:
+        if not isinstance(camera, dict) or camera.keys() != {"source", "destination"}:
+            raise ValueError
+        source, dest = local(camera["source"]), local(camera["destination"])
+        if source.is_relative_to(dest) or dest.is_relative_to(source):
+            raise ValueError
+        camera = source, dest
+    return folders, camera
+
+
+def mount_id(mount, source):
+    def unescape(value):
+        return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), value)
+
+    found = []
+    for line in Path("/proc/self/mountinfo").read_text(errors="surrogateescape").splitlines():
+        record, filesystem = line.split(" - ", 1)
+        fields, fs = record.split(" "), filesystem.split(" ")
+        target = Path(unescape(fields[4]))
+        if fs[0] == "autofs" and mount.is_relative_to(target):
+            raise ValueError
+        if target == mount:
+            if fields[3] != "/" or fs[0] != "fuse.sshfs" or unescape(fs[1]) != source:
+                raise ValueError
+            found.append(fields[0])
+    if len(found) != 1:
+        raise ValueError
+    return found[0]
+
+
+def browse(mount, source):
+    expected = mount_id(mount, source)
+    with directory(mount) as fd:
+        info = Path(f"/proc/self/fdinfo/{fd}").read_text()
+        if not re.search(rf"^mnt_id:\s+{re.escape(expected)}$", info, re.M):
+            raise ValueError
+    return {"path": str(mount)}
+
+
+def snapshot(stream):
+    info = os.fstat(stream.fileno())
+    return info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def rename_exclusive(batch, temp, name):
+    # Some removable filesystems lack hard links. RENAME_NOREPLACE stays atomic.
+    rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if rename is None:
+        raise OSError(errno.ENOSYS, "renameat2 unavailable")
+    if rename(batch, os.fsencode(temp), batch, os.fsencode(name), 1):
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
+
+
+def copy_media(stream, before, batch, name):
+    temp = ".partial-" + secrets.token_hex(8)
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=batch)
+    try:
+        with os.fdopen(fd, "wb") as target:
+            remaining = before[0]
+            while remaining:
+                chunk = stream.read(min(remaining, 1024 * 1024))
+                if not chunk:
+                    raise ValueError
+                target.write(chunk)
+                remaining -= len(chunk)
+            target.flush()
+            os.utime(fd, ns=(os.fstat(fd).st_atime_ns, before[1]))
+            os.fsync(fd)
+        if before != snapshot(stream):
+            raise ValueError
+        try:
+            os.link(temp, name, src_dir_fd=batch, dst_dir_fd=batch)
+        except OSError as exc:
+            if exc.errno not in (errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS, errno.EINVAL):
+                raise
+            rename_exclusive(batch, temp, name)
+            temp = None
+    finally:
+        if temp is not None:
+            os.unlink(temp, dir_fd=batch)
+
+
+def import_media(source, dest, selected):
+    if not 1 <= len(selected) <= BATCH:
+        return {"error": f"Select 1 to {BATCH} files per import."}
+    with ExitStack() as stack:
+        root = stack.enter_context(directory(dest))
+        flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+        output = os.open(".", flags, dir_fd=root)
+        stack.callback(os.close, output)
+        private(output)
+        files = {}
+        for arg in selected:
+            path = local(arg)
+            if (not path.is_relative_to(source) or path == source
+                    or path.suffix.lower() not in MEDIA or path.name.startswith(".")):
+                return {"error": "Select supported media under the configured camera folder."}
+            if path.name in files:
+                return {"error": "Import files with the same name in separate batches."}
+            with directory(path.parent) as parent:
+                stream = stack.enter_context(regular(parent, path.name))
+            before = snapshot(stream)
+            if not before[0]:
+                raise ValueError
+            files[path.name] = stream, before
+        space = os.fstatvfs(output)
+        if sum(before[0] for _, before in files.values()) > space.f_bavail * space.f_frsize:
+            return {"error": "Not enough space in the import destination."}
+        folder = datetime.now().strftime("Import-%Y%m%d-%H%M%S-") + secrets.token_hex(4)
+        os.mkdir(folder, mode=0o700, dir_fd=output)
+        batch = os.open(folder, flags, dir_fd=output)
+        stack.callback(os.close, batch)
+        copied = 0
+        try:
+            try:
+                for name, (stream, before) in files.items():
+                    copy_media(stream, before, batch, name)
+                    copied += 1
+            finally:
+                # Persist completed entries even if a later copy failed.
+                os.fsync(batch)
+                os.fsync(output)
+        except (OSError, ValueError) as exc:
+            reason = "Copy or disk sync failed."
+            if isinstance(exc, ValueError):
+                reason = "Source media changed."
+            elif isinstance(exc, FileExistsError):
+                reason = "A name is already in use."
+            elif exc.errno in (errno.EPERM, errno.EOPNOTSUPP, errno.ENOSYS, errno.EINVAL):
+                reason = "Destination does not support safe import."
+            return {"error": f"{reason} Check {folder} ({copied} of {len(files)} copied). Keep the originals."}
+    return {"path": str(dest / folder), "notice": f"Imported {len(files)} media files."}
+
+
+def run(args):
+    try:
+        folders, camera = settings()
+        if args == ["list"]:
+            return {"items": [{"id": key, "name": name, "icon": "peer",
+                               "open": {"run": ["./run", "browse", key]}}
+                              for key, (name, _, _) in folders.items()],
+                    "actions": ["import-media"] if camera else []}
+        if len(args) == 2 and args[0] == "browse" and args[1] in folders:
+            _, mount, source = folders[args[1]]
+            return browse(mount, source)
+        if args[:1] == ["import"] and camera:
+            return import_media(*camera, args[1:])
+    except (OSError, ValueError, RecursionError):
+        if args == ["list"]:
+            print("Check folio-devices.json syntax, paths, ownership and permissions.", file=sys.stderr)
+            return {"items": [], "actions": []}
+        if args[:1] == ["import"]:
+            return {"error": "Import stopped. Check the selection, destination and any completed copies."}
+        return {"error": "Check the configured SSHFS mount and refresh Folio."}
+    return {"error": "Action unavailable. Refresh Folio."}
+
+
+if __name__ == "__main__":
+    print(json.dumps(run(sys.argv[1:])))

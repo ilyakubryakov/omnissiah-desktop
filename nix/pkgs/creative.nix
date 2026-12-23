@@ -1,6 +1,6 @@
 { lib, stdenv, fetchFromGitHub, cmake, ninja, pkg-config, qt6, kdePackages
 , wayland, wayland-protocols, wayland-scanner, libdeflate, glib, fontconfig, zlib
-, ffmpeg, tesseract, wl-clipboard, xdg-utils
+, ffmpeg, tesseract, wl-clipboard, xdg-utils, python3
 , libarchive, xdg-terminal-exec, ffmpegthumbnailer }:
 let
   desktop = { name, version, owner ? "omacom", rev, hash }:
@@ -43,6 +43,10 @@ let
       '' + lib.optionalString (name == "folio") ''
         cp -R ${./folio-plugins/oninix-phone} "$out/share/folio/plugins/oninix-phone"
         test -x "$out/share/folio/plugins/oninix-phone/run"
+        files="$out/share/folio/plugins/oninix-files"
+        install -Dm644 ${./folio-plugins/oninix-files/manifest.json} "$files/manifest.json"
+        install -Dm755 ${./folio-plugins/oninix-files/run} "$files/run"
+        substituteInPlace "$files/run" --replace-fail '#!/usr/bin/env python3' '#!${python3}/bin/python3 -I'
         test -f "$out/share/applications/folio.desktop"
         grep -Fq 'Name=org.freedesktop.FileManager1' "$out/share/dbus-1/services/org.omarchy.folio.FileManager1.service"
         test -f "$out/share/xdg-desktop-portal/portals/folio.portal"
