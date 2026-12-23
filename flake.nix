@@ -297,6 +297,10 @@
           assert hyprGreeterConfig.oninix.greeter.quickshell.host == "hyprland";
           assert isoConfig.services.greetd.settings.initial_session.user == "nixos";
           assert !isoConfig.services.greetd.restart;
+          assert isoConfig.oninix.titlebars.enable -> builtins.any
+            (pkg: builtins.elem (toString pkg + "/lib/omarchy-hyprland-titlebars/titlebars.so")
+              (lib.splitString "\n" isoConfig.environment.etc."oninix/titlebars-enabled".text))
+            isoConfig.isoImage.storeContents;
           pkgs.writeText "oninix-greeter-single-shell-evaluated" (builtins.unsafeDiscardStringContext
             (builtins.concatStringsSep "\n" [
               demoConfig.services.greetd.settings.default_session.command

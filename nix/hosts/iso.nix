@@ -67,6 +67,12 @@ in
 
   image.baseName = lib.mkForce "oninix-${config.system.nixos.label}-${pkgs.stdenv.hostPlatform.system}";
   isoImage = {
+    # The live session must work offline. Ship the exact output the deferred
+    # service will realise, without adding build dependencies to the ISO.
+    storeContents = lib.optional config.oninix.titlebars.enable
+      (pkgs.callPackage ../pkgs/hyprland-titlebars.nix {
+        hyprland = config.programs.hyprland.package;
+      });
     volumeID = "oninix-${config.system.nixos.release}-${pkgs.stdenv.hostPlatform.uname.processor}";
     grubTheme = config.boot.loader.grub.theme;
     squashfsCompression = "zstd -Xcompression-level 15";
