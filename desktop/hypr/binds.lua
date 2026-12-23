@@ -26,7 +26,7 @@ bind("SUPER + Return", app("kitty"), "terminal")
 bind("SUPER + space", hl.dsp.exec_cmd("oninix-launcher"), "launcher: apps, AI agents, projects, documents")
 bind("SUPER + D", hl.dsp.exec_cmd("oninix-shell ipc call launchpad toggle"), "launchpad: apps in folders")
 bind("SUPER + E", app("folio"), "files")
-bind("SUPER + K", hl.dsp.exec_cmd("oninix-shell ipc call commands toggle"), "command palette")
+bind("SUPER + K", hl.dsp.exec_cmd("oninix-launcher"), "command palette")
 for _, key in ipairs({ "SUPER + P", "SUPER + SHIFT + D", "XF86Display" }) do
     bind(key, hl.dsp.exec_cmd("oninix-shell ipc call displays toggle"), "displays: quick layout switcher (extend / mirror / external / laptop)")
 end
