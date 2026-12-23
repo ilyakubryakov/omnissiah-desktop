@@ -186,6 +186,16 @@ class NotebookDeleteTest(unittest.TestCase):
             notebook.handle(request)
         self.assertFalse(notebook.draft_saved(request))
 
+    def test_unconfirmed_creation_survives_reconnect_without_replay(self):
+        notebook.handle(dict(op='draft', title='A', body='Local', unconfirmed=True))
+        self.assertTrue(notebook.handle(dict(op='status'))['draft']['unconfirmed'])
+        self.assertEqual(notebook.handle(dict(op='list')), [])
+        data = (Path(__file__).resolve().parents[1] / 'bar/NotebookData.qml').read_text()
+        self.assertIn('unconfirmed ? uncertainSave : "Draft kept locally"', data)
+        self.assertIn('unconfirmed = value.draft.unconfirmed === true', data)
+        notebook.handle(dict(op='new', title='A', body='Local'))
+        self.assertEqual(notebook.handle(dict(op='status'))['draft'], {})
+
     def test_reload_flushes_pending_conflict_edits_before_loading(self):
         data = (Path(__file__).resolve().parents[1] / 'bar/NotebookData.qml').read_text()
         reload = data.split('function reloadNote() {')[1].split('\n    }')[0]

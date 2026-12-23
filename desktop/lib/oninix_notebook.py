@@ -694,7 +694,10 @@ def handle(request):
             return result
         if op in ('save', 'new'): return save_note(request, new=op == 'new')
         if op == 'draft':
-            write_json('draft.json', draft_fields(request))
+            draft = draft_fields(request)
+            if request.get('unconfirmed') is True:
+                draft['unconfirmed'] = True
+            write_json('draft.json', draft)
             return {}
         if op == 'delete': return trash_note(request)
         if op == 'calculate': return calculate(request.get('expression', ''))

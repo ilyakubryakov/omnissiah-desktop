@@ -22,6 +22,8 @@ Singleton {
     property string saveState: ""
     property bool dirty: false
     property bool conflict: false
+    property bool unconfirmed: false
+    readonly property string uncertainSave: "Save unconfirmed. Check Quick Notes before saving a copy."
     property bool saving: false
     property bool loading: false
     property int generation: 0
@@ -96,7 +98,7 @@ Singleton {
     function adopt(value) {
         externalId = ""
         note = value; title = value.title || ""; body = value.body || ""
-        dirty = false; conflict = false; saveState = value.id ? "Saved in Obsidian" : "Start typing to create a note"
+        dirty = false; conflict = false; unconfirmed = false; saveState = value.id ? "Saved in Obsidian" : "Start typing to create a note"
         generation++; noteLoaded()
     }
     function edit(newTitle, newBody) {
@@ -109,7 +111,7 @@ Singleton {
         if (saving || loading || (!copy && !dirty)) return
         if (!copy && conflict) {
             autosave.stop()
-            call({op:"draft", id:note.id || "", revision:note.revision || "", title:title, body:body})
+            call({op:"draft", unconfirmed:unconfirmed, id:note.id || "", revision:note.revision || "", title:title, body:body})
             return
         }
         if (!note.id && !title.trim() && !body.trim()) { dirty = false; return }
@@ -161,7 +163,8 @@ Singleton {
         if (request.background && (loading || saving || deleting || dirty || conflict || request.generation !== generation)) return
         if (request.op === "draft") {
             if (request.generation === generation && conflict && !saving)
-                saveState = response.ok ? "Draft kept locally" : "Unsaved. Copy this text before closing."
+                saveState = response.ok ? (unconfirmed ? uncertainSave : "Draft kept locally")
+                    : "Unsaved. Copy this text before closing."
             return
         }
         if (writing) saving = false
@@ -198,7 +201,8 @@ Singleton {
                 initialized = true
                 if (value.draft && (value.draft.body || value.draft.title)) {
                     note = value.draft; title = value.draft.title; body = value.draft.body
-                    dirty = true; conflict = true; saveState = "Recovered draft"
+                    dirty = true; conflict = true; unconfirmed = value.draft.unconfirmed === true
+                    saveState = unconfirmed ? uncertainSave : "Recovered draft"
                     error = "Recovered an unsaved draft. Save a copy, or reload the original."
                     noteLoaded()
                 }
@@ -214,7 +218,7 @@ Singleton {
                 if (value.id !== note.id || value.revision !== note.revision || conflict) adopt(value)
             }
         } else if (writing) {
-            note = value; error = ""; conflict = false
+            note = value; error = ""; conflict = false; unconfirmed = false
             if (request.generation === generation) {
                 dirty = false; saveState = "Saved in Obsidian"
                 if (!title.trim()) { title = value.title; noteLoaded() }
@@ -274,7 +278,8 @@ Singleton {
                 // Publication may have succeeded. Never auto-replay a creation.
                 root.conflict = true
                 root.nextNote = ""
-                root.saveState = "Save unconfirmed. Check Quick Notes before saving a copy."
+                root.unconfirmed = true
+                root.saveState = root.uncertainSave
             }
             root.ready = false; root.saving = false; root.loading = false; root.deleting = false; root.pending = ({})
             root.error = "Notebook disconnected. Your text is still in the editor."
