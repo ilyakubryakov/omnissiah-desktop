@@ -17,6 +17,13 @@ ShellRoot {
         else if (page === "calendar") calendar.toggle()
         else if (page === "notifications") { calendar.opened = false; notifications.toggle() }
         else if (page === "notebook") { calendar.opened = false; notebook.toggle() }
+        else if (page === "timers") {
+            calendar.opened = false
+            notebook.page = "timers"
+            if (!notebook.opened) notebook.toggle()
+        }
+        else if (page === "island") { calendar.opened = false; desktop.show("panels", "Island") }
+        else if (page === "cards") { calendar.opened = false; desktop.show("panels", "Desktop widgets") }
         else { calendar.opened = false; desktop.show(page) }
     }
 
@@ -53,7 +60,7 @@ ShellRoot {
                     return !!panel && (!panel.visible || panel.restartFrameReady)
                 })
             }
-            const primary = (ShellLayout.isDock ? omarchyBars : topBars).instances
+            const primary = (ShellLayout.isLagoon ? lagoonBars : ShellLayout.isDock ? omarchyBars : topBars).instances
             const secondary = (ShellLayout.isDock ? docks : bottomBars).instances
             return outputs.split(",").every(name => {
                 const top = primary.find(bar => bar.screen?.name === name)
@@ -230,12 +237,18 @@ ShellRoot {
         function toggle(): void { MusicViz.toggle() }
     }
     Wallpaper {
+        id: wallpaperHost
         screens: shell.integrated ? shell.workScreens : []
     }
-    DesktopMenu { screens: shell.workScreens; cal: agenda; onOpenPanel: page => shell.openPanel(page) }
+    Binding {
+        target: ShellLayout
+        property: "wallpapers"
+        value: wallpaperHost.wallpapers
+    }
+    DesktopMenu { id: desktopMenu; screens: shell.workScreens; cal: agenda; onOpenPanel: page => shell.openPanel(page) }
     Notebook { id: notebook }
     Component.onCompleted: NotificationService.serve = shell.integrated
-    NotificationDrawer { id: notifications }
+    NotificationDrawer { id: notifications; islands: lagoonBars.instances }
     NotificationPopups { drawerOutput: notifications.opened && notifications.screen ? notifications.screen.name : "" }
     Connections {
         target: DesktopData
@@ -267,13 +280,24 @@ ShellRoot {
     }
     Variants {
         id: omarchyBars
-        model: ShellLayout.isDock ? workScreens : []
+        model: ShellLayout.layout === "omarchy" ? workScreens : []
         OmarchyTopBar {
             readonly property alias restartFrameReady: omarchyFrame.submitted
             RestartFrame { id: omarchyFrame }
             cal: agenda
             onOpenPanel: page => shell.openPanel(page)
             onOpenCalendar: calendar.toggle()
+        }
+    }
+    Variants {
+        id: lagoonBars
+        model: ShellLayout.isLagoon ? workScreens : []
+        LagoonIsland {
+            readonly property alias restartFrameReady: lagoonFrame.submitted
+            RestartFrame { id: lagoonFrame }
+            cal: agenda
+            cards: desktopMenu.lagoonFor(modelData)
+            onOpenPanel: page => shell.openPanel(page)
         }
     }
     Variants {

@@ -24,6 +24,17 @@ PanelWindow {
     }
     readonly property string role: Shared.Screens.main && modelData.name === Shared.Screens.main.name ? "primary" : "secondary"
     readonly property var groups: ShellPrefs.layouts[role][edge]
+    readonly property var visibleGroups: ShellPrefs.layouts[role].top.concat(ShellPrefs.layouts[role].bottom)
+    // Retain the original two-bar defaults until the user customizes these widgets.
+    readonly property bool maintenanceInMetrics: {
+        const saved = ShellPrefs.widgetLayouts.classic
+        const order = saved?.order || []
+        const tail = ["care", "updates"].concat(order.filter(id => id.startsWith("w_")))
+        const moved = order.some(id => id === "care" || id === "updates") && order.slice(-tail.length).join() !== tail.join()
+        const customized = moved || ["care", "updates"].some(id => ShellPrefs.widgetLibrary[id]
+            || saved?.modes?.[id] || saved?.groups?.[id] || saved?.pins?.includes(id))
+        return visibleGroups.includes("metrics") && (!visibleGroups.includes("status") || !customized)
+    }
     readonly property bool editing: ShellPrefs.editingPanels && ShellPrefs.editRole === role
     readonly property var weights: ({launchers: 1, workspaces: 0.9, status: 1.4, media: 1.2, window: 0.8, metrics: 1.5})
     readonly property real weightSum: groups.reduce((sum, name) => sum + weights[name], 0)
@@ -100,10 +111,39 @@ PanelWindow {
                         sourceComponent: ({launchers: launchers, workspaces: workspaces, status: status, media: media, window: window, metrics: metrics})[slot.modelData]
                         Component { id: launchers; BarGroup { group: "launchers"; BarItems { bar: shellWindow; group: "launchers" } } }
                         Component { id: workspaces; BarWorkspaces { bar: shellWindow; budget: slot.budget } }
-                        Component { id: status; BarGroup { group: "status"; BarItems { bar: shellWindow; group: "status" } } }
+                        Component {
+                            id: status
+                            BarGroup {
+                                group: "status"
+                                WidgetStrip {
+                                    style: "classic"
+                                    separateMaintenance: shellWindow.maintenanceInMetrics
+                                    bar: shellWindow
+                                    budget: Math.max(0, slot.budget - remainder.implicitWidth - Shared.DesktopStyle.px(30))
+                                    attention: ({notifications: DesktopData.unreadCount > 0})
+                                }
+                                BarItems {
+                                    id: remainder
+                                    bar: shellWindow
+                                    group: "status"
+                                    separateWidgets: true
+                                    availableWidth: Math.max(0, slot.budget - Shared.DesktopStyle.px(198))
+                                }
+                            }
+                        }
                         Component { id: media; BarGroup { group: "media"; BarMedia { barWindow: shellWindow; availableWidth: Math.min(panelContent.width, slot.budget * 2.8); cal: shellWindow.cal; onOpenCalendar: shellWindow.openCalendar() } } }
                         Component { id: window; BarGroup { group: "window"; BarWindow { barWindow: shellWindow; availableWidth: Math.max(0, slot.budget - Shared.DesktopStyle.px(230)); compact: slot.budget < Shared.DesktopStyle.px(245) } } }
-                        Component { id: metrics; BarGroup { group: "metrics"; BarMetrics { barWindow: shellWindow; availableWidth: panelContent.width } } }
+                        Component {
+                            id: metrics
+                            BarGroup {
+                                group: "metrics"
+                                BarMetrics {
+                                    barWindow: shellWindow
+                                    showMaintenance: shellWindow.maintenanceInMetrics
+                                    availableWidth: panelContent.width
+                                }
+                            }
+                        }
                     }
                 }
                 Rectangle {

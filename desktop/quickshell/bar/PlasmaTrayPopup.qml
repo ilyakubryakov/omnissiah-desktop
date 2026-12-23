@@ -53,7 +53,7 @@ BarPopup {
         fail: "\u{F0BC6}",
         stale: "\u{F14C7}"
     })[doctorLevel] || "\u{F14C7}"
-    readonly property string updatesLevel: Shared.UpdatesData.level
+    readonly property string updatesLevel: Shared.UpdatesData.effectiveLevel
     readonly property bool hasUpdates: updatesLevel === "due" || updatesLevel === "available"
 
     function titleCase(s) {
@@ -81,16 +81,19 @@ BarPopup {
         { id: "tools", title: "Tools", glyph: "\u{F1064}", note: "Actions", tone: Colors.foreground, kind: "detail" },
         { id: "shelf", title: "Shelf", glyph: "\u{F0C3F}", note: "Drop zone", tone: Colors.accent, kind: "action" },
         { id: "notebook", title: "Notebook", glyph: "\u{F03EB}", note: MeetingsData.active ? "Recording" : "Notes", tone: MeetingsData.active ? Colors.red : Colors.accent, kind: "action" },
-        { id: "capture", title: "Capture", glyph: "\u{F0100}", note: StatusState.recording ? "Recording" : "Screen", tone: StatusState.recording ? Colors.red : Colors.foreground, kind: "action" },
+        { id: "capture", title: StatusState.recording ? "Stop" : "Capture",
+          glyph: StatusState.recording ? "\u{F0667}" : "\u{F0100}", note: StatusState.recording ? "Recording" : "Screen",
+          tone: StatusState.recording ? Colors.red : Colors.foreground, kind: "action", token: StatusState.recordingToken },
         { id: "notifications", title: "Inbox", glyph: "\u{F009A}", note: DesktopData.unreadCount > 0 ? DesktopData.unreadCount + " unread" : "Clear", tone: DesktopData.unreadCount > 0 ? Colors.accent : Colors.muted, kind: "action" },
         { id: "power", title: "Session", glyph: "\u{F0425}", note: "Power", tone: Colors.yellow, kind: "detail" }
     ]
 
     function canPin(id) {
-        return (ShellLayout.plasmaAllTrayItems || []).indexOf(id) !== -1
+        return !["microphone", "controls"].includes(id)
+            && (ShellLayout.plasmaAllTrayItems || []).indexOf(id) !== -1
     }
     function isPinnedInline(id) {
-        return (ShellLayout.effectivePlasmaTrayInline || []).indexOf(id) !== -1
+        return ShellLayout.plasmaWidgetVisible(id)
     }
     function togglePinInline(id) {
         ShellLayout.togglePlasmaTrayInline(id)
@@ -104,7 +107,10 @@ BarPopup {
         root.dismiss()
         if (tile.id === "shelf") DesktopData.shelfToggleRequested()
         else if (tile.id === "notebook") root.openPanel("notebook")
-        else if (tile.id === "capture") Quickshell.execDetached(["sh", "-c", "sleep 0.3; exec \"$1\" region", "sh", StatusState.scripts + "shot.sh"])
+        else if (tile.id === "capture") {
+            if (tile.token) StatusState.stopRecording(tile.token)
+            else StatusState.captureAfterClose("region")
+        }
         else if (tile.id === "notifications") DesktopData.notificationsToggleRequested()
     }
 

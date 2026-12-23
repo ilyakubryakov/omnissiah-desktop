@@ -2,13 +2,21 @@ import QtQuick
 import QtQuick.Layouts
 import "../shared" as Shared
 import "BarItemsLogic.js" as Items
+import "WidgetLogic.js" as Widgets
 
 Item {
     id: root
     required property var bar
     required property string group
+    property real availableWidth: 0
+    property bool separateWidgets: false
     property var tokens: []
-    readonly property var placed: ShellPrefs.placed[group] || []
+    readonly property var placed: {
+        const list = ShellPrefs.placed[group] || []
+        if (!separateWidgets) return list
+        const delegated = Widgets.base("classic", ShellPrefs.placed, [])
+        return list.filter(id => !delegated.includes(id))
+    }
     onPlacedChanged: if (!Items.same(placed, tokens)) tokens = placed
     Component.onCompleted: tokens = placed
     readonly property var extras: group === "launchers" ? Minimized.extraIds : []

@@ -20,6 +20,10 @@ Singleton {
         Hyprland.dispatch("hl.dsp.exec_cmd(" + JSON.stringify("uwsm app -- " + cmd) + ")")
     }
 
+    function clickWorkspace(wsId, follow) {
+        Hyprland.dispatch("hl.dsp.focus({ workspace = " + JSON.stringify(String(wsId)) + " })")
+    }
+
     function enqueue(...processes) {
         for (const process of processes) pending.add(process)
         if (!debounce.running) debounce.start()

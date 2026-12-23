@@ -83,7 +83,7 @@ const wanted = fixture => {
     context.pinned = vm.runInNewContext(binding('pinned'), context);
     return vm.runInNewContext(binding('wanted'), context);
 };
-const state = {available: true, open: true, shown: true, cardSeen: false, MprisPlaybackState: {Playing: 1}, DesktopCardPrefs: {loaded: true, cards: {}},
+const state = {available: true, open: true, shown: true, cardSeen: false, MprisPlaybackState: {Playing: 1}, ShellLayout: {lagoonWidgets: []},
     PanelBriefing: {player: {playbackState: 1}}, Shared: {PowerState: {screenOn: true}}};
 assert.equal(wanted(state), true);
 assert.equal(wanted({...state, open: false}), false, 'closed window: no cava');
@@ -91,10 +91,11 @@ assert.equal(wanted({...state, shown: false}), false, 'window not on screen yet:
 assert.equal(wanted({...state, PanelBriefing: {player: {playbackState: 2}}}), false, 'paused: no cava');
 assert.equal(wanted({...state, PanelBriefing: {player: null}}), false, 'no player: no cava');
 assert.equal(wanted({...state, Shared: {PowerState: {screenOn: false}}}), false, 'screen off: no cava');
-const pinnedState = {...state, open: false, shown: false, cardSeen: true, DesktopCardPrefs: {loaded: true, cards: {visualizer: {enabled: true}}}};
+const pinnedState = {...state, open: false, shown: false, cardSeen: true, ShellLayout: {lagoonWidgets: ["oninixvisualizer"]}};
 assert.equal(wanted(pinnedState), true, 'the pinned card is seen');
+assert.equal(wanted({...pinnedState, available: false}), false, 'a saved visualizer cannot start without the audio backend');
 assert.equal(wanted({...pinnedState, cardSeen: false}), false, 'the card is covered, locked away or in Game mode');
-assert.equal(wanted({...pinnedState, DesktopCardPrefs: {loaded: true, cards: {visualizer: {enabled: false}}}}), false, 'a stale cardSeen of an unpinned card');
+assert.equal(wanted({...pinnedState, ShellLayout: {lagoonWidgets: ["oninixtoday"]}}), false, 'a stale cardSeen of an unpinned card');
 assert.equal(wanted({...pinnedState, PanelBriefing: {player: {playbackState: 2}}}), false, 'paused: no cava for the card either');
 assert.equal(viz.cavaWanted(true, true, true, true), true, 'window and card side by side share one cava');
 
@@ -192,9 +193,29 @@ assert.equal(viz.playhead(10, 0, 96), -1);
 assert.equal(viz.playhead(500, 120, 96), 96);
 
 const cards = read('bar/DesktopCards.qml');
-assert.match(stateSource, /readonly property bool pinned: available && DesktopCardPrefs\.loaded && DesktopCardPrefs\.cards\.visualizer\?\.enabled === true/);
-assert.match(stateSource, /function pin\(\) \{\s+DesktopCardPrefs\.update\("visualizer", \{enabled: true\}\)\s+hide\(\)/);
-assert.match(stateSource, /function unpin\(\) \{\s+DesktopCardPrefs\.update\("visualizer", \{enabled: false\}\)\s+\}/);
+assert.match(stateSource, /readonly property bool pinned: available && ShellLayout\.lagoonWidgets\.includes\("oninixvisualizer"\)/);
+{
+    const calls = [];
+    let accept = false;
+    const context = vm.createContext({
+        ShellLayout: {
+            toggleWidget(id, enabled) { calls.push([id, enabled]); return accept; },
+            revealWidget(id) { calls.push(['reveal', id]); },
+        },
+        hide() { calls.push(['hide']); },
+    });
+    for (const name of ['pin', 'unpin']) {
+        const method = stateSource.match(new RegExp('function ' + name + '\\(\\) \\{[\\s\\S]*?\\n    \\}'))[0];
+        vm.runInContext(method, context);
+    }
+    context.pin();
+    assert.deepEqual(calls.splice(0), [['oninixvisualizer', true]], 'failed placement keeps the window open');
+    accept = true;
+    context.pin();
+    assert.deepEqual(calls.splice(0), [['oninixvisualizer', true], ['reveal', 'oninixvisualizer'], ['hide']]);
+    context.unpin();
+    assert.deepEqual(calls, [['oninixvisualizer', false]], 'unpin removes the current layout widget only');
+}
 assert.match(windowSource, /MusicVizView \{[^}]*onPinRequested: MusicViz\.pin\(\)/s);
 assert.match(viewSource, /glyph: "\\u\{F0403\}"; name: "Pin to desktop"/);
 assert.match(viewSource, /glyph: "\\u\{F0404\}"; name: "Unpin from desktop"/);
@@ -207,7 +228,11 @@ assert.match(cards, /Region \{ item: visualizer\.visible && !root\.editing \? vi
 assert.match(cards, /WlrLayershell\.layer: WlrLayer\.Bottom/);
 assert.match(cards, /WlrLayershell\.keyboardFocus: WlrKeyboardFocus\.None/);
 assert.match(viewSource, /readonly property bool controlsShown: !card \|\| \(actionsEnabled && pointer\.hovered\)/);
-assert.match(read('bar/AppearancePanel.qml'), /\{id: "visualizer", title: "Show music visualizer"/);
+assert.match(read('bar/AppearancePanel.qml'), /"Show music visualizer": \["panelTab", "cards"\]/);
+const searchLabel = read('bar/AppearancePanel.qml').match(/"Show music visualizer": "([^"]+)"/)[1];
+const galleryTitle = read('bar/LagoonLogic.js').match(/id:\s*"oninixvisualizer",\s*title:\s*"([^"]+)",\s*group: "Desktop"/)[1];
+assert.ok(galleryTitle.toLowerCase().includes("visualizer"));
+assert.equal(searchLabel, galleryTitle, 'appearance search opens the matching visualizer gallery item');
 
 const hypr = __dirname + '/../../hypr/';
 const cavaConfigs = fs.readdirSync(__dirname + '/..').filter(name => /^cava.*\.conf$/.test(name)).map(name => __dirname + '/../' + name)

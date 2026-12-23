@@ -16,16 +16,18 @@ Singleton {
     property var levels: []
     readonly property bool running: cava.running
     property bool cardSeen: false
-    readonly property bool pinned: available && DesktopCardPrefs.loaded && DesktopCardPrefs.cards.visualizer?.enabled === true
+    readonly property bool pinned: available && ShellLayout.lagoonWidgets.includes("oninixvisualizer")
     readonly property bool playing: PanelBriefing.player !== null
         && PanelBriefing.player.playbackState === MprisPlaybackState.Playing
     readonly property bool wanted: Viz.cavaWanted(open && shown, pinned && cardSeen, Shared.PowerState.screenOn, playing)
     function pin() {
-        DesktopCardPrefs.update("visualizer", {enabled: true})
-        hide()
+        if (ShellLayout.toggleWidget("oninixvisualizer", true)) {
+            ShellLayout.revealWidget("oninixvisualizer")
+            hide()
+        }
     }
     function unpin() {
-        DesktopCardPrefs.update("visualizer", {enabled: false})
+        ShellLayout.toggleWidget("oninixvisualizer", false)
     }
 
     readonly property size minimumSize: Qt.size(Shared.DesktopStyle.px(360), Shared.DesktopStyle.px(200))

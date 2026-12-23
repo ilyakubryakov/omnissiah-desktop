@@ -88,9 +88,10 @@ Rectangle {
     width: root.popup && root.drawnWidth > 0 ? root.drawnWidth : implicitWidth
     height: root.popup && root.drawnHeight > 0 ? root.drawnHeight : implicitHeight
     radius: Shared.DesktopStyle.radiusCard
-    color: Colors.surfaceRaised
+    readonly property bool islandCard: delivery && ShellLayout.isLagoon
+    color: islandCard ? Qt.alpha(Colors.foreground, 0.075) : Colors.surfaceRaised
     border.width: activeFocus ? Shared.DesktopStyle.focusWidth : Shared.DesktopStyle.stroke
-    border.color: notification.urgency === "critical" && canDiagnose ? Colors.statusUrgent : activeFocus ? Colors.accent : Colors.outline
+    border.color: notification.urgency === "critical" && canDiagnose ? Colors.statusUrgent : activeFocus ? Colors.accent : islandCard ? "transparent" : Colors.outline
     opacity: tier === "quiet" && !hovered && !activeFocus ? 0.72 : 1
 
     Text {

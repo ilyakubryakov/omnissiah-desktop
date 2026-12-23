@@ -1,5 +1,5 @@
 import QtQuick
-import "BatteryLogic.js" as Battery
+import QtQuick.Controls as Controls
 import QtQuick.Effects
 import QtQuick.Layouts
 import Quickshell
@@ -7,13 +7,24 @@ import Quickshell.Services.Pipewire
 import Quickshell.Services.SystemTray
 import Quickshell.Hyprland
 import "../shared" as Shared
+import "BatteryLogic.js" as Battery
 
 Item {
     id: root
+    property bool pinnedTrayOnly: false
+    property real trayLimit: 0
+    property bool compact: false
+    property bool detailed: false
+    readonly property bool iconOnly: compact || vertical
+    readonly property bool showName: detailed && !iconOnly
     required property string token
     required property var bar
+    readonly property int workDisplayCount: Quickshell.screens.length
+    readonly property var drawBattery: token === "draw" ? DesktopData.controls.laptop?.battery : null
     readonly property bool shown: token === "battery" ? Quickshell.env("ONINIX_LAPTOP") === "1"
         && !!DesktopData.controls.laptop?.battery
+        : token === "draw" ? drawBattery?.status === "Discharging" && drawBattery.watts > 0
+        : token === "displays" ? Quickshell.env("ONINIX_LAPTOP") === "1" && workDisplayCount > 1
         : token === "recording" ? StatusState.recording
         : token === "awake" ? StatusState.awake : true
     readonly property int compactSlot: root.bar && root.bar.wellChipSize !== undefined ? root.bar.wellChipSize : 0
@@ -64,25 +75,115 @@ Item {
 
     Component {
         id: tray
-        RowLayout {
-            spacing: Shared.DesktopStyle.px(6)
+        Flickable {
+            id: trayView
+            function activate() {
+                PopupState.barPressed(trayToggle)
+                trayToggle.rightClicked()
+            }
+            contentWidth: icons.implicitWidth
+            contentHeight: icons.implicitHeight
+            implicitWidth: root.trayLimit > 0 && !root.vertical ? Math.min(contentWidth, root.trayLimit) : contentWidth
+            implicitHeight: root.trayLimit > 0 && root.vertical ? Math.min(contentHeight, root.trayLimit) : contentHeight
+            interactive: root.vertical ? contentHeight > height : contentWidth > width
+            clip: interactive
+            boundsBehavior: Flickable.StopAtBounds
+            readonly property string hint: interactive ? " · Shift+scroll to browse tray" : ""
+            function browse(delta) {
+                if (root.vertical) contentY = Math.max(0, Math.min(contentHeight - height, contentY - delta))
+                else contentX = Math.max(0, Math.min(contentWidth - width, contentX - delta))
+            }
+            GridLayout {
+                id: icons
+                height: root.vertical ? implicitHeight : trayView.height
+                columns: root.vertical ? 1 : -1
+                rows: root.vertical ? -1 : 1
+                flow: root.vertical ? GridLayout.TopToBottom : GridLayout.LeftToRight
+                columnSpacing: Shared.DesktopStyle.px(6)
+                rowSpacing: Shared.DesktopStyle.px(6)
+                Seg {
+                    id: trayToggle
+                    Layout.alignment: Qt.AlignCenter
+                    visible: !root.pinnedTrayOnly
+                    glyph: root.vertical ? (trayState.shown ? "\u{F0143}" : "\u{F0140}") : (trayState.shown ? "\u{F0142}" : "\u{F0141}")
+                    tint: Colors.muted
+                    label: root.showName ? "Tray" : ""
+                    toolTip: (trayState.shown ? "Hide tray" : "Show tray") + " · Right-click to manage" + trayView.hint
+                    wheelEnabled: trayView.interactive
+                    onWheel: steps => trayView.browse(steps * root.slotHeight)
+                    onClicked: { trayOptions.dismiss(); trayState.shown = !trayState.shown }
+                    onRightClicked: trayOptions.togglePinned()
+                }
+                Repeater {
+                    model: SystemTray.items.values
+                    delegate: trayDelegate
+                }
+            }
             PersistentProperties {
                 id: trayState
-                reloadableId: "compactTrayState"
+                reloadableId: "compactTrayState-" + (root.bar?.screen?.name || "main")
                 property bool shown: false
             }
-            Seg {
-                glyph: trayState.shown ? "\u{F0142}" : "\u{F0141}"
-                tint: Colors.muted
-                toolTip: trayState.shown ? "Hide tray" : "Show tray"
-                onClicked: trayState.shown = !trayState.shown
+            BarPopup {
+                id: trayOptions
+                anchorItem: trayToggle
+                barWindow: root.bar
+                hoverOpens: false
+                cardWidth: Shared.DesktopStyle.cardNarrow
+                RowLayout {
+                    Layout.fillWidth: true
+                    UiLabel { text: "System tray"; font.weight: Font.DemiBold; Layout.fillWidth: true }
+                    UiButton {
+                        text: "Close"
+                        Accessible.name: "Close tray settings"
+                        onClicked: trayOptions.dismiss()
+                    }
+                }
+                UiLabel {
+                    Layout.fillWidth: true
+                    color: Colors.muted
+                    font.pixelSize: Shared.DesktopStyle.textSmall
+                    text: SystemTray.items.values.length ? "Click an app to cycle between normal, pinned and hidden."
+                        : "No apps in the system tray."
+                }
+                Flickable {
+                    id: trayList
+                    visible: trayRows.count > 0
+                    Layout.fillWidth: true
+                    implicitHeight: Math.min(contentHeight, Math.max(Shared.DesktopStyle.controlHeight,
+                        trayOptions.viewBottom - trayOptions.viewTop - Shared.DesktopStyle.px(160)))
+                    contentWidth: width
+                    contentHeight: trayChoices.implicitHeight
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    Controls.ScrollBar.vertical: Controls.ScrollBar {}
+                    ColumnLayout {
+                        id: trayChoices
+                        width: parent.width
+                        spacing: Shared.DesktopStyle.gapHair
+                        Repeater {
+                            id: trayRows
+                            model: trayOptions.opened || trayOptions.visible ? SystemTray.items.values : []
+                            DropdownRow {
+                                required property var modelData
+                                Layout.preferredHeight: Shared.DesktopStyle.touchTarget
+                                label: modelData.title || modelData.id || "Tray item"
+                                detail: ShellPrefs.trayMode(modelData)
+                                enabled: !!ShellPrefs.trayId(modelData)
+                                onClicked: ShellPrefs.nextTrayMode(modelData)
+                            }
+                        }
+                    }
+                }
             }
-            Repeater {
-                model: SystemTray.items.values
+            Component {
+                id: trayDelegate
                 Item {
                     id: trayIcon
+                    Layout.alignment: Qt.AlignCenter
                     required property var modelData
-                    visible: trayState.shown
+                    readonly property string trayMode: ShellPrefs.trayMode(modelData)
+                    visible: trayMode === "pinned" || (!root.pinnedTrayOnly && trayState.shown && trayMode === "normal")
                     readonly property int iconSize: Math.max(Shared.DesktopStyle.iconSmall, Colors.fontSize + Shared.DesktopStyle.gapHair)
                     implicitWidth: iconSize + Shared.DesktopStyle.space1
                     implicitHeight: root.slotHeight
@@ -143,7 +244,7 @@ Item {
                     BarToolTip {
                         target: trayIcon
                         shown: hover.containsMouse && !trayMenu.open
-                        text: trayIcon.modelData.tooltipTitle || trayIcon.modelData.title || ""
+                        text: (trayIcon.modelData.tooltipTitle || trayIcon.modelData.title || "") + trayView.hint
                     }
                     MouseArea {
                         id: hover
@@ -165,7 +266,13 @@ Item {
                                 item.activate()
                             }
                         }
-                        onWheel: w => trayIcon.modelData.scroll(Math.round(w.angleDelta.y / 120), false)
+                        onWheel: w => {
+                            if (trayView.interactive && (w.modifiers & Qt.ShiftModifier)) {
+                                trayView.browse((w.angleDelta.y || w.angleDelta.x) * root.slotHeight / 120)
+                                return
+                            }
+                            trayIcon.modelData.scroll(Math.round(w.angleDelta.y / 120), false)
+                        }
                     }
                 }
             }
@@ -182,11 +289,14 @@ Item {
         Seg {
             id: networkSeg
             readonly property var links: DesktopData.network.links || []
-            readonly property bool wired: links.some(c => c.type === "ethernet")
-            readonly property bool wireless: links.some(c => c.type === "wifi")
+            readonly property bool wired: links.some(c => c.type === "ethernet" || c.type === "802-3-ethernet")
+            readonly property bool wireless: links.some(c => c.type === "wifi" || c.type === "802-11-wireless")
+            readonly property string status: wired ? "LAN" : wireless ? "Wi-Fi"
+                : ({full: "Connected", portal: "Sign-in required", limited: "Limited", none: "Offline"})[DesktopData.network.connectivity] || "Network"
             glyph: wired ? "\u{F0200}" : wireless ? "\u{F05A9}" : "\u{F05AA}"
-            label: root.vertical || wired || wireless ? "" : ({full: "Connected", portal: "Sign-in required", limited: "Limited", none: "Offline"})[DesktopData.network.connectivity] || "Network"
-            tint: Colors.foreground
+            label: root.iconOnly || ((wired || wireless) && !root.showName) ? "" : status
+            Accessible.name: "Network · " + status
+            tint: DesktopData.activeVpns.length ? Colors.accent : Colors.foreground
             onClicked: networkPopup.togglePinned()
             BarPopup {
                 id: networkPopup
@@ -197,9 +307,33 @@ Item {
             }
         }
     }
+    component BatteryButton: Seg {
+        id: batteryButton
+        onClicked: powerPopup.togglePinned()
+        BarPopup {
+            id: powerPopup
+            anchorItem: batteryButton; barWindow: root.bar
+            triggerHovered: batteryButton.hovered
+            PowerCard {
+                opened: powerPopup.opened
+                Layout.fillWidth: true
+                onDetailsRequested: { root.bar.openPanel("power") }
+            }
+        }
+    }
+    Component {
+        id: draw
+        BatteryButton {
+            readonly property string watts: root.shown ? root.drawBattery.watts.toFixed(1) + " W" : ""
+            glyph: "\u{F0241}"
+            tabular: true
+            label: root.iconOnly ? "" : watts
+            toolTip: "Battery draw · " + watts
+        }
+    }
     Component {
         id: battery
-        Seg {
+        BatteryButton {
             id: batterySeg
             readonly property var battery: (DesktopData.controls.laptop || {}).battery
             readonly property var info: Battery.iconState(battery)
@@ -224,7 +358,7 @@ Item {
                 : info.level === "warn" ? readable(Colors.yellow, 3.0)
                 : batterySeg.glyphColor
             readonly property color shellColor: info.level === "normal" ? Qt.alpha(batterySeg.glyphColor, 0.72) : fillColor
-            label: root.vertical || !DesktopData.batteryPercent ? "" : info.label
+            label: root.iconOnly || !DesktopData.batteryPercent ? "" : info.label
             toolTip: info.label + " · Right-click to " + (DesktopData.batteryPercent ? "hide" : "show") + " percentage"
             onRightClicked: DesktopData.batteryPercent = !DesktopData.batteryPercent
             tabular: true
@@ -289,17 +423,18 @@ Item {
                     }
                 }
             }
-            onClicked: powerPopup.togglePinned()
-            BarPopup {
-                id: powerPopup
-                anchorItem: batterySeg; barWindow: root.bar
-                triggerHovered: batterySeg.hovered
-                PowerCard {
-                    opened: powerPopup.opened
-                    Layout.fillWidth: true
-                    onDetailsRequested: { root.bar.openPanel("power") }
-                }
-            }
+        }
+    }
+
+    Component {
+        id: displays
+        Seg {
+            glyph: "\u{F0379}"
+            label: root.iconOnly ? "" : String(root.workDisplayCount)
+            tint: Colors.accent
+            toolTip: root.workDisplayCount + " displays · Click to switch · Right-click for settings"
+            onClicked: DesktopData.displaySwitcherToggleRequested()
+            onRightClicked: root.bar.openPanel("displays")
         }
     }
 
@@ -308,13 +443,17 @@ Item {
         Seg {
             glyph: "\u{F0EC3}"
             tint: Colors.red
-            onClicked: Hypr.exec(StatusState.scripts + "screenrecord.sh")
+            label: root.showName ? "Recording" : ""
+            toolTip: "Stop recording"
+            preserveTint: true
+            onClicked: StatusState.stopRecording()
         }
     }
     Component {
         id: awake
         Seg {
             glyph: "\u{F06CA}"
+            label: root.showName ? "Awake" : ""
             toolTip: "Keep awake"
             tint: Colors.accent
             onClicked: StatusState.toggleAwake()
@@ -327,8 +466,11 @@ Item {
             id: captureSeg
             readonly property var cap: DesktopData.controls.capture || ({ mode: "region", key: "SUPER+SHIFT+S" })
             glyph: cap.mode === "video" ? "\u{F0BDC}" : cap.mode === "screen" ? "\u{F0E51}" : "\u{F0D5D}"
-            tint: captureMenu.open ? Colors.accent : Colors.foreground
-            toolTip: captureMenu.open ? "" : "Capture · " + ({ region: "area or window", screen: "whole screen", video: "video" })[cap.mode]
+            tint: DesktopData.webcamActive ? Colors.statusWarning : captureMenu.open ? Colors.accent : Colors.foreground
+            label: root.iconOnly ? "" : DesktopData.webcamActive ? "CAM" : root.showName ? "Capture" : ""
+            preserveTint: DesktopData.webcamActive
+            badge: root.iconOnly && DesktopData.webcamActive ? Colors.statusWarning : "transparent"
+            toolTip: captureMenu.open ? "" : (DesktopData.webcamActive ? "Webcam active · " : "") + "Capture · " + ({ region: "area or window", screen: "whole screen", video: "video" })[cap.mode]
                 + " · " + captureMenu.pretty(cap.key)
             onClicked: captureMenu.open = !captureMenu.open
             Dropdown {
@@ -398,6 +540,7 @@ Item {
             readonly property var node: Shared.AudioState.source
             glyph: input && !input.muted ? "\u{F036E}" : "\u{F036D}"
             tint: !input ? Colors.muted : input.muted ? Colors.foreground : Colors.accent
+            label: root.showName ? (!input ? "No mic" : input.muted ? "Muted" : "Mic on") : ""
             toolTip: !input ? "No microphone"
                 : "Microphone · " + (input.muted ? "muted" : Math.round(input.volume * 100) + "%")
                   + (node ? "\n" + (node.nickname || node.description || node.name) : "")
@@ -412,6 +555,8 @@ Item {
         id: notifications
         Seg {
             id: notificationSeg
+            label: root.showName ? (DesktopData.controls.dnd ? "DND" : "Notifications") : ""
+            Accessible.name: DesktopData.controls.dnd ? "Notifications · Do not disturb" : "Notifications"
             glyph: DesktopData.controls.dnd ? "\u{F0A91}" : "\u{F009C}"
             badge: DesktopData.unreadCount > 0 ? (DesktopData.controls.dnd ? Colors.muted : Colors.statusUrgent)
                 : DesktopData.notifications.degraded ? Colors.statusWarning : "transparent"
@@ -433,7 +578,7 @@ Item {
             readonly property var sink: Pipewire.defaultAudioSink
             readonly property var audio: sink ? sink.audio : null
             glyph: audio && audio.muted ? "\u{F075F}" : "\u{F057E}"
-            label: root.vertical ? "" : (audio ? Math.round(audio.volume * 100) + "%" : "--")
+            label: root.iconOnly ? "" : (audio ? Math.round(audio.volume * 100) + "%" : "--")
             tabular: true
             tint: audio && audio.muted ? Colors.muted : Colors.foreground
             toolTip: !audio ? "No output device"
@@ -470,11 +615,12 @@ Item {
         id: controls
         Seg {
             id: controlsSeg
+            label: root.showName ? "Controls" : ""
             glyph: "\u{F062E}"
             toolTip: "Control Center · " + (DesktopData.controls.mode || "normal") + " · Super+Ctrl+C"
             tint: (DesktopData.controls.mode || "normal") === "normal" ? Colors.foreground : Colors.accent
             onClicked: controlCenter.togglePinned()
-            readonly property bool primary: root.visible && root.bar.screen === Shared.Screens.main
+            readonly property bool primary: !ShellLayout.isLagoon && root.visible && root.bar.screen === Shared.Screens.main
             property bool primaryCounted: false
             function syncPrimary() {
                 if (primaryCounted === primary) return

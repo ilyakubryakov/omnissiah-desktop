@@ -9,6 +9,7 @@ Item {
     property Component iconComponent: null
     property string toolTip: ""
     property string label: ""
+    property bool hideLabel: false
     property real maximumLabelWidth: Shared.DesktopStyle.px(10000)
     property color tint: Colors.foreground
     property color labelColor: tint.a > 0 ? tint : Colors.foreground
@@ -25,6 +26,14 @@ Item {
         return "status"
     }
     readonly property string accentGroup: inheritedGroup()
+    readonly property var widget: {
+        for (let item = parent; item; item = item.parent)
+            if (item.panelWidget) return item.panelWidget
+        return null
+    }
+    readonly property bool overrideIcon: !!widget?.definition && widget.definition.icon !== "auto"
+    readonly property bool critical: !!widget?.urgent
+    readonly property string displayGlyph: overrideIcon ? widget.meta.glyph : glyph
     readonly property bool accentable: !preserveTint && (tint == Colors.foreground || tint == Colors.accent)
     readonly property color buttonTint: !ShellLayout.isDock && !ShellLayout.isBeos && !ShellLayout.isPlasma && accentable ? ShellLayout.buttonColor(accentGroup) : tint
     readonly property color glyphColor: tint.a > 0 ? buttonTint : (!ShellLayout.isDock && !ShellLayout.isBeos && !ShellLayout.isPlasma ? ShellLayout.buttonColor(accentGroup) : Colors.accent)
@@ -33,6 +42,10 @@ Item {
     signal rightClicked()
     signal middleClicked()
     signal wheel(int steps)
+    function activate() {
+        PopupState.barPressed(root)
+        clicked()
+    }
 
     implicitWidth: row.implicitWidth + (framed ? 2 * Shared.DesktopStyle.space2 : 0)
     implicitHeight: PanelStyle.barHeight
@@ -55,14 +68,14 @@ Item {
         spacing: Shared.DesktopStyle.space1
 
         Loader {
-            visible: root.iconComponent !== null
+            visible: !root.overrideIcon && root.iconComponent !== null
             sourceComponent: root.iconComponent
             Layout.alignment: Qt.AlignVCenter
         }
-        ChipGlyph {
-            visible: root.iconComponent === null && root.glyph !== ""
-            text: root.glyph
-            color: root.glyphColor
+        WidgetIcon {
+            visible: (root.overrideIcon || root.iconComponent === null) && root.displayGlyph !== ""
+            symbol: root.displayGlyph
+            color: root.critical ? Colors.statusUrgent : root.glyphColor
             Rectangle {
                 visible: root.badge.a > 0
                 width: Shared.DesktopStyle.px(7); height: width; radius: width / 2
@@ -72,7 +85,7 @@ Item {
             }
         }
         Text {
-            visible: root.label !== ""
+            visible: !root.hideLabel && root.label !== ""
             Layout.maximumWidth: root.maximumLabelWidth
             elide: Text.ElideRight
             textFormat: Text.PlainText
@@ -90,9 +103,21 @@ Item {
     BarToolTip {
         target: root
         shown: mouse.containsMouse
-        text: root.toolTip
+        text: root.critical ? root.widget.alertLabel + (root.toolTip ? " · " + root.toolTip : "")
+            : root.widget?.definition && !root.widget.token.startsWith("w_")
+                ? root.widget.meta.title + (root.toolTip ? " · " + root.toolTip : "") : root.toolTip
+    }
+    Rectangle {
+        visible: root.critical
+        anchors.bottom: parent.bottom
+        anchors.horizontalCenter: parent.horizontalCenter
+        height: Shared.DesktopStyle.px(3)
+        width: Math.min(root.width, Shared.DesktopStyle.iconSmall)
+        radius: height / 2
+        color: Colors.statusUrgent
     }
     Accessible.name: toolTip || label
+    Accessible.description: critical ? widget.alertLabel : ""
     Accessible.role: Accessible.Button
     Accessible.onPressAction: clicked()
 

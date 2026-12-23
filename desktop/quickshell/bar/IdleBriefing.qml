@@ -10,8 +10,11 @@ RowLayout {
     readonly property bool vertical: !!(barWindow && barWindow.vertical)
     property real availableWidth: 1920
     property bool showAi: true
+    property bool compact: false
+    property bool detailed: false
     property bool quiet: false
     property bool expanded: true
+    function activate() { aiLoader.item?.activate() }
     readonly property var pinnedProviders: selectedProviders(PanelBriefing.chipProviders, ShellPrefs.aiChip.pinned)
     function selectedProviders(providers, pins) { return providers.filter(p => pins.includes(p.id)) }
     implicitHeight: PanelStyle.barHeight
@@ -46,12 +49,16 @@ RowLayout {
         Component.onCompleted: PanelBriefing.watch("ai", aiSeg, visible)
         Component.onDestruction: PanelBriefing.watch("ai", aiSeg, false)
         glyph: meters.length ? "" : '\u{F06A9}'
-        meters: root.vertical ? [] : root.pinnedProviders.map(p => {
+        readonly property var readings: root.pinnedProviders.map(p => {
             const u = root.quotaSample(PanelBriefing.provider(p.id), ShellPrefs.aiChip.window)
             return { glyph: p.glyph, label: p.label, value: u.used >= 0 ? Math.round(u.used) + '%' : '--', fill: u.used / 100,
                 color: u.level === 'ok' ? Colors.foreground : root.levelColor(u.level) }
         })
-        Accessible.name: meters.length ? 'AI usage, ' + meters.map(m => m.label + ' ' + m.value).join(', ')
+        meters: root.vertical || root.compact ? [] : readings
+        badge: meters.length || !readings.length ? "transparent"
+            : readings.some(m => m.fill >= 0.95) ? Colors.red
+            : readings.some(m => m.fill >= 0.8) ? Colors.yellow : "transparent"
+        Accessible.name: readings.length ? 'AI usage, ' + readings.map(m => m.label + ' ' + m.value).join(', ')
             : 'AI usage, no subscriptions pinned'
         onClicked: aiPopup.togglePinned()
         BarPopup {

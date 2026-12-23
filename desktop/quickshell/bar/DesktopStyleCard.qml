@@ -6,12 +6,14 @@ import "../shared" as Shared
 Rectangle {
     id: root
     required property var modelData
+    property bool compact: false
     readonly property string styleId: modelData.id || "classic"
     readonly property bool active: ShellLayout.layout === styleId
     signal chosen(string id)
 
     Layout.fillWidth: true
-    implicitHeight: Shared.DesktopStyle.px(142)
+    Layout.preferredWidth: 1
+    implicitHeight: Shared.DesktopStyle.px(compact ? 116 : 142)
     radius: Shared.DesktopStyle.radiusSmall
     color: Colors.background
     border.width: active ? Shared.DesktopStyle.px(2) : 1
@@ -20,7 +22,7 @@ Rectangle {
     activeFocusOnTab: true
     enabled: !DesktopData.busy
 
-    function select() { root.chosen(styleId) }
+    function select() { if (!ShellLayout.changingStyle && !active) root.chosen(styleId) }
     Accessible.role: Accessible.Button
     Accessible.name: (modelData.name || styleId) + " desktop style"
     Accessible.onPressAction: select()
@@ -88,6 +90,46 @@ Rectangle {
                         }
                     }
                 }
+            }
+        }
+
+        Item {
+            visible: root.styleId === "lagoon"
+            anchors.fill: parent
+            Repeater {
+                model: 3
+                Rectangle {
+                    required property int index
+                    width: Math.min(Shared.DesktopStyle.px(22), parent.width / 5)
+                    height: width
+                    x: index === 0 ? Shared.DesktopStyle.space2 : parent.width - width - Shared.DesktopStyle.space2
+                    y: index === 2 ? parent.height - height - Shared.DesktopStyle.space1 : Shared.DesktopStyle.space1
+                    radius: Shared.DesktopStyle.radiusBadge
+                    color: Qt.alpha(Colors.background, 0.78)
+                    border.width: 1
+                    border.color: Qt.alpha(Colors.foreground, 0.22)
+                    UiIcon {
+                        anchors.centerIn: parent
+                        text: ["\u{F062E}", "\u{F00ED}", "\u{F0595}"][parent.index]
+                        color: root.active ? Colors.accent : Colors.selection
+                        size: Shared.DesktopStyle.px(11)
+                    }
+                }
+            }
+            Rectangle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: parent.width * 0.22
+                height: Shared.DesktopStyle.px(9)
+                radius: height / 2
+                topLeftRadius: 0; topRightRadius: 0
+                color: root.active ? Colors.accent : Colors.selection
+            }
+            Rectangle {
+                anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: Shared.DesktopStyle.space1 }
+                width: parent.width * 0.32
+                height: Shared.DesktopStyle.px(10)
+                radius: height / 2
+                color: root.active ? Colors.accent : Colors.selection
             }
         }
 
@@ -179,14 +221,14 @@ Rectangle {
         RowLayout {
             width: parent.width
             UiLabel {
-                text: root.modelData.name || root.styleId
+                text: root.compact ? (root.modelData.name || root.styleId).split(" ")[0] : (root.modelData.name || root.styleId)
                 font.pixelSize: Shared.DesktopStyle.fontSize
                 font.weight: root.active ? Font.DemiBold : Font.Normal
                 wrapMode: Text.NoWrap; maximumLineCount: 1; elide: Text.ElideRight
                 Layout.fillWidth: true
             }
             UiLabel {
-                visible: root.active
+                visible: root.active && !root.compact
                 text: "Active"
                 color: Colors.accent
                 font.pixelSize: Shared.DesktopStyle.px(11)
@@ -194,6 +236,7 @@ Rectangle {
         }
         UiLabel {
             width: parent.width
+            visible: !root.compact
             text: root.modelData.detail || ""
             color: Colors.muted
             font.pixelSize: Shared.DesktopStyle.px(11)

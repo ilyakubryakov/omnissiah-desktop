@@ -191,5 +191,80 @@ class QmlSmokeTest(unittest.TestCase):
                     self.assertIn("CAPTURE_SMOKE true true true", output)
                     self.assertNotRegex(output, r"(?:TypeError|ReferenceError|Binding loop|Required property|Unable to assign)")
 
+    def test_lagoon_and_widget_editors_instantiate_offscreen(self):
+        shell = shutil.which("quickshell")
+        if not shell:
+            self.missing_metadata()
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            source = home / "quickshell"
+            shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns("tests"))
+            panels = set()
+            for path in source.rglob("*.qml"):
+                data = path.read_text()
+                if "PanelWindow {" in data:
+                    path.write_text(LAYER_BINDING.sub("", data.replace("PanelWindow {", "OffscreenPanel {")))
+                    panels.add(path.parent)
+            for directory in panels:
+                (directory / "OffscreenPanel.qml").write_text(OFFSCREEN_PANEL)
+            fixture = source / "smoke_lagoon.qml"
+            fixture.write_text("""import QtQuick
+import Quickshell
+import "bar"
+ShellRoot {
+    CalData { id: agenda }
+    Variants {
+        id: islands
+        model: ShellLayout.isLagoon ? Quickshell.screens : []
+        LagoonIsland { cal: agenda }
+    }
+    Variants {
+        id: desktopWidgets
+        model: ShellLayout.isLagoon ? Quickshell.screens : []
+        LagoonWidgets { cal: agenda; captureDesktop: false }
+    }
+    FloatingWindow {
+        visible: true
+        width: 960
+        height: 760
+        Column {
+            width: parent.width
+            WidgetEditor { width: parent.width }
+            WidgetLibrary { width: parent.width }
+            DesktopWidgetSettings { width: parent.width; cal: agenda }
+            IslandSettings { width: parent.width }
+        }
+    }
+    Timer {
+        interval: 80
+        running: true
+        repeat: true
+        onTriggered: {
+            if (!ShellLayout.loaded || !islands.instances.length || !desktopWidgets.instances.length) return
+            console.log("LAGOON_SMOKE", ShellLayout.layout, islands.instances.length, desktopWidgets.instances.length)
+            Qt.quit()
+        }
+    }
+}
+""")
+            runtime = home / "run"
+            runtime.mkdir(mode=0o700)
+            settings = home / "state/theme/shell.json"
+            settings.parent.mkdir(parents=True)
+            settings.write_text(json.dumps({"layout": "lagoon"}))
+            no_bus = f"unix:path={runtime / 'unused'}"
+            env = dict(HOME=tmp, USER="demo", PATH=tmp, LANG="C.UTF-8", TZ="Europe/Berlin",
+                       XDG_RUNTIME_DIR=str(runtime), XDG_CACHE_HOME=str(home / "cache"),
+                       XDG_CONFIG_HOME=str(home / "config"), XDG_STATE_HOME=str(settings.parents[1]),
+                       QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software",
+                       DBUS_SESSION_BUS_ADDRESS=no_bus, DBUS_SYSTEM_BUS_ADDRESS=no_bus,
+                       PIPEWIRE_RUNTIME_DIR=str(runtime))
+            result = subprocess.run([shell, "--no-color", "-p", str(fixture)], env=env,
+                                    text=True, capture_output=True, timeout=12)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn("LAGOON_SMOKE lagoon 1 1", output)
+            self.assertNotRegex(output, r"(?:TypeError|ReferenceError|Binding loop|Required property|Unable to assign)")
+
 if __name__ == "__main__":
     unittest.main()

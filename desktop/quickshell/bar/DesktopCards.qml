@@ -5,13 +5,25 @@ import Quickshell.Hyprland
 import Quickshell.Wayland
 import "../shared" as Shared
 import "CalendarLogic.js" as Calendar
+import "DesktopCardGeometry.js" as Geometry
 import "OfficeScene.js" as Office
+import "WidgetLogic.js" as Widgets
 
 PanelWindow {
     id: root
     required property var screenTarget
     required property var cal
+    property bool captureDesktop: false
+    property var cutouts: []
+    property bool unified: false
+    property var toolSlots: null
+    function selected(id) {
+        if (toolSlots !== null) return !!toolSlots[id]
+        if (id === "today") return ShellLayout.effectiveBaseCards.today !== false
+        return !!ShellLayout.effectiveBaseCards[id]
+    }
     signal menuRequested(point position)
+    signal editWidgetRequested(string widgetId)
 
     readonly property rect todayRect: visible ? today.inputRect : Qt.rect(0, 0, 0, 0)
     readonly property rect visualizerRect: visible ? visualizer.inputRect : Qt.rect(0, 0, 0, 0)
@@ -67,7 +79,8 @@ PanelWindow {
     readonly property int inset: Shared.DesktopStyle.px(24)
     readonly property int gap: Shared.DesktopStyle.px(16)
     readonly property int gridStep: Shared.DesktopStyle.px(24)
-    readonly property var cards: [today, office, visualizer]
+    property var widgetCards: []
+    readonly property var cards: [today, office, visualizer].concat(widgetCards)
     readonly property var shownCards: cards.filter(card => card.shown)
     readonly property var movingCard: shownCards.find(card => card.editing) ?? null
     readonly property var defaultGeometries: {
@@ -75,7 +88,8 @@ PanelWindow {
         const availableHeight = Math.max(0, height - 2 * inset)
         const rows = []
         let room = 0
-        for (const card of shownCards) {
+        const builtIns = shownCards.filter(card => !widgetCards.includes(card))
+        for (const card of builtIns) {
             if (room < card.minimumSize.width + gap || rows.length === 0) {
                 rows.push([])
                 room = availableWidth + gap
@@ -127,7 +141,8 @@ PanelWindow {
     readonly property bool editing: shownCards.some(card => !card.locked)
     mask: Region {
         Region {
-            Region { item: root.editing ? editArea : null }
+            Region { item: root.editing || root.captureDesktop ? desktopArea : null }
+            Region { regions: root.editing ? [] : root.widgetCards.map(card => card.inputRegion) }
             Region { item: today.visible && !root.editing ? today : null }
             Region { item: visualizer.visible && !root.editing ? visualizer : null }
             Region { item: office.visible && !root.editing && !root.officeSeparate ? office : null }
@@ -139,9 +154,9 @@ PanelWindow {
             width: root.officeSeparate ? root.officeRect.width : 0
             height: root.officeSeparate ? root.officeRect.height : 0
         }
+        Region { intersection: Intersection.Subtract; regions: root.movingCard ? [] : root.cutouts }
     }
 
-    Item { id: editArea; anchors.fill: parent }
     Item {
         id: grid
         anchors.fill: parent
@@ -189,6 +204,7 @@ PanelWindow {
     }
 
     MouseArea {
+        id: desktopArea
         anchors.fill: parent
         acceptedButtons: Qt.RightButton
         onPressed: mouse => root.menuRequested(Qt.point(mouse.x, mouse.y))
@@ -197,13 +213,14 @@ PanelWindow {
     DesktopCardFrame {
         id: today
         visible: shown
+        slot: root.toolSlots?.[cardId] ?? null
         gridStep: root.gridStep
         workArea: root.workArea
         defaultGeometry: root.defaultGeometries[cardId] ?? Qt.rect(0, 0, preferredWidth, preferredHeight)
         z: root.cardStack.indexOf(cardId) + 1
         onActivated: root.cardStack = Office.raised(root.cardStack, cardId)
         cardId: "today"
-        readonly property bool shown: root.screenTarget !== null && DesktopCardPrefs.loaded && DesktopCardPrefs.cards.today?.enabled !== false
+        readonly property bool shown: root.screenTarget !== null && (ShellPrefs.loaded || DesktopCardPrefs.loaded) && root.selected("today")
         readonly property int preferredWidth: Shared.DesktopStyle.px(392)
         readonly property int preferredHeight: Shared.DesktopStyle.px(384)
         minimumSize: Qt.size(Shared.DesktopStyle.px(304), Shared.DesktopStyle.px(256))
@@ -222,13 +239,14 @@ PanelWindow {
         x: root.officeSeparate ? 0 : geometry.x
         y: root.officeSeparate ? 0 : geometry.y
         visible: shown
+        slot: root.toolSlots?.[cardId] ?? null
         gridStep: root.gridStep
         workArea: root.workArea
         defaultGeometry: root.defaultGeometries[cardId] ?? Qt.rect(0, 0, preferredWidth, preferredHeight)
         z: root.cardStack.indexOf(cardId) + 1
         onActivated: root.cardStack = Office.raised(root.cardStack, cardId)
         cardId: "office"
-        readonly property bool shown: root.screenTarget !== null && DesktopCardPrefs.loaded && DesktopCardPrefs.cards.office?.enabled === true
+        readonly property bool shown: root.screenTarget !== null && (ShellPrefs.loaded || DesktopCardPrefs.loaded) && root.selected("office")
         readonly property int preferredWidth: Shared.DesktopStyle.px(400)
         readonly property int preferredHeight: Shared.DesktopStyle.px(300)
         minimumSize: Qt.size(Shared.DesktopStyle.px(220), Shared.DesktopStyle.px(204))
@@ -248,6 +266,7 @@ PanelWindow {
     DesktopCardFrame {
         id: visualizer
         visible: shown
+        slot: root.toolSlots?.[cardId] ?? null
         gridStep: root.gridStep
         workArea: root.workArea
         defaultGeometry: root.defaultGeometries[cardId] ?? Qt.rect(0, 0, preferredWidth, preferredHeight)
@@ -257,7 +276,7 @@ PanelWindow {
         removable: true
         removeLabel: "Unpin from desktop"
         onRemoveRequested: MusicViz.unpin()
-        readonly property bool shown: root.screenTarget !== null && MusicViz.pinned
+        readonly property bool shown: root.screenTarget !== null && MusicViz.pinned && (root.toolSlots === null || root.selected("visualizer"))
         readonly property int preferredWidth: Shared.DesktopStyle.px(480)
         readonly property int preferredHeight: Shared.DesktopStyle.px(240)
         minimumSize: Qt.size(Shared.DesktopStyle.px(280), Shared.DesktopStyle.px(144))
@@ -270,6 +289,90 @@ PanelWindow {
         }
     }
     Binding { target: MusicViz; property: "cardSeen"; value: root.visualizerSeen }
+
+    // Only membership changes recreate delegates. Editing a title or alert
+    // threshold must not discard a card's raise order or an in-progress drag.
+    readonly property string widgetKeys: screenTarget && ShellPrefs.loaded
+        ? Widgets.customIds(ShellPrefs.widgetLibrary, "desktop").join(",") : ""
+    readonly property size widgetPreferred: Qt.size(Shared.DesktopStyle.px(292), Shared.DesktopStyle.px(144))
+    readonly property size widgetMinimum: Qt.size(Shared.DesktopStyle.px(212), Shared.DesktopStyle.px(106))
+    readonly property size widgetMaximum: Qt.size(Shared.DesktopStyle.px(720), Shared.DesktopStyle.px(480))
+    readonly property var widgetDefaults: {
+        if (!widgetCards.length) return {}
+        const occupied = [], unset = []
+        // The unified grid reserves custom metric rectangles first.
+        for (const card of (unified ? widgetCards : shownCards)) {
+            const saved = card.savedGeometry
+            if (widgetCards.includes(card) && !saved) unset.push(card.cardId)
+            else occupied.push(Geometry.fit(saved ?? card.defaultGeometry, workArea,
+                card.minimumSize, card.maximumSize, card.aspectRatio, card.heightInset))
+        }
+        return Geometry.widgetDefaults(workArea, inset, gap, occupied, unset, widgetPreferred, widgetMinimum)
+    }
+    Repeater {
+        model: root.widgetKeys ? root.widgetKeys.split(",") : []
+        onItemAdded: (index, card) => {
+            root.widgetCards = root.widgetCards.concat([card])
+            root.cardStack = root.cardStack.concat([card.cardId])
+        }
+        onItemRemoved: (index, card) => {
+            root.widgetCards = root.widgetCards.filter(item => item !== card)
+            root.cardStack = root.cardStack.filter(id => id !== card.cardId)
+        }
+        DesktopCardFrame {
+            id: widget
+            required property string modelData
+            cardId: modelData
+            readonly property var definition: ShellPrefs.widgetLibrary[cardId]
+            readonly property bool shown: !!definition && !!root.screenTarget
+            readonly property Region inputRegion: Region { item: widget.visible ? widget : null }
+            visible: shown
+            gridStep: root.gridStep
+            workArea: root.workArea
+            minimumSize: root.widgetMinimum
+            maximumSize: root.widgetMaximum
+            defaultGeometry: {
+                const r = root.widgetDefaults[cardId]
+                return r ? Qt.rect(r.x, r.y, r.width, r.height) : Qt.rect(0, 0, minimumSize.width, minimumSize.height)
+            }
+            z: root.cardStack.indexOf(cardId) + 1
+            onActivated: root.cardStack = Office.raised(root.cardStack, cardId)
+            sourceComponent: Rectangle {
+                radius: Shared.DesktopStyle.radiusCard
+                color: Colors.background
+                border.width: Shared.DesktopStyle.stroke
+                border.color: metric.critical ? Colors.statusUrgent : edit.containsMouse ? Colors.accent : Colors.selection
+                clip: true
+                WidgetMetric {
+                    id: metric
+                    anchors.fill: parent
+                    anchors.margins: Shared.DesktopStyle.space3
+                    anchors.rightMargin: widget.lockInset + Shared.DesktopStyle.space1
+                    spec: widget.definition ?? ({})
+                    critical: !!WidgetData.alerts[widget.cardId]
+                }
+                UiIcon {
+                    anchors { right: parent.right; bottom: parent.bottom; margins: widget.controlMargin }
+                    width: widget.controlSize
+                    height: width
+                    text: "\u{F03EB}"
+                    color: edit.containsMouse ? Colors.accent : Colors.muted
+                    visible: edit.enabled
+                }
+                MouseArea {
+                    id: edit
+                    anchors.fill: parent
+                    enabled: widget.locked && !SessionLock.locked && !Shared.StationMode.gaming
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Edit " + (widget.definition?.name ?? "widget")
+                    Accessible.onPressAction: if (enabled) root.editWidgetRequested(widget.cardId)
+                    onClicked: root.editWidgetRequested(widget.cardId)
+                }
+            }
+        }
+    }
 
     PanelWindow {
         id: officeSurface
@@ -329,5 +432,5 @@ PanelWindow {
     }
 
     Binding { target: OfficeData; property: "enabled"; value: root.visible && office.shown }
-    Binding { target: OfficeData; property: "exposed"; value: root.desktopExposed }
+    Binding { target: OfficeData; property: "exposed"; value: root.desktopExposed && !root.officeCovered }
 }

@@ -179,10 +179,11 @@ ColumnLayout {
             SettingsRow {
                 id: trayRow
                 required property var modelData
-                readonly property bool isOn: ShellLayout.effectivePlasmaTrayInline.includes(modelData.id)
+                readonly property bool isOn: ShellLayout.plasmaWidgetVisible(modelData.id)
                 title: modelData.title
                 UiSwitch {
                     name: trayRow.modelData.title
+                    enabled: !["microphone", "controls"].includes(trayRow.modelData.id)
                     checked: trayRow.isOn
                     onToggled: _on => ShellLayout.togglePlasmaTrayInline(trayRow.modelData.id)
                 }

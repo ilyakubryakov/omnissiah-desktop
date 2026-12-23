@@ -147,6 +147,9 @@ def main():
         if command == 'mobile' and not args:
             from . import mobile
             result = mobile.request(sys.stdin.buffer.read(32768))
+        elif command == 'widget-draft' and not args:
+            from . import widgets
+            result = widgets.read_draft(sys.stdin.buffer)
         elif command == 'shell':
             result = shell.dispatch(args)
         elif command == 'appearance' and args and args[0] in (

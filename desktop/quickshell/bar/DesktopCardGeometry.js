@@ -53,3 +53,50 @@ function resizeAspect(rect, horizontal, delta, step, area, minimum, maximum, asp
     const size = fit({x: 0, y: 0, width: width}, room, minimum, maximum, aspect, inset)
     return {x: rect.x, y: rect.y, width: size.width, height: size.height}
 }
+
+// Fill gaps between built-in cards and saved positions, starting at the top
+// right. Try smaller cards as a set before giving up the desktop margins.
+function widgetDefaults(area, inset, gap, occupied, ids, preferred, minimum) {
+    if (!ids.length || !area.width || !area.height) return {}
+    const placements = {}
+    let placed = 0
+    for (const fraction of [1, 0.5, 0, -1]) {
+        const margin = fraction < 0 ? 0 : inset
+        const space = fraction < 0 ? 0 : gap
+        const width = Math.min(area.width, Math.round(minimum.width + Math.max(0, fraction) * (preferred.width - minimum.width)))
+        const height = Math.min(area.height, Math.round(minimum.height + Math.max(0, fraction) * (preferred.height - minimum.height)))
+        const taken = occupied.slice().sort((a, b) => b.x - a.x)
+        const attempt = []
+        for (const id of ids) {
+            const rows = [margin].concat(taken.map(r => r.y + r.height + space)).sort((a, b) => a - b)
+            let slot = null
+            for (const y of rows) {
+                if (y + height > area.height - margin) break
+                let right = area.width - margin
+                for (const r of taken) {
+                    if (y + height + space <= r.y || r.y + r.height + space <= y) continue
+                    if (right <= r.x - space || right - width >= r.x + r.width + space) continue
+                    right = r.x - space
+                }
+                if (right - width < margin) continue
+                slot = {x: right - width, y, width, height}
+                break
+            }
+            if (!slot) break
+            attempt.push(slot)
+            taken.push(slot)
+            taken.sort((a, b) => b.x - a.x)
+        }
+        if (attempt.length > placed) {
+            attempt.forEach((rect, i) => placements[ids[i]] = rect)
+            placed = attempt.length
+        }
+        if (placed === ids.length) return placements
+    }
+    const width = Math.min(area.width, minimum.width), height = Math.min(area.height, minimum.height)
+    for (let i = placed; i < ids.length; ++i) {
+        const step = (i - placed) * (gap + inset)
+        placements[ids[i]] = {x: step % (area.width - width + 1), y: step % (area.height - height + 1), width, height}
+    }
+    return placements
+}

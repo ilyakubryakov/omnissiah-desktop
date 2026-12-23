@@ -114,6 +114,7 @@ Singleton {
     }
     property bool choosingFile: false
     property var controls: ({})
+    property double batteryTime: 0
     readonly property var vpnProfiles: controls.vpns || []
     readonly property var activeVpns: vpnProfiles.filter(c => c.active === "yes")
     readonly property string vpnStatus: controls.vpns === null ? "Unavailable" : activeVpns.length ? activeVpns.map(c => c.name).join(", ") : vpnProfiles.length ? "Disconnected" : "No profiles"
@@ -401,7 +402,7 @@ Singleton {
         if (networkOpen) readWifi()
         if (settingsOpen) readSettings()
         if (wallpapersOpen || open && page === "appearance") readAppearance()
-        if (!controlRead.running) controlRead.running = true
+        controlRead.request()
         if (clipsWanted && !clipRead.running) clipRead.running = true
     }
     function act(name, args) {
@@ -422,7 +423,7 @@ Singleton {
     Component.onCompleted: refresh()
     readonly property int pollInterval: open || notificationsOpen ? 5000 : Shared.PowerState.onBattery ? 60000 : 15000
     Timer { interval: root.pollInterval; running: Shared.PowerState.screenOn; repeat: true; triggeredOnStart: true; onTriggered: {
-        if (!controlRead.running) controlRead.running = true
+        controlRead.request()
     } }
     Process {
         id: appearanceRead; command: [root.helper, "data", "appearance"]
@@ -436,17 +437,42 @@ Singleton {
     }
     Process {
         id: controlRead; command: [root.helper, "data", "controls"]
+        property bool obsolete: false
+        property double requestedAt: 0
+        property bool collecting: false
+        property bool processDone: true
+        function request() {
+            if (!running && !collecting && processDone) running = true
+        }
+        function retryAfterWake() {
+            if (obsolete && Shared.PowerState.screenOn) Qt.callLater(controlRead.request)
+        }
+        onExited: {
+            processDone = true
+            retryAfterWake()
+        }
         property int brightnessAtStart: -1
         property int kbdBrightnessAtStart: -1
         onStarted: {
+            collecting = true
+            processDone = false
+            obsolete = !Shared.PowerState.screenOn
+            requestedAt = Date.now() / 1000
             brightnessAtStart = !brightnessWrite.running && root.brightnessQueued < 0 && !brightnessDelay.running ? root.brightnessTarget : -1
             kbdBrightnessAtStart = !kbdBrightnessWrite.running && root.kbdBrightnessQueued < 0 && !kbdBrightnessDelay.running ? root.kbdBrightnessTarget : -1
         }
         stdout: StdioCollector { onStreamFinished: {
+            controlRead.collecting = false
+            if (controlRead.obsolete) { controlRead.retryAfterWake(); return }
             const d = root.parse(text); root.controls = d.error ? ({}) : d
+            if (root.controls.laptop?.battery) root.batteryTime = controlRead.requestedAt
             if (controlRead.brightnessAtStart >= 0 && controlRead.brightnessAtStart === root.brightnessTarget && !brightnessWrite.running && root.brightnessQueued < 0 && !brightnessDelay.running) root.brightnessTarget = -1
             if (controlRead.kbdBrightnessAtStart >= 0 && controlRead.kbdBrightnessAtStart === root.kbdBrightnessTarget && !kbdBrightnessWrite.running && root.kbdBrightnessQueued < 0 && !kbdBrightnessDelay.running) root.kbdBrightnessTarget = -1
         } }
+    }
+    Connections {
+        target: Shared.PowerState
+        function onScreenOnChanged() { if (!Shared.PowerState.screenOn) controlRead.obsolete = true }
     }
     Process {
         id: clipRead; command: [root.helper, "data", "clipboard"]

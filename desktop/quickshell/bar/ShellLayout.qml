@@ -2,6 +2,10 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../shared" as Shared
+import "LagoonLogic.js" as Lagoon
+import "WidgetLogic.js" as Widgets
+import "WallpaperLogic.js" as Walls
 
 Singleton {
     id: root
@@ -9,26 +13,118 @@ Singleton {
     property bool missing: true
     property bool loaded: false
     readonly property string requestedLayout: state.layout || Quickshell.env("ONINIX_DESKTOP_STYLE") || "classic"
-    readonly property string layout: ["omarchy", "beos", "plasma"].includes(requestedLayout) ? requestedLayout : "classic"
-    readonly property bool isDock: layout === "omarchy"
+    readonly property string layout: ["omarchy", "beos", "plasma", "lagoon"].includes(requestedLayout) ? requestedLayout : "classic"
+    readonly property bool isDock: layout === "omarchy" || layout === "lagoon"
+    readonly property bool isLagoon: layout === "lagoon"
     readonly property bool isBeos: layout === "beos"
     readonly property bool isPlasma: layout === "plasma"
     readonly property bool isSinglePanel: isBeos || isPlasma
-    readonly property string dockVisibility: ["smart", "always", "autohide"].includes(state.dockVisibility) ? state.dockVisibility : "smart"
-    readonly property string dockPosition: ["bottom", "left", "right"].includes(state.dockPosition) ? state.dockPosition : "bottom"
-    readonly property int dockIconSize: typeof state.dockIconSize === "number" ? Math.max(36, Math.min(64, Math.round(state.dockIconSize))) : 46
-    readonly property string dockMagnify: ["off", "subtle", "smooth"].includes(state.dockMagnify) ? state.dockMagnify : "smooth"
-    readonly property string dockIconStyle: ["theme", "mono"].includes(state.dockIconStyle) ? state.dockIconStyle : "theme"
-    readonly property bool dockRunning: state.dockRunning !== false
-    readonly property bool dockShelf: state.dockShelf !== false
-    readonly property real dockOpacity: typeof state.dockOpacity === "number" ? Math.max(0.4, Math.min(1, state.dockOpacity / 100)) : 0.82
-    readonly property string dockBarStyle: ["floating", "full"].includes(state.dockBarStyle) ? state.dockBarStyle : "floating"
-    readonly property int dockBarHeight: typeof state.dockBarHeight === "number" ? Math.max(28, Math.min(48, Math.round(state.dockBarHeight))) : 34
+
+    // Merge legacy DesktopCardPrefs with ShellPrefs.baseCards for built-in tools.
+    readonly property var effectiveBaseCards: {
+        const base = Object.assign({}, ShellPrefs.loaded ? ShellPrefs.baseCards : ({}))
+        if (DesktopCardPrefs.loaded) {
+            for (const key of ["today", "office", "visualizer"]) {
+                if (typeof DesktopCardPrefs.cards[key]?.enabled === "boolean")
+                    base[key] = DesktopCardPrefs.cards[key].enabled
+            }
+        }
+        return base
+    }
+    function desktopSelection(style) {
+        const saved = pendingDesktop?.style === style ? pendingDesktop.value
+            : style === "lagoon" ? state.lagoon : Object.assign({widgets: [], extras: true}, state.desktopWidgets?.[style])
+        return Lagoon.selection(saved, effectiveBaseCards, ShellPrefs.cardSets)
+    }
+    function desktopPayload(data) {
+        return data.extras ? Object.assign({}, data, {
+            widgets: data.widgets.filter(id => !Lagoon.toolId(id)), sets: {}
+        }) : data
+    }
+    function forMode(data) {
+        const ids = data.sets[ShellPrefs.cardMode]
+        return ids ? Object.assign({}, data, {widgets: ids}) : data
+    }
+    function desktopSettings(style) { return forMode(desktopSelection(style)) }
+    property bool changingStyle: false
+    property var pendingDesktop: null
+    readonly property var selection: desktopSelection(layout)
+    readonly property var lagoon: forMode(selection)
+    readonly property bool ownWidgets: !!selection.sets[ShellPrefs.cardMode]
+    function separateWidgets(enabled) {
+        const sets = Object.assign({}, selection.sets)
+        if (enabled) sets[ShellPrefs.cardMode] = lagoon.widgets
+        else delete sets[ShellPrefs.cardMode]
+        patchDesktop({sets})
+    }
+    signal revealWidget(string id)
+    function toggleWidget(id, enabled) {
+        if (lagoonWidgets.includes(id) === enabled) return true
+        return patchDesktop({widgets: enabled ? lagoonWidgets.concat([id]) : lagoonWidgets.filter(key => key !== id)})
+    }
+    function patchDesktop(fields) {
+        if (changingStyle || !loaded) return false
+        const update = Object.assign({}, fields)
+        if (update.widgets && ownWidgets) {
+            update.sets = Object.assign({}, selection.sets, {[ShellPrefs.cardMode]: update.widgets})
+            delete update.widgets
+        }
+        if (selection.extras && (update.widgets || update.sets)) {
+            if (!ShellPrefs.loaded) return false
+            update.extras = false
+            update.widgets = update.widgets ?? selection.widgets
+            if (!update.sets) {
+                update.sets = {}
+                for (const [mode, ids] of Object.entries(selection.sets))
+                    update.sets[mode] = update.widgets.filter(id => !Lagoon.toolId(id))
+                        .concat(ids.filter(id => Lagoon.toolId(id)))
+            }
+        }
+        const next = Lagoon.settings(Object.assign({}, selection, update))
+        if (JSON.stringify(next) === JSON.stringify(selection)) return true
+        const before = desktopPayload(selection)
+        const payload = desktopPayload(next)
+        pendingDesktop = {style: layout, value: payload}
+        change(["lagoon", layout, Object.keys(update).join(","), JSON.stringify(payload), JSON.stringify(before)])
+        return true
+    }
+    property var desktopMetrics: []
+    property var desktopOverflow: []
+    property bool galleryOpen: false
+    readonly property var lagoonWidgets: lagoon.widgets
+    readonly property string lagoonPlacement: lagoon.placement
+    readonly property string lagoonScreens: lagoon.screens
+    readonly property bool lagoonExtras: lagoon.extras
+    readonly property real lagoonOpacity: lagoon.opacity / 100
+    readonly property int lagoonRadius: Shared.DesktopStyle.px(lagoon.radius)
+    readonly property color lagoonSurface: lagoon.tint === "wallpaper" && wallpaperColorsReady
+        ? wallpaperSurface(wallpaperColors.colors, Colors.background, Colors.foreground, Colors.muted)
+        : blend(Colors.background, Colors.accent, lagoon.tint === "accent" ? 0.13 : 0)
+
+    readonly property string dockVisibility: isLagoon ? lagoon.dockVisibility : ["smart", "always", "autohide"].includes(state.dockVisibility) ? state.dockVisibility : "smart"
+    readonly property string dockPosition: isLagoon ? lagoon.dockPosition : ["bottom", "left", "right"].includes(state.dockPosition) ? state.dockPosition : "bottom"
+    readonly property int dockIconSize: isLagoon ? lagoon.dockIconSize : typeof state.dockIconSize === "number" ? Math.max(36, Math.min(64, Math.round(state.dockIconSize))) : 46
+    readonly property string dockMagnify: isLagoon ? lagoon.dockMagnify : ["off", "subtle", "smooth"].includes(state.dockMagnify) ? state.dockMagnify : "smooth"
+    readonly property string dockIconStyle: isLagoon ? lagoon.dockIcons : ["theme", "mono"].includes(state.dockIconStyle) ? state.dockIconStyle : "theme"
+    readonly property bool dockRunning: isLagoon ? lagoon.dockItems === "all" : state.dockRunning !== false
+    readonly property string dockGrouping: isLagoon ? lagoon.dockGrouping : ["grouped", "terminals", "window"].includes(state.dockGrouping) ? state.dockGrouping : "grouped"
+    readonly property bool dockShelf: isLagoon ? lagoon.shelf === "show" : state.dockShelf !== false
+    readonly property real dockOpacity: isLagoon ? (lagoon.dockOpacity ?? lagoon.opacity) / 100 : typeof state.dockOpacity === "number" ? Math.max(0.4, Math.min(1, state.dockOpacity / 100)) : 0.82
+    readonly property bool hasDockRadius: isLagoon ? lagoon.dockRadius !== undefined : typeof state.dockRadius === "number" && isFinite(state.dockRadius)
+    readonly property int dockRadius: isLagoon ? (lagoon.dockRadius ?? 24) : hasDockRadius ? Math.max(0, Math.min(24, Math.round(state.dockRadius))) : 22
+    readonly property string dockBarStyle: isLagoon ? (lagoon.island === "pill" ? "floating" : "full") : ["floating", "full"].includes(state.dockBarStyle) ? state.dockBarStyle : "floating"
+    readonly property int dockBarHeight: isLagoon ? Shared.DesktopStyle.px(42) : typeof state.dockBarHeight === "number" ? Math.max(28, Math.min(48, Math.round(state.dockBarHeight))) : 34
     readonly property real dockBarOpacity: typeof state.dockBarOpacity === "number" ? Math.max(0.4, Math.min(1, state.dockBarOpacity / 100)) : 0.82
+    readonly property bool hasDockBarRadius: typeof state.dockBarRadius === "number" && isFinite(state.dockBarRadius)
+    readonly property int dockBarRadius: hasDockBarRadius ? Math.max(0, Math.min(24, Math.round(state.dockBarRadius))) : 14
     readonly property string dockBarBackground: ["plain", "accent", "wallpaper"].includes(state.dockBarBackground) ? state.dockBarBackground : "plain"
+    readonly property string dockBarClock: ["center", "right"].includes(state.dockBarClock) ? state.dockBarClock : "center"
+    readonly property string panelMode: ["auto", "laptop", "desktop"].includes(state.panelMode) ? state.panelMode : "auto"
     readonly property bool dockAdaptiveBar: state.dockAdaptiveBar !== false
-    readonly property string dockTelemetry: ["auto", "quiet", "full", "compact"].includes(state.dockTelemetry) ? state.dockTelemetry : "auto"
-    readonly property bool dockGlassPopups: state.dockGlassPopups !== false
+    readonly property string dockTelemetry: ["auto", "quiet", "full", "hub"].includes(state.dockTelemetry)
+        ? state.dockTelemetry
+        : (state.dockTelemetry === "compact" ? "hub" : "auto")
+    readonly property bool dockGlassPopups: isLagoon ? true : state.dockGlassPopups !== false
     readonly property bool glassPopups: (isDock && dockGlassPopups) || (isPlasma && plasmaOpacity < 0.99)
     readonly property string beosMode: ["expanded", "mini"].includes(state.beosMode) ? state.beosMode : "expanded"
     readonly property string beosEdge: ["right", "left", "top", "bottom"].includes(state.beosEdge) ? state.beosEdge : "right"
@@ -70,7 +166,23 @@ Singleton {
         interval: 5000
         onTriggered: root.pendingPlasmaTrayInline = null
     }
+    function plasmaWidgetVisible(id) {
+        const saved = ShellPrefs.widgetLayouts.plasma
+        const token = id === "doctor" ? "care" : id
+        if (Widgets.protectedItem(token)) return true
+        if (saved && Widgets.defaults("plasma").includes(token))
+            return Widgets.plan("plasma", saved, ShellPrefs.placed, effectivePlasmaTrayInline, ShellPrefs.widgetLibrary).modes[token] !== "hidden"
+        return effectivePlasmaTrayInline.includes(id)
+    }
     function togglePlasmaTrayInline(id) {
+        if (Widgets.protectedItem(id)) return
+        const saved = ShellPrefs.widgetLayouts.plasma
+        const token = id === "doctor" ? "care" : id
+        if (saved && Widgets.defaults("plasma").includes(token)) {
+            const spec = Widgets.plan("plasma", saved, ShellPrefs.placed, effectivePlasmaTrayInline, ShellPrefs.widgetLibrary)
+            ShellPrefs.setWidgetLayout("plasma", Widgets.save("plasma", saved, Widgets.change(spec, token, "mode", plasmaWidgetVisible(id) ? "hidden" : "auto")))
+            return
+        }
         if (!plasmaAllTrayItems.includes(id)) return
         const cur = effectivePlasmaTrayInline.slice()
         const idx = cur.indexOf(id)
@@ -106,20 +218,35 @@ Singleton {
         if (typeof isPlasma !== "undefined" && isPlasma) return entry.depth
         return 0
     }
+    property string previousLayout: ""
     onLayoutChanged: {
-        dockClearances = ({})
+        // Switching between Omarchy and Lagoon keeps StationDock mounted.
+        const bothDock = ["omarchy", "lagoon"].includes(previousLayout) && ["omarchy", "lagoon"].includes(layout)
+        previousLayout = layout
+        if (!bothDock) dockClearances = ({})
         if (wantsWallpaper) refreshWallpaper()
         else wallpaperPreview = ""
     }
     readonly property bool adaptivePanels: state.adaptivePanels !== false
     readonly property real panelOpacity: typeof state.panelOpacity === "number" ? Math.max(0.4, Math.min(1, state.panelOpacity / 100)) : 1
     readonly property string panelBackground: ["plain", "accent", "wallpaper"].includes(state.panelBackground) ? state.panelBackground : "plain"
-    readonly property bool wantsWallpaper: panelBackground === "wallpaper" || (isDock && dockBarBackground === "wallpaper")
+    readonly property bool wantsWallpaper: isLagoon || galleryOpen || lagoonWidgets.length > 0 || panelBackground === "wallpaper" || (isDock && dockBarBackground === "wallpaper")
+    property var wallpapers: Walls.parse("")
+    readonly property string wallpaperOutput: Shared.Screens.main?.name || ""
+    readonly property string wallpaperKey: Walls.imageKey(wallpapers, wallpaperOutput)
+    readonly property string wallpaperPath: wallpaperKey.slice(wallpaperKey.indexOf(" ") + 1)
+    readonly property bool frameActive: !!wallpapers.outputs[wallpaperOutput]
+        && /\/oninix-livewall\/(frame|still)-[^/]+\.png$/.test(wallpaperPath)
+    function wallpaperImage(output) {
+        const key = Walls.imageKey(wallpapers, output)
+        return key ? Walls.url(key) : wallpaperPreview
+    }
+    onWallpaperKeyChanged: refreshWallpaper()
     property string wallpaperPreview: ""
     readonly property color panelSurface: panelBackground === "wallpaper" && wallpaperColorsReady
         ? wallpaperSurface(wallpaperColors.colors, Colors.background, Colors.foreground, Colors.muted)
         : blend(Colors.background, Colors.accent, panelBackground === "accent" ? 0.06 : 0)
-    readonly property color dockBarSurface: dockBarBackground === "wallpaper" && wallpaperColorsReady
+    readonly property color dockBarSurface: isLagoon ? lagoonSurface : dockBarBackground === "wallpaper" && wallpaperColorsReady
         ? wallpaperSurface(wallpaperColors.colors, Colors.background, Colors.foreground, Colors.muted)
         : blend(Colors.background, Colors.accent, dockBarBackground === "accent" ? 0.06 : 0)
     readonly property bool wallpaperColorsReady: wallpaperPreview !== "" && wallpaperColors.colors.length > 0
@@ -168,21 +295,27 @@ Singleton {
         if (wantsWallpaper) refreshWallpaper()
         else wallpaperPreview = ""
     }
-    Component.onCompleted: refreshWallpaper()
+    Component.onCompleted: { previousLayout = layout; refreshWallpaper() }
     Timer {
         id: wallpaperRefresh
         interval: 120
         onTriggered: {
-            if (wallpaperPath.running) restart()
-            else wallpaperPath.running = true
+            if (wallpaperLookup.running) restart()
+            else {
+                wallpaperLookup.key = root.wallpaperKey
+                wallpaperLookup.command = ["oninix-desktop", "wallpaper-preview"]
+                    .concat(root.wallpaperPath ? [root.wallpaperPath] : [])
+                wallpaperLookup.running = true
+            }
         }
     }
     Process {
-        id: wallpaperPath
-        command: ["oninix-desktop", "wallpaper-preview"]
+        id: wallpaperLookup
+        property string key: ""
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
+                    if (wallpaperLookup.key !== root.wallpaperKey) return
                     const result = JSON.parse(text)
                     if (root.wantsWallpaper) root.wallpaperPreview = result.url || ""
                 } catch (_) { root.wallpaperPreview = "" }
@@ -254,6 +387,9 @@ Singleton {
     property string error: ""
     readonly property bool busy: writer.running || queue.length > 0
     function change(args) {
+        if (args[0] === "layout") changingStyle = true
+        const patch = isLagoon ? Lagoon.dockPatch(args[0], args[1]) : null
+        if (patch) { patchDesktop(patch); return }
         queue = queue.concat([args])
         pump()
     }
@@ -295,11 +431,16 @@ Singleton {
             try { root.state = JSON.parse(text()) || ({}) }
             catch (_) { root.error = "Invalid shell settings; using defaults"; root.state = ({}) }
             if (!root.busy) {
+                root.changingStyle = false
+                root.pendingDesktop = null
                 root.pendingPlasmaTrayInline = null
                 plasmaTrayPendingTimer.stop()
             }
             root.loaded = true
         }
-        onLoadFailed: { root.missing = true; root.state = ({}); root.loaded = true }
+        onLoadFailed: {
+            if (!root.busy) { root.changingStyle = false; root.pendingDesktop = null }
+            root.missing = true; root.state = ({}); root.loaded = true
+        }
     }
 }

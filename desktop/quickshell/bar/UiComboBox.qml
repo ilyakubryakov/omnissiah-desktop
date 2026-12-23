@@ -9,7 +9,7 @@ ComboBox {
     leftPadding: Shared.DesktopStyle.controlPadding; rightPadding: Shared.DesktopStyle.controlPadding + Shared.DesktopStyle.px(18)
     font.family: Colors.textFont; font.pixelSize: Shared.DesktopStyle.comboFontSize
     contentItem: Text {
-        text: root.displayText; font: root.font; color: root.enabled ? Colors.foreground : Colors.muted
+        text: root.displayText; textFormat: Text.PlainText; font: root.font; color: root.enabled ? Colors.foreground : Colors.muted
         verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
     }
     indicator: Text {
@@ -25,7 +25,7 @@ ComboBox {
         required property int index
         width: root.width - Shared.DesktopStyle.px(2); implicitHeight: Shared.DesktopStyle.unified ? Shared.DesktopStyle.controlHeight : Shared.DesktopStyle.metrics.control_height
         highlighted: root.highlightedIndex === index
-        contentItem: Text { text: root.textAt(index); font: root.font; color: Colors.foreground; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter }
+        contentItem: Text { text: root.textAt(index); textFormat: Text.PlainText; font: root.font; color: Colors.foreground; elide: Text.ElideRight; verticalAlignment: Text.AlignVCenter }
         background: Rectangle { radius: Shared.DesktopStyle.radiusRow; color: parent.highlighted ? Colors.selection : "transparent" }
     }
     popup: Popup {

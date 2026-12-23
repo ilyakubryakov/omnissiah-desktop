@@ -430,7 +430,7 @@ const targetTabs = vm.runInNewContext(`(${targetTabsExpr})`, {});
 
 const expectedCatalogTargets = [
     ['deskbar', 'Deskbar', 'layout', 'BeosSettings.qml'],
-    ['replicants', 'Deskbar replicants', 'look', 'BeosSettings.qml'],
+    ['replicants', 'Deskbar replicants', 'widgets', 'BeosSettings.qml'],
     ['window tab', 'Window tab double-click', 'layout', 'BeosSettings.qml'],
     ['plasma panel', 'Plasma panel', 'layout', 'PlasmaSettings.qml'],
     ['kickoff', 'Application launcher', 'layout', 'PlasmaSettings.qml'],
@@ -439,7 +439,7 @@ const expectedCatalogTargets = [
     ['peek at desktop', 'Peek at Desktop button', 'layout', 'PlasmaSettings.qml'],
 ];
 const tabMap = {
-    'BeosSettings.qml': { layout: 'deskbar', look: 'replicants' },
+    'BeosSettings.qml': { layout: 'deskbar', widgets: 'replicants' },
     'PlasmaSettings.qml': { layout: 'panel', look: 'tray' },
 };
 for (const [query, target, tab, file] of expectedCatalogTargets) {
@@ -453,17 +453,23 @@ for (const [query, target, tab, file] of expectedCatalogTargets) {
     assert.ok(matchingGroups.some(g => g.includes(`title: "${target}"`)), `${file} tab '${expectedGroupTab}' missing title '${target}'`);
 }
 
-assert.match(appearancePanelSrc, /GridLayout \{\s*columns: 2[\s\S]*?id: "classic"[\s\S]*?id: "omarchy"[\s\S]*?id: "beos"[\s\S]*?id: "plasma"[\s\S]*?DesktopStyleCard \{/);
-assert.match(appearancePanelSrc, /ShellLayout\.isDock[\s\S]*?title: "Dock"[\s\S]*?title: "Top bar"[\s\S]*?ShellLayout\.isBeos[\s\S]*?title: "Deskbar"[\s\S]*?title: "Replicants"[\s\S]*?ShellLayout\.isPlasma[\s\S]*?title: "Panel"[\s\S]*?title: "Tray"[\s\S]*?title: "Layout"[\s\S]*?title: "Panels"/);
+assert.match(appearancePanelSrc, /id: styleGrid[\s\S]*?id: "classic"[\s\S]*?id: "omarchy"[\s\S]*?id: "lagoon"[\s\S]*?id: "beos"[\s\S]*?id: "plasma"[\s\S]*?DesktopStyleCard \{/);
+const panelTabs = appearancePanelSrc.split('id: panelTabs')[1].split('current: root.panelTab')[0];
+assert.deepEqual([...panelTabs.matchAll(/id: "(\w+)"/g)].map(m => m[1]), ['layout', 'widgets', 'look', 'windows', 'text', 'cards']);
+assert.doesNotMatch(panelTabs, /ShellLayout/);
+assert.match(appearancePanelSrc, /id: styleGrid\s+columns: panelTabs\.narrow \? 3 : 5/);
+assert.match(appearancePanelSrc, /active: root\.section === "panels" && root\.panelTab === "widgets" && !ShellLayout\.isBeos/,
+    'the Deskbar has its own replicants editor');
+assert.ok(appearancePanelSrc.indexOf('id: panelTabs') < appearancePanelSrc.indexOf('title: "Desktop style"'));
 assert.match(appearancePanelSrc, /PanelEditor \{ visible: root\.section === "panels" && ShellLayout\.layout === "classic" && root\.panelTab === "layout"/);
 assert.match(appearancePanelSrc, /SettingsGroup \{\s*visible: root\.section === "panels" && ShellLayout\.layout === "classic" && root\.panelTab === "look"\s*title: "Panel shape"/);
 assert.match(appearancePanelSrc, /LayoutSettings \{ visible: root\.section === "panels" && ShellLayout\.layout === "classic" && root\.panelTab === "look"/);
 assert.doesNotMatch(appearancePanelSrc, /!ShellLayout\.isDock/);
-assert.match(appearancePanelSrc, /BeosSettings \{ visible: root\.section === "panels" && ShellLayout\.isBeos && \(root\.panelTab === "layout" \|\| root\.panelTab === "look"\); tab: root\.panelTab === "look" \? "replicants" : "deskbar"/);
+assert.match(appearancePanelSrc, /BeosSettings \{[\s\S]*?tab: root\.panelTab === "widgets" \? "replicants" : root\.panelTab === "look" \? "surface" : "deskbar"/);
 assert.match(appearancePanelSrc, /PlasmaSettings \{ visible: root\.section === "panels" && ShellLayout\.isPlasma && \(root\.panelTab === "layout" \|\| root\.panelTab === "look"\); tab: root\.panelTab === "look" \? "tray" : "panel"/);
 assert.match(appearancePanelSrc, /\{id: "classic", title: "Classic"\}, \{id: "omarchy", title: "Omarchy"\}, \{id: "haiku", title: "Haiku"\}, \{id: "breeze", title: "Breeze"\}/);
 const matchMapExpr = appearancePanelSrc.match(/id: matchEffectsRow\s+readonly property string matchedEffect: \((\{[^}]+\})\)\[ShellLayout\.layout\]/)[1];
-assert.deepEqual(plain(vm.runInNewContext(`(${matchMapExpr})`, {})), { classic: 'classic', omarchy: 'omarchy', beos: 'haiku', plasma: 'breeze' });
+assert.deepEqual(plain(vm.runInNewContext(`(${matchMapExpr})`, {})), { classic: 'classic', omarchy: 'omarchy', lagoon: 'omarchy', beos: 'haiku', plasma: 'breeze' });
 
 const entrypoint = fs.readFileSync(path.join(__dirname, '../shell.qml'), 'utf8');
 const beosDeskbarSrc = readBar('BeosDeskbar.qml');

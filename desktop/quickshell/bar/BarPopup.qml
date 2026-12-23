@@ -13,6 +13,10 @@ PanelWindow {
     property bool triggerHovered: false
     readonly property string barEdge: barWindow ? (barWindow.popupEdge || barWindow.edge || "") : ""
     property bool above: barEdge === "bottom"
+    property bool compactMenu: false
+    property bool islandSheet: false
+    property bool notificationSheet: false
+    readonly property int contentInset: compactMenu ? Shared.DesktopStyle.space2 : Shared.DesktopStyle.space4
     property int cardWidth: Shared.DesktopStyle.cardDefault
     property bool opened: false
     property bool pinned: false
@@ -20,7 +24,8 @@ PanelWindow {
     property bool yielding: false
     property bool retired: false
     readonly property bool interactive: opened && !yielding && !blocked
-    readonly property var cardKeyboardFocus: interactive && pinned && focusOnPin ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+    readonly property var cardKeyboardFocus: interactive && pinned && focusOnPin
+        ? (notificationSheet ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand) : WlrKeyboardFocus.None
     readonly property bool catchesOutside: interactive && Popup.outsideCloses(root)
     property bool focusOnPin: true
     property bool catchBarClicks: false
@@ -38,7 +43,7 @@ PanelWindow {
     property real anchorX: 0
     property real anchorY: 0
     function anchorPosition(item) {
-        const target = item || anchorItem
+        const target = PopupState.panelAnchor(item || anchorItem)
         if (!target || !barWindow?.contentItem) return null
         const point = target.mapToItem(barWindow.contentItem, 0, 0)
         return Qt.point(point.x + target.width / 2, point.y + target.height / 2)
@@ -65,7 +70,7 @@ PanelWindow {
         ? root.barWindow.popupClearance
         : (root.barWindow ? root.barWindow.height : PanelStyle.barHeight) + PanelStyle.outerGap
     readonly property int barDistance: barClearance + Shared.DesktopStyle.px(6)
-    readonly property int viewTop: sideEdge ? PanelStyle.topChromeHeight + cardGap : above ? cardGap : barDistance
+    readonly property int viewTop: islandSheet ? 0 : sideEdge ? PanelStyle.topChromeHeight + cardGap : above ? cardGap : barDistance
     readonly property int viewBottom: screenHeight - (above && !sideEdge ? barDistance : cardGap)
     readonly property real barLeftX: barWindow
         ? (!barWindow.anchors.left && barWindow.anchors.right
@@ -77,13 +82,16 @@ PanelWindow {
         : Math.round(Dock.cardLeft(barLeftX + anchorX, fittedWidth,
             screenWidth, cardGap + leftInset, cardGap + rightInset))
     property var fromRect: null
-    readonly property int viewLeft: Math.floor(fromRect ? Math.min(targetLeft, fromRect.x) : targetLeft)
-    readonly property int viewRight: Math.ceil(fromRect ? Math.max(targetLeft + fittedWidth, fromRect.x + fromRect.width)
-        : targetLeft + fittedWidth)
+    readonly property int paintMargin: Shared.DesktopStyle.px(2)
+    readonly property int viewLeft: Math.max(0, Math.floor(fromRect ? Math.min(targetLeft, fromRect.x) : targetLeft) - paintMargin)
+    readonly property int viewRight: Math.min(screenWidth, Math.ceil(fromRect
+        ? Math.max(targetLeft + fittedWidth, fromRect.x + fromRect.width) : targetLeft + fittedWidth) + paintMargin)
+    readonly property int surfaceTop: Math.max(0, viewTop - paintMargin)
+    readonly property int surfaceBottom: Math.min(screenHeight, viewBottom + paintMargin)
     anchors { left: true; right: true; top: true; bottom: true }
     margins {
         left: root.viewLeft; right: root.screenWidth - root.viewRight
-        top: root.viewTop; bottom: root.screenHeight - root.viewBottom
+        top: root.surfaceTop; bottom: root.screenHeight - root.surfaceBottom
     }
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Overlay
@@ -93,16 +101,16 @@ PanelWindow {
     visible: !blocked && !retired && (opened || body.opacity > 0)
     mask: Region {
         x: Math.floor(root.drawnRect.x - root.viewLeft)
-        y: Math.floor(root.drawnRect.y - root.viewTop)
+        y: Math.floor(root.drawnRect.y - root.surfaceTop)
         width: root.interactive ? Math.ceil(root.drawnRect.x + root.drawnRect.width - root.viewLeft) - x : 0
-        height: root.interactive ? Math.ceil(root.drawnRect.y + root.drawnRect.height - root.viewTop) - y : 0
+        height: root.interactive ? Math.ceil(root.drawnRect.y + root.drawnRect.height - root.surfaceTop) - y : 0
     }
 
     readonly property bool blocked: Shared.StationMode.gaming || (root.screen
-        ? Dock.isMonitorFullscreen(Hypr.clients, Hypr.monitors, root.screen.name)
+        ? (!root.notificationSheet && Dock.isMonitorFullscreen(Hypr.clients, Hypr.monitors, root.screen.name))
         : Shared.DesktopStyle.fullscreen)
     readonly property real contentHeight: Math.max(0,
-        Math.min(viewBottom - viewTop, column.implicitHeight + 2 * Shared.DesktopStyle.space4))
+        Math.min(viewBottom - viewTop, column.implicitHeight + 2 * contentInset))
     property real drawnHeight: contentHeight
     onContentHeightChanged: if (opened && !yielding) drawnHeight = contentHeight
     Behavior on drawnHeight {
@@ -116,10 +124,10 @@ PanelWindow {
         : above ? viewBottom - drawnHeight : viewTop
     readonly property real growX: sideEdge ? (sideEdge === "left" ? 0 : body.width)
         : Math.max(0, Math.min(body.width, barLeftX + anchorX - viewLeft - body.x))
-    readonly property real growY: sideEdge ? Math.max(0, Math.min(body.height, anchorY - viewTop - body.y))
+    readonly property real growY: sideEdge ? Math.max(0, Math.min(body.height, anchorY - surfaceTop - body.y))
         : above ? body.height : 0
     readonly property rect drawnRect: Qt.rect(viewLeft + body.x + growX * (1 - grow.xScale),
-        viewTop + body.y + growY * (1 - grow.yScale), body.width * grow.xScale, body.height * grow.yScale)
+        surfaceTop + body.y + growY * (1 - grow.yScale), body.width * grow.xScale, body.height * grow.yScale)
     property real morphProgress: 1
     property bool waitingForFrame: false
     property bool animateReveal: true
@@ -148,7 +156,7 @@ PanelWindow {
         if (blocked) return
         const point = anchorPosition(positionAnchor)
         if (!point) return
-        const section = PopupState.section(root, positionAnchor || anchorItem)
+        const section = PopupState.section(root, PopupState.panelAnchor(positionAnchor || anchorItem))
         const from = PopupState.claim(root, pin || !hoverOpens, section)
         if (from === false) return
         anchorX = point.x
@@ -273,18 +281,21 @@ PanelWindow {
     Rectangle {
         id: body
         x: (root.fromRect ? root.blend(root.fromRect.x, root.targetLeft) : root.targetLeft) - root.viewLeft
-        y: (root.fromRect ? root.blend(root.fromRect.y, root.targetTop) : root.targetTop) - root.viewTop
+        y: (root.fromRect ? root.blend(root.fromRect.y, root.targetTop) : root.targetTop) - root.surfaceTop
         width: root.fromRect ? root.blend(root.fromRect.width, root.fittedWidth) : root.fittedWidth
         height: root.fromRect ? root.blend(root.fromRect.height, root.drawnHeight) : root.drawnHeight
         clip: true
         enabled: root.interactive
-        radius: Shared.DesktopStyle.radiusWindow
-        readonly property color surfaceBase: ShellLayout.blend(Colors.background, root.tone, ShellLayout.glassPopups ? 0.045 : 0.035)
-        readonly property var glass: Colors.glass(surfaceBase, 0.86)
+        radius: root.islandSheet ? ShellLayout.lagoonRadius : Shared.DesktopStyle.radiusWindow
+        topLeftRadius: root.islandSheet ? 0 : radius
+        topRightRadius: topLeftRadius
+        readonly property color surfaceBase: ShellLayout.isLagoon ? ShellLayout.lagoonSurface : ShellLayout.blend(Colors.background, root.tone, ShellLayout.glassPopups ? 0.045 : 0.035)
+        readonly property var glass: Colors.glass(surfaceBase, ShellLayout.isLagoon ? ShellLayout.lagoonOpacity : 0.86)
         color: ShellLayout.glassPopups
             ? Qt.rgba(surfaceBase.r, surfaceBase.g, surfaceBase.b, glass.alpha)
             : surfaceBase
-        border.width: Shared.DesktopStyle.stroke
+        border.pixelAligned: false
+        border.width: Shared.DesktopStyle.windowStroke(Screen.name, Screen.devicePixelRatio)
         border.color: ShellLayout.glassPopups ? glass.edge : Colors.windowOutline
         opacity: root.opened ? 1 : 0
         Behavior on opacity {
@@ -314,9 +325,9 @@ PanelWindow {
         Keys.onPressed: event => { root.touch(); event.accepted = false }
         ColumnLayout {
             id: column
-            x: Shared.DesktopStyle.space4; y: Shared.DesktopStyle.space4
-            width: Math.max(0, root.fittedWidth - 2 * Shared.DesktopStyle.space4)
-            spacing: Shared.DesktopStyle.space3
+            x: root.contentInset; y: root.contentInset
+            width: Math.max(0, root.fittedWidth - 2 * root.contentInset)
+            spacing: root.compactMenu ? Shared.DesktopStyle.space1 : Shared.DesktopStyle.space3
         }
     }
 }

@@ -13,7 +13,7 @@ PopupWindow {
     property int cardWidth: Shared.DesktopStyle.cardNarrow
     default property alias content: column.data
 
-    anchor.item: anchorItem
+    anchor.item: PopupState.panelAnchor(anchorItem)
     anchor.edges: barWindow.edge === "bottom" ? Edges.Top
         : barWindow.edge === "left" ? Edges.Right
         : barWindow.edge === "right" ? Edges.Left : Edges.Bottom
@@ -22,8 +22,9 @@ PopupWindow {
     anchor.margins.bottom: barWindow.edge === "bottom" ? Shared.DesktopStyle.px(4) : 0
     anchor.margins.left: barWindow.edge === "left" ? Shared.DesktopStyle.px(4) : 0
     anchor.margins.right: barWindow.edge === "right" ? Shared.DesktopStyle.px(4) : 0
-    implicitWidth: cardWidth
-    implicitHeight: column.implicitHeight + Shared.DesktopStyle.px(16)
+    readonly property int paintMargin: Shared.DesktopStyle.px(2)
+    implicitWidth: cardWidth + 2 * paintMargin
+    implicitHeight: column.implicitHeight + 2 * (Shared.DesktopStyle.space2 + paintMargin)
     visible: open
     color: "transparent"
 
@@ -35,9 +36,11 @@ PopupWindow {
 
     Rectangle {
         anchors.fill: parent
+        anchors.margins: drop.paintMargin
         color: Colors.background
         radius: Shared.DesktopStyle.radiusCard
-        border.width: 1
+        border.pixelAligned: false
+        border.width: Shared.DesktopStyle.windowStroke(Screen.name, Screen.devicePixelRatio)
         border.color: Colors.windowOutline
 
         ColumnLayout {

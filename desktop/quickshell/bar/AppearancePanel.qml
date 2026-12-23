@@ -8,6 +8,10 @@ import "../shared" as Shared
 
 ColumnLayout {
     id: root
+    property var cal: null
+    property real viewportHeight: Shared.DesktopStyle.px(760)
+    signal panelTabSelected()
+    signal libraryRequested()
     spacing: Shared.DesktopStyle.space6
     readonly property var appearance: DesktopData.appearance
     property string section: "themes"
@@ -58,11 +62,14 @@ ColumnLayout {
         "Generate wallpaper": ["themeTab", "wallpaper"],
         "Dim & blur behind windows": ["themeTab", "wallpaper"],
         "Saved looks": ["themeTab", "looks"],
+        "Desktop style": ["panelTab", "layout"], "Panel mode": ["panelTab", "layout"],
+        "Panel widgets": ["panelTab", "widgets"], "Widget library": ["panelTab", "widgets"],
         "Panel size": ["panelTab", "look"], "Panel opacity": ["panelTab", "look"], "Rounded corners": ["panelTab", "look"],
         "Panel shape": ["panelTab", "look"], "Group colors": ["panelTab", "look"], "Button accents": ["panelTab", "look"],
+        "Island": ["panelTab", "look"], "Clock and status": ["panelTab", "look"], "Open to": ["panelTab", "look"], "Shape": ["panelTab", "look"], "Alignment": ["panelTab", "look"], "Island width": ["panelTab", "look"],
         "Dock visibility": ["panelTab", "layout"], "Window grouping": ["panelTab", "layout"], "Dock icons": ["panelTab", "layout"], "Dock magnification": ["panelTab", "layout"],
         "Dock corner radius": ["panelTab", "layout"], "Position": ["panelTab", "layout"],
-        "Deskbar": ["panelTab", "layout"], "Deskbar replicants": ["panelTab", "look"],
+        "Deskbar": ["panelTab", "layout"], "Deskbar replicants": ["panelTab", "widgets"],
         "Window tab double-click": ["panelTab", "layout"],
         "Plasma panel": ["panelTab", "layout"], "Application launcher": ["panelTab", "layout"],
         "Task Manager style": ["panelTab", "layout"], "Inline System Tray": ["panelTab", "look"],
@@ -75,9 +82,12 @@ ColumnLayout {
         "Compositor blur strength": ["panelTab", "windows"],
         "UI font": ["panelTab", "text"], "Font size (pt)": ["panelTab", "text"], "UI metrics": ["panelTab", "text"],
         "Spacing unit": ["panelTab", "text"], "Focus ring width": ["panelTab", "text"],
+        "Desktop widgets": ["panelTab", "cards"], "Widget gallery": ["panelTab", "cards"],
+        "Widget presets": ["panelTab", "cards"], "Widget surface": ["panelTab", "cards"],
         "Desktop cards": ["panelTab", "cards"], "Show Today card": ["panelTab", "cards"], "Show agent office": ["panelTab", "cards"], "Show music visualizer": ["panelTab", "cards"]
     })
     function reveal(target) {
+        const toolTitles = {"Show Today card": "Meeting agenda", "Show agent office": "Agent office", "Show music visualizer": "Visualizer"}
         const tab = targetTabs[target]
         let changed = false
         if (["UI metrics", "Spacing unit", "Focus ring width"].includes(target) && !root.advancedMetrics) {
@@ -87,6 +97,10 @@ ColumnLayout {
         if (tab && root[tab[0]] !== tab[1]) {
             root[tab[0]] = tab[1]
             changed = true
+        }
+        if (toolTitles[target]) {
+            const title = toolTitles[target]
+            Qt.callLater(() => { if (widgetLoader.item) widgetLoader.item.showTool(title) })
         }
         return changed
     }
@@ -506,76 +520,94 @@ ColumnLayout {
 
     AppearancePresets { visible: root.section === "themes" && root.themeTab === "looks" }
 
-    SettingsGroup {
+    Segmented {
+        id: panelTabs
+        objectName: "panelTabs"
         visible: root.section === "panels"
+        Layout.alignment: Qt.AlignHCenter
+        Layout.maximumWidth: root.width
+        readonly property bool narrow: root.width < Shared.DesktopStyle.px(720)
+        model: [{id: "layout", title: "Layout"}, {id: "widgets", title: narrow ? "Panel" : "Panel widgets"}, {id: "look", title: "Look"},
+            {id: "windows", title: "Windows"}, {id: "text", title: narrow ? "Text" : "Text & metrics"},
+            {id: "cards", title: narrow ? "Desktop" : "Desktop widgets"}]
+        current: root.panelTab
+        onChosen: id => {
+            root.panelTab = id
+            root.panelTabSelected()
+        }
+    }
+
+    SettingsGroup {
+        visible: root.section === "panels" && root.panelTab === "layout"
         title: "Desktop style"
-        footer: "Switching styles preserves all settings of Classic, Omarchy Dock, BeOS / Haiku and Plasma Breeze."
+        footer: "Each style keeps its layout. Colors, wallpaper and icons stay independent."
         SettingsRow {
             stacked: true
             GridLayout {
-                columns: 2
+                id: styleGrid
+                columns: panelTabs.narrow ? 3 : 5
                 Layout.fillWidth: true
-                columnSpacing: Shared.DesktopStyle.space3
-                rowSpacing: Shared.DesktopStyle.space3
+                columnSpacing: Shared.DesktopStyle.space2
+                rowSpacing: Shared.DesktopStyle.space2
                 Repeater {
                     model: [
                         { id: "classic", name: "Classic", detail: "Two panels · current layout and groups" },
                         { id: "omarchy", name: "Omarchy Dock", detail: "Top glass bar · floating bottom dock" },
+                        { id: "lagoon", name: "Lagoon", detail: "Island · desktop widgets · floating dock" },
                         { id: "beos", name: "BeOS / Haiku", detail: "Vertical Deskbar · replicants · yellow tabs" },
                         { id: "plasma", name: "Plasma Breeze", detail: "Floating panel · Kickoff · Task Manager" }
                     ]
                     DesktopStyleCard {
+                        compact: true
                         onChosen: id => ShellLayout.change(["layout", id])
                     }
                 }
             }
         }
+        SettingsRow {
+            title: "Panel mode"
+            subtitle: "Auto adapts each display by width (Laptop below 2200 px, Desktop on wide screens)"
+            Segmented {
+                model: [{id: "auto", title: "Auto"}, {id: "laptop", title: "Laptop"}, {id: "desktop", title: "Desktop"}]
+                current: ShellLayout.panelMode
+                onChosen: id => ShellLayout.change(["panel-mode", id])
+            }
+        }
     }
 
-    Segmented {
-        visible: root.section === "panels"
-        Layout.alignment: Qt.AlignHCenter
-        model: (ShellLayout.isDock
-            ? [{id: "layout", title: "Dock"}, {id: "look", title: "Top bar"}]
-            : ShellLayout.isBeos
-                ? [{id: "layout", title: "Deskbar"}, {id: "look", title: "Replicants"}]
-                : ShellLayout.isPlasma
-                    ? [{id: "layout", title: "Panel"}, {id: "look", title: "Tray"}]
-                    : [{id: "layout", title: "Layout"}, {id: "look", title: "Panels"}])
-            .concat([{id: "windows", title: "Windows"}, {id: "text", title: "Text & metrics"}, {id: "cards", title: "Desktop cards"}])
-        current: root.panelTab
-        onChosen: id => root.panelTab = id
+    Loader {
+        active: root.section === "panels" && root.panelTab === "widgets" && !ShellLayout.isBeos
+        visible: active
+        Layout.fillWidth: true
+        sourceComponent: WidgetEditor {
+            viewportHeight: root.viewportHeight - panelTabs.height - root.spacing
+            onLibraryRequested: root.libraryRequested()
+        }
     }
 
     PanelEditor { visible: root.section === "panels" && ShellLayout.layout === "classic" && root.panelTab === "layout"; Layout.fillWidth: true }
-    DockSettings { visible: root.section === "panels" && ShellLayout.isDock && (root.panelTab === "layout" || root.panelTab === "look"); tab: root.panelTab === "look" ? "topbar" : "dock"; Layout.fillWidth: true }
-    BeosSettings { visible: root.section === "panels" && ShellLayout.isBeos && (root.panelTab === "layout" || root.panelTab === "look"); tab: root.panelTab === "look" ? "replicants" : "deskbar"; Layout.fillWidth: true }
+    DockSettings {
+        visible: root.section === "panels" && ShellLayout.isDock && (root.panelTab === "layout" || (root.panelTab === "look" && !ShellLayout.isLagoon))
+        tab: root.panelTab === "look" ? "topbar" : "dock"
+        Layout.fillWidth: true
+    }
+    IslandSettings { visible: root.section === "panels" && ShellLayout.isLagoon && root.panelTab === "look" }
+    BeosSettings {
+        visible: root.section === "panels" && ShellLayout.isBeos && ["layout", "look", "widgets"].includes(root.panelTab)
+        tab: root.panelTab === "widgets" ? "replicants" : root.panelTab === "look" ? "surface" : "deskbar"
+        Layout.fillWidth: true
+    }
     PlasmaSettings { visible: root.section === "panels" && ShellLayout.isPlasma && (root.panelTab === "layout" || root.panelTab === "look"); tab: root.panelTab === "look" ? "tray" : "panel"; Layout.fillWidth: true }
 
-    SettingsGroup {
-        visible: root.section === "panels" && root.panelTab === "cards"
-        title: "Desktop cards"
-        footer: "Shown behind windows on the main display."
-        Repeater {
-            model: [{id: "today", title: "Show Today card", detail: "Today’s calendar on the main display"},
-                    {id: "office", title: "Show agent office", detail: "Live agents on a sci-fi command bridge"},
-                    {id: "visualizer", title: "Show music visualizer", detail: "Pin the spectrum to the desktop"}]
-                .filter(card => card.id !== "visualizer" || MusicViz.available)
-            SettingsRow {
-                id: cardSetting
-                required property var modelData
-                title: modelData.title
-                subtitle: modelData.detail
-                UiSwitch {
-                    name: cardSetting.modelData.title
-                    checked: (DesktopCardPrefs.cards[cardSetting.modelData.id]?.enabled ?? (cardSetting.modelData.id === "today")) === true
-                    enabled: DesktopCardPrefs.loaded
-                    onToggled: on => {
-                        if (on !== checked)
-                            DesktopCardPrefs.update(cardSetting.modelData.id, {enabled: on})
-                    }
-                }
-            }
+    Loader {
+        id: widgetLoader
+        Layout.fillWidth: true
+        active: root.section === "panels" && root.panelTab === "cards"
+        visible: active
+        sourceComponent: DesktopWidgetSettings {
+            cal: root.cal
+            viewportHeight: root.viewportHeight
+            onLibraryRequested: root.libraryRequested()
         }
     }
 
@@ -665,7 +697,7 @@ ColumnLayout {
         }
         SettingsRow {
             id: matchEffectsRow
-            readonly property string matchedEffect: ({ classic: "classic", omarchy: "omarchy", beos: "haiku", plasma: "breeze" })[ShellLayout.layout] || "classic"
+            readonly property string matchedEffect: ({ classic: "classic", omarchy: "omarchy", lagoon: "omarchy", beos: "haiku", plasma: "breeze" })[ShellLayout.layout] || "classic"
             readonly property string matchedTitle: ({ classic: "Classic", omarchy: "Omarchy", haiku: "Haiku", breeze: "Breeze" })[matchedEffect] || "Classic"
             title: "Sync with desktop style"
             subtitle: "Apply the " + matchedTitle + " Hyprland effects preset for the current desktop style"

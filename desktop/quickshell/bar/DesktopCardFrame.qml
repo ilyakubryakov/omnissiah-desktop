@@ -18,11 +18,19 @@ Item {
     property string removeLabel: "Remove from desktop"
     signal removeRequested()
 
-    readonly property var stored: DesktopCardPrefs.cards[cardId] || ({})
+    readonly property var shellStored: ShellPrefs.desktopCardLayouts[cardId] || null
+    readonly property var legacyStored: DesktopCardPrefs.cards[cardId] || null
+    readonly property var stored: shellStored || legacyStored || ({})
     readonly property bool locked: stored.locked !== false
-    readonly property var geometry: Geometry.fit(draft ?? (Geometry.valid(stored.geometry) ? stored.geometry : defaultGeometry),
+    readonly property var savedGeometry: Geometry.valid(shellStored?.geometry)
+        ? shellStored.geometry
+        : (Geometry.valid(legacyStored?.geometry) ? legacyStored.geometry : null)
+    readonly property var geometry: draft ?? slot ?? Geometry.fit(savedGeometry ?? defaultGeometry,
         workArea, minimumSize, maximumSize, aspectRatio, heightInset)
+    readonly property size dragMinimum: slot ? Qt.size(Math.min(slot.width, minimumSize.width),
+        Math.min(slot.height, minimumSize.height)) : minimumSize
     readonly property rect inputRect: visible ? Qt.rect(x, y, width, height) : Qt.rect(0, 0, 0, 0)
+    property var slot: null
     property var draft: null
     property int gridStep: 0
     readonly property bool editing: draft !== null
@@ -35,12 +43,32 @@ Item {
     width: geometry.width
     height: geometry.height
 
-    Loader { id: body; anchors.fill: parent; active: root.visible }
+    DesktopWidgetSurface {
+        id: surface
+        anchors.fill: parent
+        visible: root.slot !== null
+        kind: "oninix" + root.cardId
+        draft: ShellLayout.lagoon
+        tint: ShellLayout.lagoonSurface
+    }
+    Loader {
+        id: body
+        active: root.visible
+        anchors.centerIn: parent
+        readonly property real factor: Math.min(1, root.width / root.minimumSize.width, root.height / root.minimumSize.height)
+        width: root.width / Math.max(0.01, factor)
+        height: root.height / Math.max(0.01, factor)
+        scale: factor
+        onLoaded: {
+            if (root.slot && "radius" in item)
+                item.radius = Qt.binding(() => surface.radius / Math.max(0.01, body.factor))
+        }
+    }
     HoverHandler { id: hover }
 
     component EditArea: MouseArea {
         id: gesture
-        required property int axes
+        required property int axes          // 0 move, 1 width, 2 height, 3 both
         property point pressPoint
         property var startRect: null
         acceptedButtons: Qt.LeftButton
@@ -53,10 +81,10 @@ Item {
             if (resize && root.aspectRatio > 0) {
                 const horizontal = axes === 1 || (axes === 3 && Math.abs(dx) >= Math.abs(dy) * root.aspectRatio)
                 root.draft = Geometry.resizeAspect(startRect, horizontal, horizontal ? dx : dy,
-                    root.gridStep, root.workArea, root.minimumSize, root.maximumSize, root.aspectRatio, root.heightInset)
+                    root.gridStep, root.workArea, root.dragMinimum, root.maximumSize, root.aspectRatio, root.heightInset)
             } else {
-                const rect = Geometry.edit(startRect, dx, dy, resize, root.workArea, root.minimumSize, root.maximumSize)
-                root.draft = Geometry.snap(rect, root.gridStep, resize, root.workArea, root.minimumSize, root.maximumSize)
+                const rect = Geometry.edit(startRect, dx, dy, resize, root.workArea, root.dragMinimum, root.maximumSize)
+                root.draft = Geometry.snap(rect, root.gridStep, resize, root.workArea, root.dragMinimum, root.maximumSize)
             }
         }
         onPressed: mouse => {
@@ -71,8 +99,18 @@ Item {
             if (!startRect) return
             updateGeometry(mouse.x, mouse.y)
             const rect = root.geometry
-            if (rect.width > 0 && rect.height > 0 && JSON.stringify(rect) !== JSON.stringify(startRect))
-                DesktopCardPrefs.update(root.cardId, {geometry: rect})
+            if (rect.width > 0 && rect.height > 0 && JSON.stringify(rect) !== JSON.stringify(startRect)) {
+                ShellPrefs.send("desktop-card-layout", {id: root.cardId, geometry: rect})
+                if (!root.cardId.startsWith("w_")) DesktopCardPrefs.update(root.cardId, {geometry: rect})
+                const id = "oninix" + root.cardId
+                if (root.slot) ShellLayout.revealWidget(id)
+                const opts = ShellLayout.lagoon.cards[id]
+                if (opts && (opts.size || opts.anchor !== undefined)) {
+                    const cards = Object.assign({}, ShellLayout.lagoon.cards)
+                    cards[id] = Object.assign({}, opts, {anchor: undefined, size: undefined})
+                    ShellLayout.patchDesktop({cards: cards})
+                }
+            }
             root.draft = null
             startRect = null
         }
@@ -136,10 +174,11 @@ Item {
             cursorShape: Qt.PointingHandCursor
             hoverEnabled: true
             Accessible.role: Accessible.Button
-            Accessible.name: root.locked ? "Unlock card" : "Lock card"
+            Accessible.name: root.locked ? "Unlock widget" : "Lock widget"
             function toggleLock() {
                 root.activated()
-                DesktopCardPrefs.update(root.cardId, {locked: !root.locked})
+                ShellPrefs.send("desktop-card-layout", {id: root.cardId, locked: !root.locked})
+                if (!root.cardId.startsWith("w_")) DesktopCardPrefs.update(root.cardId, {locked: !root.locked})
             }
             Accessible.onPressAction: toggleLock()
             onClicked: toggleLock()

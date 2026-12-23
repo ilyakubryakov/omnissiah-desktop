@@ -7,6 +7,7 @@ var pages = [
     {id:"devices", group:"hardware", tone:"magenta", title:"Devices", glyph:"\u{F030C}", keywords:"keyboard layout mouse touchpad trackpad gestures swipe sensitivity scroll printer devices клавиатура раскладка мышь тачпад жесты свайп чувствительность прокрутка принтер"},
     {id:"power", group:"hardware", tone:"magenta", title:"Power", glyph:"\u{F0425}", keywords:"sleep idle lock screen timeout battery сон экран автоблокировка засыпание питание"},
     {id:"themes", group:"personal", tone:"cyan", title:"Themes & wallpapers", glyph:"\u{F03D8}", keywords:"theme wallpaper colors light dark тема обои цвет светлая темная"},
+    {id:"widgetLibrary", group:"personal", tone:"cyan", title:"Widget library", glyph:"\u{F072C}", keywords:"widget library custom desktop editor create ai claude local prompt metric threshold alert temperature trend виджеты виджет библиотека создать редактор рабочий стол нейросеть порог температура оповещение"},
     {id:"panels", group:"personal", tone:"cyan", title:"Panels & windows", glyph:"\u{F056E}", keywords:"gap gaps tiling panel rounding radius width height opacity appearance font metrics geometry spacing unit density focus ring native unified dock omarchy style blur glass border effects magnify beos haiku deskbar replicants expando submenu bevel flat titlebar tab plasma kde breeze kickoff task manager tray peek гап отступ панели скругление длина высота прозрачность шрифт метрики геометрия радиус плотность док омарчи стиль лупа стекло эффекты дескбар беос хайку репликанты вкладка плазма кде бриз кикофф панель задач трей"},
     {id:"apps", group:"personal", tone:"cyan", title:"Apps & icons", glyph:"\u{F003B}", keywords:"icons launchers pin applications tint monochrome duotone значки иконки приложения закрепить тон монохром дуотон"},
     {id:"notifications", group:"personal", tone:"cyan", title:"Notifications", glyph:"\u{F009A}", keywords:"notifications popups toasts alerts delivery rules tier important quiet hidden ignored do not disturb уведомления всплывающие оповещения правила доставка тихие важные скрытые"},
@@ -18,6 +19,10 @@ var pages = [
     {id:"guide", group:"system", tone:"green", title:"Shortcuts & guide", glyph:"\u{F02D7}", keywords:"help cheatsheet manual hotkeys keyboard shortcuts помощь шпаргалка сочетания клавиши подсказки инструкция"}
 ]
 var items = {
+    widgetLibrary: [["New widget", "create custom widget ai generate prompt desktop metric threshold создать виджет генерация порог"],
+                    ["Built-in widgets", "edit rename icon изменить переименовать значок встроенные виджеты"],
+                    ["System updates", "widget обновления системы виджет обновлений"],
+                    ["Machine Spirit", "widget doctor system health доктор здоровье системы"]],
     audio: [["Output", "volume speakers headphones громкость наушники колонки"], ["Microphone", "mic voice dictation speech assistant audio input gain голос голосовой голосом диктовка речь распознавание микрофон вход"],
             ["Noise cancelling", "rnnoise denoise microphone calls шумоподавление микрофон звонок"],
             ["System sounds", "event notification beeps системные звуки уведомления"],
@@ -47,7 +52,11 @@ var items = {
              ["Open wallpaper gallery", "gallery picker галерея"],
              ["Generate wallpaper", "prompt palette codex references background генерация обоев палитра"],
              ["Saved looks", "preset look сохраненный вид пресет"]],
-    panels: [["Desktop style", "classic omarchy dock beos haiku plasma breeze layout стиль док омарчи беос хайку плазма бриз"],
+    panels: [["Desktop style", "classic omarchy dock lagoon island остров лагуна beos haiku plasma breeze layout стиль док омарчи беос хайку плазма бриз"],
+             ["Island", "lagoon face alignment shape notch pill width controls остров вырез ширина"],
+             ["Panel mode", "laptop desktop auto compact screen mode hub режим ноутбук десктоп авто панель хаб"],
+             ["Panel widgets", "status top bar telemetry reorder drag group icon hide keep visible pin compact expanded overflow more виджеты панели виджет панель порядок перетаскивание группа значок скрыть закрепить"],
+             ["Widget gallery", "desktop widgets cards lagoon position layout виджеты рабочего стола галерея карточки рабочий стол"],
              ["Terminal opacity", "kitty terminal transparency opacity blur терминал прозрачность размытие блюр"],
              ["Terminal blur", "kitty terminal blur frosted glass on off терминал размытие блюр стекло"],
              ["Compositor blur strength", "hyprland blur strength soft glass strong размытие блюр сила стекло"],
@@ -60,6 +69,7 @@ var items = {
              ["Inline System Tray", "plasma system tray icons attention expander системный трей плазма значки"],
              ["Peek at Desktop button", "plasma show desktop peek button показать рабочий стол плазма кнопка"],
              ["Dock visibility", "dock intellihide smart hide autohide док скрытие"],
+             ["Window grouping", "dock grouping split windows per window terminals agents док группировка окна терминалы агенты"],
              ["Position", "dock edge position bottom left right vertical док положение слева справа внизу", "Dock position"],
              ["Dock icons", "dock magnify size color monochrome док иконки лупа"],
              ["Top bar style", "floating glass bar telemetry верхняя панель стекло"],
@@ -97,14 +107,34 @@ var items = {
 function normalized(text) {
     return text.toLowerCase().replace(/\u0451/g, "е").replace(/[-_./]+/g, " ").trim().replace(/\s+/g, " ")
 }
-function matches(query, id, laptop = false) {
+function styleHint(target, style) {
+    if (!style) return ""
+    const scopes = {
+        Lagoon: ["Island", "Island width"],
+        BeOS: ["Deskbar", "Deskbar replicants", "Window tab double-click"],
+        Plasma: ["Plasma panel", "Application launcher", "Task Manager style", "Inline System Tray", "Peek at Desktop button"],
+        Classic: ["Panel size", "Panel opacity", "Rounded corners", "Panel shape"],
+        Omarchy: ["Top bar style", "Top bar corner radius", "Clock position", "Frosted glass popups"],
+        "Omarchy / Lagoon": ["Dock visibility", "Window grouping", "Dock icons", "Dock magnification", "Dock corner radius", "Position"]
+    }
+    for (const [label, targets] of Object.entries(scopes))
+        if (targets.includes(target) && !label.toLowerCase().split(" / ").includes(style)) return label
+    return ""
+}
+function matches(query, id, laptop = false, style = "") {
     const words = normalized(query).split(" ").filter(Boolean)
     if (!words.length) return []
-    return (items[id] || []).filter(i => {
+    const hits = (items[id] || []).filter(i => {
         if (laptop && ["Video memory", "AI / GPU"].includes(i[0])) return false
         const haystack = normalized(i.join(" ")) + " " + i.join(" ").toLowerCase()
         return words.every(w => haystack.includes(w))
-    }).slice(0, 3).map(i => ({target: i[0], title: i[2] || i[0]}))
+    }).map(i => {
+        const scope = id === "panels" ? styleHint(i[0], style) : ""
+        const hit = {target: i[0], title: i[2] || i[0]}
+        if (scope) hit.scope = scope
+        return hit
+    })
+    return hits.filter(hit => !hit.scope).concat(hits.filter(hit => hit.scope)).slice(0, 3)
 }
 function search(query, laptop = false) {
     const words = normalized(query).split(" ").filter(Boolean)

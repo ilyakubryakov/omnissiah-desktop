@@ -73,3 +73,7 @@ for (const item of context.items.agents) assert.match(agentsPage, new RegExp(`ti
   }
 }
 console.log('Settings catalog: item matches, English/Russian search, targets and safe fallback passed');
+assert.equal(context.matches('window grouping', 'panels', false, 'classic')[0].scope, 'Omarchy / Lagoon');
+assert.equal(context.matches('window grouping', 'panels', false, 'lagoon')[0].scope, undefined);
+assert.equal(context.page('widgetLibrary').id, 'widgetLibrary');
+assert.equal(context.matches('island', 'panels', false, 'lagoon').some(hit => hit.target === 'Island'), true);

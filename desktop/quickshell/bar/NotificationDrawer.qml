@@ -9,21 +9,29 @@ import "../shared" as Shared
 
 PanelWindow {
     id: root
-    property bool opened: false
+    // Keep IPC, unread acknowledgement and toast suppression in one place.
+    // Lagoon hosts the list on the same Island as its controls.
+    signal presenting()
+    property var islands: []
+    readonly property var host: embedded ? islands.find(item => item.notificationsOpen) ?? null : null
+    property bool standalone: false
+    readonly property bool opened: standalone || !!host
+    readonly property bool embedded: ShellLayout.isLagoon
+    onEmbeddedChanged: if (embedded) close(true)
     property bool instant: false
     readonly property bool gaming: Shared.StationMode.gaming
     onGamingChanged: if (gaming) close(true)
     property var targetScreen: Shared.Screens.main
-    readonly property var activeScreen: targetScreen || Shared.Screens.main
+    readonly property var activeScreen: host?.screen || targetScreen || Shared.Screens.main
     screen: activeScreen
-    visible: !gaming && (opened || conceal.running) && activeScreen !== null
+    visible: !embedded && !gaming && (standalone || conceal.running) && activeScreen !== null
     anchors { top: true; bottom: true; left: true; right: true }
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.namespace: "oninix-notifications"
-    WlrLayershell.keyboardFocus: opened ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-    mask: Region { item: root.opened ? backdrop : null }
+    WlrLayershell.keyboardFocus: standalone ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    mask: Region { item: root.standalone ? backdrop : null }
     function show(withoutMotion) {
         if (gaming) return
         instant = !!withoutMotion
@@ -31,20 +39,41 @@ PanelWindow {
         const choices = Quickshell.screens
         targetScreen = choices.find(s => s.name === focused) || choices.find(s => s === Shared.Screens.main) || choices[0] || null
         if (!targetScreen) return
-        PopupState.close(); DesktopData.error = ""; opened = true
-        DesktopData.refresh(); acknowledge.restart()
+        presenting()
+        if (opened) acknowledge.restart()
+        if (embedded) {
+            const island = islands.find(item => item.visible && item.screen === targetScreen)
+                ?? islands.find(item => item.visible)
+            if (island) {
+                if (instant) PopupState.withoutMotion(() => island.showNotifications())
+                else island.showNotifications()
+            }
+            return
+        }
+        PopupState.close(); DesktopData.error = ""; standalone = true
+        DesktopData.refresh()
         Qt.callLater(() => { if (root.opened) content.forceActiveFocus() })
     }
     function close(withoutMotion) {
         instant = !!withoutMotion
         if (instant) conceal.stop()
-        opened = false
+        if (embedded) {
+            const dismiss = () => islands.forEach(item => item.hideNotifications())
+            if (instant) PopupState.withoutMotion(dismiss)
+            else dismiss()
+        }
+        standalone = false
     }
     function toggle(withoutMotion = PopupState.instant) { if (opened) close(withoutMotion); else show(withoutMotion) }
     onOpenedChanged: {
         DesktopData.notificationsOpen = opened
-        if (opened) conceal.stop()
-        else if (!instant && Shared.DesktopStyle.popupOut > 0) conceal.restart()
+        if (opened) {
+            conceal.stop()
+            acknowledge.restart()
+        } else acknowledge.stop()
+    }
+    onStandaloneChanged: {
+        if (!standalone && !embedded && !instant && Shared.DesktopStyle.popupOut > 0) conceal.restart()
     }
     Timer { id: conceal; interval: Shared.DesktopStyle.popupOut }
     Timer { id: acknowledge; interval: 100; onTriggered: if (root.opened) NotificationService.markSeen() }
@@ -82,7 +111,10 @@ PanelWindow {
         enabled: root.opened
         MouseArea { anchors.fill: parent }
         radius: Shared.DesktopStyle.radiusCard
-        color: Colors.surface; border.width: Shared.DesktopStyle.stroke; border.color: Colors.windowOutline
+        color: Colors.surface
+        border.pixelAligned: false
+        border.width: Shared.DesktopStyle.windowStroke(Screen.name, Screen.devicePixelRatio)
+        border.color: Colors.windowOutline
         opacity: root.opened ? 1 : 0
         transform: Translate {
             x: root.opened ? 0 : (surface.anchorLeft ? -Shared.DesktopStyle.px(24) : Shared.DesktopStyle.px(24))
@@ -116,7 +148,7 @@ PanelWindow {
                     UiLabel { text: "Notifications"; font.pixelSize: Shared.DesktopStyle.textHeadline; font.weight: Font.DemiBold; Layout.fillWidth: true }
                     UiButton {
                         subtle: true; glyph: "\u{F0493}"; Accessible.name: "Notification settings"
-                        onClicked: center.settingsRequested("")
+                        onClicked: { root.close(); DesktopData.notificationSettingsRequested("") }
                     }
                     UiButton { subtle: true; glyph: "\u{F0156}"; Accessible.name: "Close notifications"; onClicked: root.close() }
                 }
@@ -124,11 +156,15 @@ PanelWindow {
                     id: messages
                     Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumHeight: 0
                     contentWidth: availableWidth; clip: true
-                    NotificationCenter {
+                    Loader {
                         id: center
+                        active: !root.embedded
                         width: messages.availableWidth
-                        onActionInvoked: root.close()
-                        onSettingsRequested: target => { root.close(); DesktopData.notificationSettingsRequested(target) }
+                        sourceComponent: NotificationCenter {
+                            active: root.standalone
+                            onActionInvoked: root.close()
+                            onSettingsRequested: target => { root.close(); DesktopData.notificationSettingsRequested(target) }
+                        }
                     }
                 }
             }

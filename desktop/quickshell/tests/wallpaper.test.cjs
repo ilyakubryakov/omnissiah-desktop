@@ -43,7 +43,10 @@ assert.match(python, /'wallpaper\.json'/);
 assert.match(python, /f'wallpaper-surface\.\{output\}'/);
 
 const shell = read('shell.qml');
-assert.match(shell, /Wallpaper \{\s+screens: shell\.integrated \? shell\.workScreens : \[\]\s+\}/);
+assert.match(shell, /Wallpaper \{\s+id: wallpaperHost\s+screens: shell\.integrated \? shell\.workScreens : \[\]\s+\}/);
+assert.match(shell, /Binding \{\s+target: ShellLayout\s+property: "wallpapers"\s+value: wallpaperHost\.wallpapers\s+\}/);
+assert.match(read('bar/ShellLayout.qml'), /wallpaperKey: Walls\.imageKey\(wallpapers, wallpaperOutput\)/,
+    'desktop widgets follow the active output image');
 const screens = read('shared/Screens.qml');
 assert.match(screens, /root\.roles = next\s+root\.rolesState = "loaded"/);
 console.log('wallpaper: ok');

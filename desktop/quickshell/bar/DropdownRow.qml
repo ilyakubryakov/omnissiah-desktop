@@ -5,6 +5,7 @@ import "../shared" as Shared
 Rectangle {
     id: row
 
+    property bool reserveGlyph: true
     property string glyph: ""
     property string label: ""
     property string detail: ""
@@ -23,7 +24,7 @@ Rectangle {
         spacing: Shared.DesktopStyle.space2
 
         Text {
-            visible: !row.header
+            visible: !row.header && (row.reserveGlyph || !!row.glyph)
             Layout.preferredWidth: Shared.DesktopStyle.px(16)
             text: row.glyph
             color: row.current ? Colors.accent : Colors.muted

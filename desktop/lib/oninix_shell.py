@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import time
 
@@ -19,7 +20,7 @@ TILES = ('network', 'bluetooth', 'dnd', 'awake', 'nightlight', 'microphone', 'ou
 RETIRED_TILES = ('mode:work', 'mode:call', 'mode:game', 'mode:music', 'mode:normal')
 PAGES = ('quick', 'audio', 'network', 'displays', 'devices', 'power', 'session', 'system',
          'clipboard', 'calendars', 'overview', 'themes', 'panels', 'apps', 'modes', 'login', 'agents',
-         'notifications')
+         'notifications', 'widgetLibrary')
 LAYOUT = {'top': list(GROUPS[:3]), 'bottom': list(GROUPS[3:]), 'hidden': []}
 ITEMS = {'launchers': ['applications', 'notebook'],
          'status': ['tray', 'recording', 'awake', 'displays', 'capture', 'network', 'battery',
@@ -27,7 +28,7 @@ ITEMS = {'launchers': ['applications', 'notebook'],
 APP_ITEM = re.compile(r'app:[\w.+-]{1,200}')
 EXTRA_CARDS = ('continue', 'attention', 'playing', 'devices', 'network', 'focus', 'deliveries', 'note', 'guitar')
 CARD_MODES = ('normal', 'work', 'music', 'call', 'game')
-DESKTOP_CARDS = {'today': True, 'visualizer': False, 'health': False,
+DESKTOP_CARDS = {'today': True, 'office': False, 'visualizer': False, 'health': False,
                  **dict.fromkeys(EXTRA_CARDS, False)}
 CARD_GEOMETRY = ('x', 'y', 'width', 'height')
 LAUNCHPAD = {'width': 600, 'height': 600}
@@ -39,7 +40,21 @@ NOTIFICATION_POPUPS = {'placement': 'top-right', 'screen': 'main', 'order': 'edg
 AI_CHIP_PROVIDERS = ('codex', 'claude', 'google')
 AI_CHIP_WINDOWS = ('max', 'short', 'long')
 AI_CHIP = {'pinned': [], 'window': 'max'}
-HUB_PIN_IDS = ('resources', 'weather', 'care')
+HUB_PIN_IDS = ('resources', 'weather', 'care', 'updates', 'draw', 'ai', 'tray', 'capture', 'power')
+WIDGET_STYLES = ('omarchy', 'classic', 'plasma', 'lagoon')
+WIDGET_IDS = ('tray', 'network', 'battery', 'draw', 'displays', 'recording', 'awake', 'capture',
+              'microphone', 'notifications', 'volume', 'notebook', 'controls', 'care', 'updates', 'ai',
+              'resources', 'weather', 'power')
+PROTECTED_WIDGETS = ('recording', 'microphone', 'controls')
+WIDGET_GROUPS = ('g1', 'g2', 'g3', 'g4')
+WIDGET_ICONS = ('layers', 'devices', 'sound', 'system', 'tools', 'cloud', 'star', 'heart')
+CUSTOM_WIDGET = re.compile(r'w_[a-f0-9]{12}')
+CUSTOM_WIDGET_LIMIT = 24
+WIDGET_SYMBOLS = ('auto', *WIDGET_ICONS, 'thermometer', 'battery', 'cpu', 'memory', 'disk', 'network', 'shield', 'power',
+                  'gear-heart', 'gear-bolt', 'gear-shield', 'skull')
+WIDGET_LIMITS = {'temperature': 130, 'gpuTemp': 130, 'cpu': 100, 'memory': 100, 'disk': 100, 'gpu': 100,
+                 'battery': 99, 'draw': 300, 'health': 1, 'updates': 1}
+NATIVE_SOURCES = {'resources': 'temperature', 'battery': 'battery', 'care': 'health', 'updates': 'updates', 'draw': 'draw'}
 DEFAULT = {'version': 1, 'favorites': list(TILES[:6]),
            'layouts': {'primary': deepcopy(LAYOUT), 'secondary': deepcopy(LAYOUT)},
            'items': deepcopy(ITEMS),
@@ -51,6 +66,8 @@ DEFAULT = {'version': 1, 'favorites': list(TILES[:6]),
            'notificationPopups': NOTIFICATION_POPUPS.copy(),
            'aiChip': AI_CHIP.copy(),
            'hubPins': [],
+           'hubFollowAi': True,
+           'widgetLibrary': {},
            'ui': {'last': 'quick', 'scroll': {}}}
 LOOK_FILES = ('name', 'shell.json', 'panels.json', 'desktop.conf', 'icons.conf', 'launchers.json', 'schedule.conf')
 
@@ -148,8 +165,99 @@ def ai_chip_patch(value):
         raise ValueError('Invalid AI usage chip window')
     return patch
 
+def validate_widget(widget_id, spec):
+    """Validate a widget definition, including drafts before an ID is assigned."""
+    if not isinstance(widget_id, str) or widget_id in PROTECTED_WIDGETS:
+        raise ValueError('This widget cannot be edited')
+    if not isinstance(spec, dict) or set(spec) != {'name', 'icon', 'source', 'view', 'target', 'threshold'}:
+        raise ValueError('Invalid widget definition')
+    name = spec['name']
+    if (not isinstance(name, str) or not 1 <= len(name) <= 40 or name != name.strip()
+            or not name.isprintable() or '<' in name or '>' in name):
+        raise ValueError('Use a plain text name of 1 to 40 characters')
+    if spec['icon'] not in WIDGET_SYMBOLS:
+        raise ValueError('Invalid widget icon')
+    source = spec['source']
+    if widget_id in WIDGET_IDS:
+        if (source != NATIVE_SOURCES.get(widget_id, 'native') or spec['target'] != 'panel'
+                or spec['view'] != 'value'):
+            raise ValueError('Built-in widgets have a fixed source, view and target')
+    elif (widget_id and not CUSTOM_WIDGET.fullmatch(widget_id)) or not isinstance(source, str) or source not in WIDGET_LIMITS:
+        raise ValueError('Invalid custom widget or source')
+    if spec['target'] not in ('panel', 'desktop', 'both') or spec['view'] not in ('value', 'meter', 'trend'):
+        raise ValueError('Invalid widget target or view')
+    threshold = spec['threshold']
+    if threshold is not None and (type(threshold) is not int or not 1 <= threshold <= WIDGET_LIMITS.get(source, 0)):
+        raise ValueError('Invalid alert threshold for this source')
+    return spec
+
+def save_widget(prefs, value):
+    if not isinstance(value, dict) or set(value) != {'id', 'spec'} or not isinstance(value['id'], str):
+        raise ValueError('Invalid widget request')
+    key, spec = value['id'], value['spec']
+    library = prefs['widgetLibrary']
+    if key in PROTECTED_WIDGETS or (key and key not in WIDGET_IDS and key not in library):
+        raise ValueError('This widget cannot be edited')
+    if spec is None:
+        if not key:
+            raise ValueError('Choose a widget to remove')
+        library.pop(key, None)
+    else:
+        validate_widget(key, spec)
+        if not key:
+            if sum(item not in WIDGET_IDS for item in library) >= CUSTOM_WIDGET_LIMIT:
+                raise ValueError(f'Keep up to {CUSTOM_WIDGET_LIMIT} custom widgets')
+            key = 'w_' + secrets.token_hex(6)
+            while key in library:
+                key = 'w_' + secrets.token_hex(6)
+        library[key] = spec
+    save_preferences(normalize_preferences(prefs))
+    return key
+
+def widget_layout(spec, library):
+    """Keep valid saved panel widget layout entries in order."""
+    if not isinstance(spec, dict):
+        return None
+    allowed_ids = WIDGET_IDS + tuple(key for key in library if key not in WIDGET_IDS)
+
+    def ids(field):
+        entries = spec.get(field)
+        if not isinstance(entries, list):
+            return []
+        return list(dict.fromkeys(key for key in entries if key in allowed_ids))
+
+    def mapping(field):
+        entries = spec.get(field)
+        return entries if isinstance(entries, dict) else {}
+
+    modes = {key: mode for key, mode in mapping('modes').items()
+             if key in allowed_ids and mode in ('compact', 'expanded', 'hidden')
+             and not (key in PROTECTED_WIDGETS and mode == 'hidden')}
+    names = {}
+    seen = {'none'}
+    for group, name in mapping('names').items():
+        if not isinstance(group, str) or not re.fullmatch(r'g[1-9][0-9]{0,6}', group):
+            continue
+        if not isinstance(name, str) or not 1 <= len(name) <= 40 or name != name.strip():
+            continue
+        if re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]', name) or name.lower() in seen:
+            continue
+        names[group] = name
+        seen.add(name.lower())
+    allowed = WIDGET_GROUPS + tuple(names)
+    groups = {key: group for key, group in mapping('groups').items()
+              if key in allowed_ids and key not in PROTECTED_WIDGETS and group in allowed}
+    icons = {group: icon for group, icon in mapping('icons').items()
+             if group in allowed and icon in WIDGET_ICONS}
+    layout = {'order': ids('order'), 'modes': modes, 'groups': groups, 'icons': icons, 'pins': ids('pins')}
+    if names:
+        layout['names'] = names
+    return layout if any(layout.values()) else None
+
 def preferences():
-    value = read(state() / 'theme/control-center.json', DEFAULT)
+    return normalize_preferences(read(state() / 'theme/control-center.json', DEFAULT))
+
+def normalize_preferences(value):
     result = deepcopy(DEFAULT)
     if not isinstance(value, dict):
         return result
@@ -178,6 +286,20 @@ def preferences():
                 result['desktopCardSets'][mode] = {
                     key: flags[key] for key in DESKTOP_CARDS if isinstance(flags.get(key), bool)}
     layouts = value.get('desktopCardLayouts')
+    library = value.get('widgetLibrary')
+    if isinstance(library, dict):
+        custom = 0
+        for key, spec in library.items():
+            if not key or (custom >= CUSTOM_WIDGET_LIMIT and key not in WIDGET_IDS):
+                continue
+            try:
+                result['widgetLibrary'][key] = validate_widget(key, spec)
+            except ValueError:
+                continue
+            if key not in WIDGET_IDS:
+                custom += 1
+                if spec['target'] != 'panel' or (isinstance(layouts, dict) and key in layouts):
+                    result['desktopCardLayouts'][key] = {'locked': True}
     if isinstance(layouts, dict):
         for key, layout in result['desktopCardLayouts'].items():
             saved = layouts.get(key)
@@ -220,6 +342,21 @@ def preferences():
     hub_pins = value.get('hubPins')
     if isinstance(hub_pins, list):
         result['hubPins'] = [pin for pin in HUB_PIN_IDS if pin in hub_pins]
+    widgets = value.get('widgetLayouts')
+    if isinstance(widgets, dict):
+        for style in WIDGET_STYLES:
+            layout = widget_layout(widgets.get(style), result['widgetLibrary'])
+            if layout is not None:
+                result.setdefault('widgetLayouts', {})[style] = layout
+    legacy = result.get('widgetLayouts', {}).get('omarchy', {})
+    if 'hubFollowAi' not in value and any(legacy.get(k) for k in ('modes', 'groups', 'pins')):
+        hidden = {k for k, v in legacy['modes'].items() if v == 'hidden'}
+        if 'care' in hidden and 'updates' not in legacy['order'] and not legacy['modes'].get('updates'):
+            hidden.add('updates')
+        result['hubPins'] = [key for key in HUB_PIN_IDS if key not in hidden]
+        result['hubFollowAi'] = False
+    else:
+        result['hubFollowAi'] = value.get('hubFollowAi') is not False
     ui = value.get('ui', {})
     if isinstance(ui, dict):
         if ui.get('last') in PAGES:
@@ -438,7 +575,8 @@ def dispatch(args):
             target[value['id']] = value['enabled']
             save_preferences(prefs)
         elif command == 'desktop-card-layout':
-            if not isinstance(value, dict) or value.get('id') not in tuple(DESKTOP_CARDS):
+            if (not isinstance(value, dict) or value.get('id') not in tuple(prefs['desktopCardLayouts'])
+                    or prefs['widgetLibrary'].get(value['id'], {}).get('target') == 'panel'):
                 raise ValueError('Invalid desktop card setting')
             layout = prefs['desktopCardLayouts'][value['id']]
             if set(value) == {'id', 'locked'} and isinstance(value['locked'], bool):
@@ -490,6 +628,24 @@ def dispatch(args):
             else:
                 pins.discard(value['id'])
             prefs['hubPins'] = [pin for pin in HUB_PIN_IDS if pin in pins]
+            if value['id'] == 'ai':
+                prefs['hubFollowAi'] = False
+            save_preferences(prefs)
+        elif command == 'widget-save':
+            key = save_widget(prefs, value)
+            return dict(data(), widgetId=key)
+        elif command == 'widget-layout':
+            if (not isinstance(value, dict) or set(value) != {'style', 'spec'}
+                    or value['style'] not in WIDGET_STYLES
+                    or value['spec'] != widget_layout(value['spec'], prefs['widgetLibrary'])):
+                raise ValueError('Invalid panel widget layout')
+            layouts = prefs.setdefault('widgetLayouts', {})
+            if value['spec'] is None:
+                layouts.pop(value['style'], None)
+                if not layouts:
+                    del prefs['widgetLayouts']
+            else:
+                layouts[value['style']] = value['spec']
             save_preferences(prefs)
         elif command == 'devices':
             if not isinstance(value, dict) or value.get('mode') not in ('work', 'call', 'game', 'music'):

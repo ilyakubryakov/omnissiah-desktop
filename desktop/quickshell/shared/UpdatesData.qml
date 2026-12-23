@@ -17,6 +17,9 @@ Singleton {
     readonly property var items: result.items || []
     readonly property bool stale: !result.checkedAt || !result.assessment || clock - result.checkedAt > 2 * 86400
     readonly property string level: checking ? "checking" : error ? "error" : stale ? "stale" : assessment.level || "stale"
+    // Keep a fresh due warning visible while a recheck is in flight.
+    readonly property string effectiveLevel: level === "checking" && !stale && !error
+        ? assessment.level || "checking" : level
     readonly property int count: assessment.count || 0
     readonly property var reasons: assessment.reasons || []
     readonly property var unreachable: assessment.unreachable || []

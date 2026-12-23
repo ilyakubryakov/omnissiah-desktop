@@ -66,20 +66,25 @@ ColumnLayout {
             }
         }
         SettingsRow {
+            title: "Visibility"
+            Segmented {
+                model: [{ id: "always", title: "Always visible" }, { id: "autohide", title: "Auto-hide" }]
+                current: ShellLayout.beosVisibility
+                onChosen: id => ShellLayout.change(["beos-visibility", id])
+            }
+        }
+    }
+
+    SettingsGroup {
+        visible: root.tab === "surface"
+        title: "Deskbar appearance"
+        SettingsRow {
             title: "Surface style"
             subtitle: "Flat Haiku R1 or classic BeOS 1px bevels (follows active palette)"
             Segmented {
                 model: [{ id: "flat", title: "Flat Haiku" }, { id: "bevel", title: "Beveled BeOS" }]
                 current: ShellLayout.beosSurface
                 onChosen: id => ShellLayout.change(["beos-surface", id])
-            }
-        }
-        SettingsRow {
-            title: "Visibility"
-            Segmented {
-                model: [{ id: "always", title: "Always visible" }, { id: "autohide", title: "Auto-hide" }]
-                current: ShellLayout.beosVisibility
-                onChosen: id => ShellLayout.change(["beos-visibility", id])
             }
         }
     }

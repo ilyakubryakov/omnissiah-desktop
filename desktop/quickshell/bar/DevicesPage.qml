@@ -16,6 +16,16 @@ ColumnLayout {
     function launch(command) { Qt.callLater(() => Quickshell.execDetached(["oninix-app", ...command])) }
 
     MobileDevices {}
+    SettingsGroup {
+        visible: Quickshell.env("ONINIX_DEVICE_CONTROL") === "1"
+        title: "Trusted devices"
+        footer: "The other screen stays visible in the room. Super+Ctrl+Esc stops sharing."
+        SettingsRow {
+            title: "Remote desktop"
+            subtitle: "Choose an unlocked display for up to five minutes. Clipboard sync is off."
+            UiButton { text: "Choose device"; onClicked: Quickshell.execDetached(["/run/current-system/sw/bin/oninix-devices"]) }
+        }
+    }
 
     UiLabel { visible: !root.s.input; text: "Loading…"; color: Colors.muted }
 

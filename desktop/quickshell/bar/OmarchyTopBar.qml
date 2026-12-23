@@ -10,6 +10,7 @@ import "../shared" as Shared
 import "CalendarLogic.js" as Logic
 import "DockLogic.js" as Dock
 import "MusicVizLogic.js" as Viz
+import "WidgetLogic.js" as Widgets
 
 PanelWindow {
     id: topBar
@@ -28,14 +29,55 @@ PanelWindow {
     readonly property int topGap: barGeometry.gap
     readonly property int sideInsetBase: floating ? Shared.DesktopStyle.px(10) : 0
     readonly property int popupClearance: barGeometry.clearance
-    readonly property string telemetry: Dock.telemetryMode(width, ShellLayout.dockTelemetry)
-    readonly property bool compactTelemetry: telemetry === "compact"
+    readonly property string screenName: topBar.modelData ? topBar.modelData.name : (topBar.screen ? topBar.screen.name : "")
+    readonly property int screenWidth: topBar.width > 0 ? topBar.width : (topBar.modelData ? topBar.modelData.width : Shared.DesktopStyle.px(1920))
+    readonly property bool laptopMode: ShellLayout.panelMode === "laptop"
+        || (ShellLayout.panelMode !== "desktop" && (Sys.laptop || /^(?:eDP|LVDS|DSI)(?:-|$)/i.test(screenName) || screenWidth < Shared.DesktopStyle.px(2200)))
+    readonly property string telemetry: ["full", "quiet", "hub"].includes(ShellLayout.dockTelemetry) ? ShellLayout.dockTelemetry : "auto"
+    readonly property bool compactTelemetry: laptopMode
+    readonly property bool customized: Widgets.hasOverrides(ShellPrefs.widgetLayouts.omarchy)
+        || Widgets.omarchyReordered(ShellPrefs.widgetLayouts.omarchy)
+        || Object.keys(ShellPrefs.widgetLibrary).some(id => ShellPrefs.widgetLibrary[id].target !== "desktop")
+        || Widgets.telemetry.some(id => WidgetData.alerts[id])
+    readonly property bool hubTelemetry: telemetry === "hub"
+    readonly property bool shortClock: screenWidth < Shared.DesktopStyle.px(1000)
+    readonly property bool urgentMeeting: meeting !== null && meetingIn <= 10 && meetingIn >= -5
+    readonly property bool clockRight: ShellLayout.dockBarClock === "right"
+    readonly property bool hasCenterContent: !clockRight || showMedia || meeting !== null
+
+    Component {
+        id: clockChipComp
+        Seg {
+            id: clockSeg
+            label: Qt.formatDateTime(topSystemClock.date, topBar.shortClock ? "HH:mm" : ShellPrefs.clockFormat)
+            tabular: true
+            Accessible.name: label
+            toolTip: "Right-click to change format"
+            onClicked: topCalPopup.togglePinned()
+            onRightClicked: ShellPrefs.nextClock()
+            SystemClock { id: topSystemClock; precision: ShellPrefs.clockFormat.includes("ss") ? SystemClock.Seconds : SystemClock.Minutes }
+            BarPopup {
+                id: topCalPopup
+                anchorItem: clockSeg
+                barWindow: topBar
+                triggerHovered: clockSeg.hovered
+                cardWidth: Shared.DesktopStyle.cardDefault
+                onOpenedChanged: if (opened) topCalBody.reset()
+                CalendarCard {
+                    id: topCalBody
+                    Layout.fillWidth: true
+                    cal: topBar.cal
+                    onAccountsRequested: { PopupState.close(); topBar.openPanel("calendars") }
+                }
+            }
+        }
+    }
 
     PanelContext { id: panelContext; screenName: topBar.screen ? topBar.screen.name : ""; adaptiveEnabled: ShellLayout.dockAdaptiveBar }
     readonly property real expandProgress: panelContext.progress
     readonly property real currentSideInset: sideInsetBase * (1 - expandProgress)
     readonly property real currentTopGap: topGap * (1 - expandProgress)
-    readonly property real currentRadius: floating && !Shared.DesktopStyle.panelBackgroundsSquare ? Math.min(Shared.DesktopStyle.px(14), barHeight / 2) * (1 - expandProgress) : 0
+    readonly property real currentRadius: floating && !Shared.DesktopStyle.panelBackgroundsSquare ? Dock.topBarRadius(ShellLayout.hasDockBarRadius ? ShellLayout.dockBarRadius : null, barHeight, n => Shared.DesktopStyle.px(n)) * (1 - expandProgress) : 0
     readonly property real currentAlpha: ShellLayout.dockBarOpacity + (1 - ShellLayout.dockBarOpacity) * expandProgress
 
     property color desktopBase: ShellLayout.dockBarSurface
@@ -114,14 +156,16 @@ PanelWindow {
                 anchors.fill: parent
                 acceptedButtons: Qt.AllButtons
                 onPressed: PopupState.barPressed(emptyBar)
-                onClicked: m => { if (m.button === Qt.RightButton) topBar.openPanel("panels") }
+                onClicked: m => { if (m.button === Qt.RightButton) topBar.openPanel("widgets") }
             }
         }
 
         RowLayout {
             id: leftZone
             anchors { left: parent.left; leftMargin: Shared.DesktopStyle.px(8); top: parent.top; bottom: parent.bottom }
-            readonly property real maxLeftWidth: Math.max(Shared.DesktopStyle.px(180), centerZone.x - Shared.DesktopStyle.px(20))
+            readonly property real maxLeftWidth: Math.max(Shared.DesktopStyle.px(180),
+                topBar.hasCenterContent ? centerZone.x - Shared.DesktopStyle.px(20)
+                    : Math.max(Shared.DesktopStyle.px(180), barFrame.width - rightZone.maxRightWidth - Shared.DesktopStyle.px(20)))
             width: Math.min(implicitWidth, maxLeftWidth)
             spacing: Shared.DesktopStyle.px(6)
             clip: true
@@ -176,7 +220,7 @@ PanelWindow {
 
                             Rectangle {
                                 anchors { fill: parent; topMargin: Shared.DesktopStyle.px(4); bottomMargin: Shared.DesktopStyle.px(4) }
-                                radius: Math.min(Shared.DesktopStyle.radiusPanelControl, height / 2)
+                                radius: Dock.topBarItemRadius(ShellLayout.hasDockBarRadius ? ShellLayout.dockBarRadius : null, Shared.DesktopStyle.radiusPanelControl, height)
                                 color: Qt.rgba(Colors.accent.r, Colors.accent.g, Colors.accent.b, ws.focused ? 0.22 : wsMouse.containsMouse ? 0.10 : 0)
                                 border.width: 1
                                 border.color: Qt.rgba(Colors.accent.r, Colors.accent.g, Colors.accent.b, ws.focused ? 0.60 : wsMouse.containsMouse ? 0.25 : 0)
@@ -296,36 +340,37 @@ PanelWindow {
             }
         }
 
+        // One bounded activity area. A near meeting gets the label while
+        // the player remains actionable. Track titles never move the clock.
+        Rectangle {
+            visible: topBar.showMedia || topBar.meeting !== null
+            anchors.centerIn: centerZone
+            width: centerZone.width + Shared.DesktopStyle.space2
+            height: Math.max(0, centerZone.height - Shared.DesktopStyle.px(6))
+            radius: Math.min(height / 2, Shared.DesktopStyle.radiusPanel)
+            readonly property color tone: topBar.urgentMeeting ? Colors.cyan : Colors.accent
+            color: Qt.rgba(tone.r, tone.g, tone.b, topBar.urgentMeeting ? 0.16 : 0.09)
+            Behavior on color { ColorAnimation { duration: Shared.DesktopStyle.fast } }
+        }
         RowLayout {
             id: centerZone
+            readonly property int activityWidth: Math.min(Shared.DesktopStyle.px(220),
+                Math.max(0, Math.floor((barFrame.width - Shared.DesktopStyle.px(890)) * 0.22)))
+            readonly property bool leadMeeting: topBar.meeting !== null && (topBar.urgentMeeting || !topBar.showMedia)
+            visible: topBar.hasCenterContent
             anchors.centerIn: parent
             height: parent.height
             spacing: Shared.DesktopStyle.px(6)
 
-            Seg {
-                id: centerClock
-                label: Qt.formatDateTime(centerSystemClock.date, ShellPrefs.clockFormat)
-                onClicked: centerCalPopup.togglePinned()
-                onRightClicked: ShellPrefs.nextClock()
-                SystemClock { id: centerSystemClock; precision: ShellPrefs.clockFormat.includes("ss") ? SystemClock.Seconds : SystemClock.Minutes }
-                BarPopup {
-                    id: centerCalPopup
-                    anchorItem: centerClock
-                    barWindow: topBar
-                    triggerHovered: centerClock.hovered
-                    cardWidth: Shared.DesktopStyle.cardDefault
-                    onOpenedChanged: if (opened) centerCalBody.reset()
-                    CalendarCard {
-                        id: centerCalBody
-                        Layout.fillWidth: true
-                        cal: topBar.cal
-                        onAccountsRequested: { PopupState.close(); topBar.openPanel("calendars") }
-                    }
-                }
+            Loader {
+                active: !topBar.clockRight
+                visible: active
+                Layout.fillHeight: true
+                sourceComponent: clockChipComp
             }
 
             Rectangle {
-                visible: topBar.showMedia || topBar.meeting !== null
+                visible: !topBar.clockRight && (topBar.showMedia || topBar.meeting !== null)
                 implicitWidth: 1
                 implicitHeight: Shared.DesktopStyle.px(12)
                 color: Colors.selection
@@ -334,7 +379,10 @@ PanelWindow {
             Seg {
                 id: centerTrack
                 visible: topBar.showMedia
-                maximumLabelWidth: Shared.DesktopStyle.px(topBar.compactTelemetry ? 130 : 210)
+                readonly property int titleSpace: centerZone.leadMeeting ? 0 : centerZone.activityWidth
+                maximumLabelWidth: titleSpace
+                Layout.preferredWidth: Shared.DesktopStyle.px(42) + titleSpace
+                clip: true
                 readonly property bool paused: topBar.player && topBar.player.playbackState === MprisPlaybackState.Paused
                 glyph: paused ? "\u{F03E4}" : "\u{F075A}"
                 tint: paused ? Colors.muted : Colors.accent
@@ -352,7 +400,7 @@ PanelWindow {
             }
 
             SpectrumBars {
-                visible: topBar.showMedia
+                visible: topBar.showMedia && centerZone.activityWidth >= Shared.DesktopStyle.px(140) && !centerZone.leadMeeting
                 tone: Colors.accent
                 MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: centerMediaPopup.togglePinned() }
             }
@@ -370,7 +418,10 @@ PanelWindow {
                     : topBar.meetingIn <= 60 ? "in " + topBar.meetingIn + " min"
                     : topBar.meeting ? Qt.formatTime(new Date(Date.parse(topBar.meeting.s)), "HH:mm") : ""
                 visible: topBar.meeting !== null
-                maximumLabelWidth: Shared.DesktopStyle.px(topBar.compactTelemetry ? 110 : 180)
+                readonly property int titleSpace: centerZone.leadMeeting ? centerZone.activityWidth : 0
+                maximumLabelWidth: titleSpace
+                Layout.preferredWidth: Shared.DesktopStyle.px(42) + titleSpace
+                clip: true
                 glyph: "\u{F00F0}"
                 label: !topBar.meeting ? "" : topBar.meeting.t ? when + " · " + topBar.meeting.t.replace(/\s+/g, " ") : when
                 tint: topBar.meetingIn <= 0 && topBar.meetingIn > -5 ? Colors.red
@@ -393,190 +444,79 @@ PanelWindow {
             }
         }
 
-        RowLayout {
+        // A hard right boundary independent of the width requested by any
+        // particular chip. Neither hover nor a long label can cover the clock.
+        Item {
             id: rightZone
             anchors { right: parent.right; rightMargin: Shared.DesktopStyle.px(4); top: parent.top; bottom: parent.bottom }
-            readonly property real maxRightWidth: Math.max(Shared.DesktopStyle.px(220), barFrame.width - (centerZone.x + centerZone.width) - Shared.DesktopStyle.px(20))
-            width: Math.min(rightScrollRow.implicitWidth + rightPinned.implicitWidth + Shared.DesktopStyle.px(8), maxRightWidth)
-            spacing: Shared.DesktopStyle.px(4)
-
-            Flickable {
-                id: rightScroll
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                clip: true
-                interactive: false
-                boundsBehavior: Flickable.StopAtBounds
-                contentWidth: rightScrollRow.implicitWidth
-                contentHeight: height
-                property real fromEnd: 0
-                property bool holding: false
-                function hold() {
-                    holding = true
-                    contentX = Math.max(0, Math.max(0, contentWidth - width) - fromEnd)
-                    holding = false
-                }
-                onContentWidthChanged: hold()
-                onWidthChanged: hold()
-                onContentXChanged: {
-                    const last = Math.max(0, contentWidth - width)
-                    const bounded = Math.max(0, Math.min(contentX, last))
-                    if (contentX !== bounded) contentX = bounded
-                    else if (!holding) fromEnd = last - contentX
-                }
-                WheelHandler { enabled: rightScroll.contentWidth > rightScroll.width; property: "contentX"; orientation: Qt.Horizontal; rotationScale: -28 }
-                WheelHandler { enabled: rightScroll.contentWidth > rightScroll.width; property: "contentX"; orientation: Qt.Vertical; rotationScale: -28 }
-
-                RowLayout {
-                    id: rightScrollRow
-                    height: rightScroll.height
-                    spacing: Shared.DesktopStyle.px(4)
-
-            Loader {
-                active: topBar.telemetry !== "quiet"
-                visible: active
-                Layout.fillHeight: true
-                sourceComponent: BarSystem { barWindow: topBar }
+            readonly property real maxRightWidth: Math.max(0, (topBar.hasCenterContent
+                ? barFrame.width - (centerZone.x + centerZone.width) - Shared.DesktopStyle.px(20)
+                : Math.round(barFrame.width * 0.68)) - Shared.DesktopStyle.px(4))
+            width: maxRightWidth
+            clip: true
+            readonly property int gutter: Shared.DesktopStyle.space1
+            readonly property real usable: Math.max(0, width - rightPinned.implicitWidth - gutter)
+            readonly property bool rich: !topBar.customized && usable >= Shared.DesktopStyle.px(1120)
+            readonly property bool enoughRoom: telemetryRow.implicitWidth + gutter + Shared.DesktopStyle.px(420) <= usable
+            property bool holdFallback: false
+            readonly property bool fits: enoughRoom && !holdFallback
+            onEnoughRoomChanged: if (!enoughRoom && zoneHover.hovered) holdFallback = true
+            HoverHandler {
+                id: zoneHover
+                blocking: false
+                onHoveredChanged: if (!hovered) rightZone.holdFallback = false
             }
-
-            Loader {
-                active: topBar.telemetry === "quiet"
-                visible: active
-                Layout.fillHeight: true
-                sourceComponent: RowLayout {
-                    spacing: Shared.DesktopStyle.px(6)
-                    BarCluster {
-                        id: careCluster
-                        quiet: true
-                        BarSystem { barWindow: topBar; quiet: true; expanded: careCluster.expanded }
-                    }
-                    IdleBriefing { barWindow: topBar; quiet: true; availableWidth: topBar.width * 0.3 }
-                    BarMetrics { barWindow: topBar; cal: topBar.cal; quiet: true; includeCare: false; includeAi: false; includeWeather: true; includeSessionEnd: false; availableWidth: topBar.width * 0.4 }
-                }
-            }
-
-            Loader {
-                active: topBar.telemetry === "full"
-                visible: active
-                Layout.fillHeight: true
-                sourceComponent: RowLayout {
-                    spacing: Shared.DesktopStyle.px(6)
-                    IdleBriefing { barWindow: topBar; availableWidth: topBar.width * 0.3 }
-                    BarMetrics { barWindow: topBar; cal: topBar.cal; includeCare: false; includeAi: false; includeWeather: true; includeSessionEnd: false; availableWidth: topBar.width * 0.4 }
-                }
-            }
-
-            Loader {
-                active: topBar.compactTelemetry
-                visible: active
-                Layout.fillHeight: true
-                sourceComponent: RowLayout {
-                    spacing: Shared.DesktopStyle.px(4)
-                    Component.onCompleted: Sys.users++
-                    Component.onDestruction: Sys.users--
-
-                    StatusChip {
-                        id: compactSysChip
-                        readonly property string alertLevel: DoctorData.level === "fail" ? "bad" : DoctorData.level === "warn" ? "warn" : ""
-                        glyph: "\u{F0EE0}"
-                        value: (Sys.cpu < 0 ? "--" : Sys.cpu + "%") + " · " + (Sys.mem < 0 ? "--" : Sys.mem + "%")
-                        badge: alertLevel === "bad" ? Colors.red : alertLevel === "warn" ? Colors.yellow : "transparent"
-                        Accessible.name: "System telemetry"
-                        onClicked: telemetryPopup.togglePinned()
-
-                        BarPopup {
-                            id: telemetryPopup
-                            anchorItem: compactSysChip
-                            barWindow: topBar
-                            triggerHovered: compactSysChip.hovered
-                            cardWidth: Shared.DesktopStyle.cardDefault
-                            Flickable {
-                                id: telemetryScroll
-                                Layout.fillWidth: true
-                                implicitHeight: Math.min(contentHeight, Math.max(0,
-                                    (topBar.screen ? topBar.screen.height : Shared.DesktopStyle.px(720))
-                                    - topBar.popupClearance - Shared.DesktopStyle.px(50)))
-                                clip: true
-                                contentWidth: width
-                                contentHeight: telemetryBody.implicitHeight
-                                boundsBehavior: Flickable.StopAtBounds
-                                flickableDirection: Flickable.VerticalFlick
-                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-                                ColumnLayout {
-                                    id: telemetryBody
-                                    width: Math.max(0, telemetryScroll.width - Shared.DesktopStyle.px(8))
-                                    spacing: Shared.DesktopStyle.cardSpacing
-                                    ResourceCard { Layout.fillWidth: true }
-                                    Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Colors.selection }
-                                }
-                            }
-                        }
-                    }
-
-                    IdleBriefing { barWindow: topBar; availableWidth: Shared.DesktopStyle.px(220) }
-
-                    Seg {
-                        id: compactWeather
-                        glyph: Weather.glyph(Weather.code, Weather.isDay)
-                        label: Weather.now || "--"
-                        onClicked: compactWeatherPopup.togglePinned()
-                        BarPopup {
-                            id: compactWeatherPopup
-                            anchorItem: compactWeather
-                            barWindow: topBar
-                            triggerHovered: compactWeather.hovered
-                            cardWidth: Shared.DesktopStyle.cardWide
-                            onOpenedChanged: if (opened && (Weather.stale || Weather.checkedAt === 0 || Weather.error !== "")) Weather.refresh()
-                            WeatherCard { Layout.fillWidth: true }
-                        }
-                    }
-                }
-            }
-
-            Rectangle { implicitWidth: 1; implicitHeight: Shared.DesktopStyle.px(14); color: Colors.selection; opacity: 0.7 }
-
-            Repeater {
-                model: ["tray", "network", "battery", "recording", "awake", "capture", "microphone", "notifications", "volume"]
-                BarApplet {
-                    id: applet
-                    required property string modelData
-                    token: modelData
-                    bar: topBar
-                    visible: shown
+            RowLayout {
+                id: telemetryRow
+                anchors { right: strip.left; rightMargin: rightZone.gutter; top: parent.top; bottom: parent.bottom }
+                spacing: rightZone.gutter
+                opacity: rightZone.fits ? 1 : 0
+                enabled: rightZone.fits
+                Loader {
+                    active: topBar.telemetry === "quiet" && rightZone.rich
+                    visible: active
                     Layout.fillHeight: true
+                    sourceComponent: RowLayout {
+                        spacing: Shared.DesktopStyle.px(6)
+                        IdleBriefing { barWindow: topBar; quiet: true; availableWidth: topBar.width * 0.3 }
+                        BarMetrics { barWindow: topBar; cal: topBar.cal; quiet: true; includeCare: false; includeAi: false; includeWeather: true; includeSessionEnd: false; availableWidth: topBar.width * 0.4 }
+                    }
+                }
+                Loader {
+                    active: topBar.telemetry === "full" && rightZone.rich
+                    visible: active
+                    Layout.fillHeight: true
+                    sourceComponent: RowLayout {
+                        spacing: Shared.DesktopStyle.px(6)
+                        IdleBriefing { barWindow: topBar; availableWidth: topBar.width * 0.3 }
+                        BarMetrics { barWindow: topBar; cal: topBar.cal; includeCare: false; includeAi: false; includeWeather: true; includeSessionEnd: false; availableWidth: topBar.width * 0.4 }
+                    }
                 }
             }
-                }
+            WidgetStrip {
+                id: strip
+                bar: topBar
+                style: "omarchy"
+                anchors { right: rightPinned.left; rightMargin: rightZone.gutter; top: parent.top; bottom: parent.bottom }
+                budget: Math.max(0, rightZone.usable - (rightZone.fits ? telemetryRow.implicitWidth + rightZone.gutter : 0))
+                separateMetrics: rightZone.fits && rightZone.rich && (topBar.telemetry === "full" || topBar.telemetry === "quiet")
+                preset: topBar.telemetry
+                attention: ({ notifications: DesktopData.unreadCount > 0 })
             }
-
             RowLayout {
                 id: rightPinned
-                Layout.fillHeight: true
-                spacing: Shared.DesktopStyle.px(4)
-
-                BarApplet {
-                    token: "controls"
-                    bar: topBar
-                    Layout.fillHeight: true
-                }
-
+                anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+                spacing: rightZone.gutter
                 Seg {
-                    glyph: "\u{F030C}"
+                    glyph: topBar.shortClock ? "" : "\u{F030C}"
                     label: Hypr.layout.toLowerCase().startsWith("russian") ? "ru" : "us"
                     onClicked: Hyprland.dispatch("hl.dsp.exec_cmd(\"hyprctl switchxkblayout all next\")")
                 }
-                Seg {
-                    id: topPowerSeg
-                    glyph: "\u{F0425}"
-                    toolTip: topPowerPopup.opened ? "" : "Lock, sleep, restart or shut down"
-                    onClicked: topPowerPopup.togglePinned()
-                    BarPopup {
-                        id: topPowerPopup
-                        anchorItem: topPowerSeg
-                        barWindow: topBar
-                        cardWidth: Shared.DesktopStyle.cardDefault
-                        PowerMenu { Layout.fillWidth: true; active: topPowerPopup.opened; onDone: topPowerPopup.dismiss() }
-                    }
+                Loader {
+                    active: topBar.clockRight
+                    visible: active
+                    Layout.fillHeight: true
+                    sourceComponent: clockChipComp
                 }
             }
         }

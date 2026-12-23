@@ -8,11 +8,17 @@ import "ResourceLogic.js" as Resource
 Singleton {
     id: root
     property int users: 0
+    readonly property bool laptop: Quickshell.env("ONINIX_LAPTOP") === "1"
 
     property int cpu: -1
     property int mem: -1
     property int temp: -1
     property int disk: -1
+    property double temperatureTime: 0
+    property double cpuTime: 0
+    property double memoryTime: 0
+    property double diskTime: 0
+    property double gpuTime: 0
     property var gpu: ({})
     readonly property bool sampling: users > 0 && Shared.PowerState.screenOn
 
@@ -100,6 +106,7 @@ Singleton {
             const total = f.reduce((a, b) => a + b, 0)
             if (root.lastTotal > 0 && total > root.lastTotal)
                 root.cpu = Math.round(100 * (1 - (idle - root.lastIdle) / (total - root.lastTotal)))
+            root.cpuTime = Date.now() / 1000
             root.lastIdle = idle
             root.lastTotal = total
             if (root.sampling && root.cpu >= 0)
@@ -118,6 +125,7 @@ Singleton {
             }
             if (v.MemTotal && v.MemAvailable !== undefined) {
                 root.mem = Math.round(100 * (1 - v.MemAvailable / v.MemTotal))
+                root.memoryTime = Date.now() / 1000
                 root.memTotalGiB = v.MemTotal / 1048576
                 root.memUsedGiB = (v.MemTotal - v.MemAvailable) / 1048576
             }
@@ -127,7 +135,7 @@ Singleton {
     FileView {
         id: hwmon
         printErrors: false
-        onLoaded: root.temp = root.rounded(parseInt(text()) / 1000)
+        onLoaded: { root.temp = root.rounded(parseInt(text()) / 1000); root.temperatureTime = Date.now() / 1000 }
         onLoadFailed: {
             root.temp = -1
             path = ""
@@ -170,7 +178,10 @@ Singleton {
             'done'
         ].join("\n")]
         stdout: StdioCollector { id: gpuOutput }
-        onExited: code => root.gpu = code === 0 ? Resource.gpu(gpuOutput.text) : ({})
+        onExited: code => {
+            root.gpu = code === 0 ? Resource.gpu(gpuOutput.text) : ({})
+            if (code === 0 && Object.keys(root.gpu).length) root.gpuTime = Date.now() / 1000
+        }
     }
 
     Process {
@@ -182,6 +193,7 @@ Singleton {
                 const t = parseInt(values[0])
                 if (!isNaN(t)) {
                     root.disk = t
+                    root.diskTime = Date.now() / 1000
                     root.diskTotalGiB = Number(values[1]) / 1073741824
                     root.diskUsedGiB = Number(values[2]) / 1073741824
                 }

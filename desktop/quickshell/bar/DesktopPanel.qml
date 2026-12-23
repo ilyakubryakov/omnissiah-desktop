@@ -45,11 +45,17 @@ FloatingWindow {
         else if (top + entry.height > view.contentY + view.height)
             view.contentY = Math.max(0, top + entry.height - view.height)
     }
+    property string requiredStyle: ""
     property string focusText: ""
     property real highlightY: -1
+    function pageMeta(key) {
+        if (key === "widgetLibrary")
+            return {id: "widgetLibrary", group: "personal", tone: "cyan", title: "Widgets", glyph: "\u{F072C}"}
+        return Catalog.page(key)
+    }
     readonly property int navigationWidth: Math.max(Shared.DesktopStyle.px(198),
         Math.ceil(Math.max(...Catalog.pages.map(page => navigationMetrics.advanceWidth(page.title))))
-        + Shared.DesktopStyle.iconLarge + Shared.DesktopStyle.space4 + 2 * Shared.DesktopStyle.space2)
+        + Shared.DesktopStyle.iconLarge + Shared.DesktopStyle.space8 + 2 * Shared.DesktopStyle.space2)
     screen: Shared.Screens.main
     visible: Shared.Screens.main !== null && opened && !gaming
     implicitWidth: Math.min(Shared.DesktopStyle.px(1080), screen ? screen.width - Shared.DesktopStyle.px(40) : Shared.DesktopStyle.px(1080))
@@ -65,24 +71,29 @@ FloatingWindow {
     }
     function remember() {
         const next = Object.assign({}, scrollPositions)
-        next[section] = scroll.ScrollBar.vertical.position
+        next[section] = section === "panels" && pageLoader.item?.panelTab !== "layout" ? 0 : scroll.ScrollBar.vertical.position
         scrollPositions = next
         ShellPrefs.send("ui", {last: section, scroll: next})
     }
     function choose(key, target, returning) {
         if (key === "session" && target === "Shelf") { DesktopData.shelfToggleRequested(); return }
         if (key === "guide") { openGuide(); return }
+        const resolved = pageMeta(key).id
         if (opened) {
             remember()
-            if (!returning && Catalog.page(key).id !== section) history = history.slice(-31).concat([section])
+            if (!returning && resolved !== section) history = history.slice(-31).concat([section])
         }
-        section = Catalog.page(key).id
+        section = resolved
         if (["themes", "panels", "apps"].includes(section)) {
             page = "appearance"; appearanceSection = section
-        } else if (["calendars", "modes", "notifications"].includes(section)) page = section
+        } else if (["calendars", "modes", "notifications", "widgetLibrary"].includes(section)) page = section
         else { page = "controls"; DesktopData.controlTab = section }
         DesktopData.page = page; CalendarAccounts.opened = page === "calendars"
-        focusText = target || ""; highlightY = -1; restoreScroll.restart()
+        requiredStyle = section === "panels" && typeof Catalog.styleHint === "function"
+            ? Catalog.styleHint(target, ShellLayout.layout) : ""
+        focusText = target === "Desktop widgets" ? "Widget gallery" : requiredStyle ? "Desktop style"
+            : target === "Panel widgets" && ShellLayout.isBeos ? "Deskbar replicants" : target || ""
+        highlightY = -1; restoreScroll.restart()
         DesktopData.refresh()
     }
     function show(which, focusTarget, withoutMotion) {
@@ -94,8 +105,9 @@ FloatingWindow {
         PopupState.close()
         let key = which === "controls" ? (DesktopData.controlTab || ShellPrefs.ui.last || "network") : which === "appearance" ? "themes"
             : which === "notification-settings" ? "notifications" : which
-        const target = which === "wallpaper" ? "Wallpaper" : focusTarget
+        const target = which === "wallpaper" ? "Wallpaper" : which === "widgets" ? "Panel widgets" : focusTarget
         if (which === "wallpaper") key = "themes"
+        if (which === "widgets") key = "panels"
         openingFromKey = !!withoutMotion
         if (openingFromKey) { pageEnter.stop(); pageLoader.entrance = 1 }
         choose(key, target)
@@ -115,6 +127,7 @@ FloatingWindow {
         else show(which, "", withoutMotion)
     }
     function openGuide() { close(); guideRequested() }
+    Connections { target: ShellLayout; function onLayoutChanged() { root.requiredStyle = "" } }
     function findLabel(item, text) {
         if (!item) return null
         if (typeof item.text === "string" && item.text.toLowerCase().includes(text.toLowerCase()) && item.visible) return item
@@ -124,6 +137,10 @@ FloatingWindow {
     Timer {
         id: restoreScroll; interval: 160
         onTriggered: {
+            if (root.page === "widgetLibrary" && pageLoader.item?.draft) {
+                scroll.contentItem.contentY = 0
+                return
+            }
             if (root.focusText) {
                 if (pageLoader.item && pageLoader.item.reveal && pageLoader.item.reveal(root.focusText)) { restart(); return }
                 const label = root.findLabel(pageLoader.item, root.focusText)
@@ -215,7 +232,7 @@ FloatingWindow {
                     onAccepted: {
                         const destination = root.matchingPages[root.searchIndex]
                         if (!destination) return
-                        const hits = Catalog.matches(text, destination.id, root.laptop)
+                        const hits = Catalog.matches(text, destination.id, root.laptop, ShellLayout.layout)
                         root.choose(destination.id, hits.length ? hits[0].target : Catalog.target(text)); clear()
                     }
                 }
@@ -236,7 +253,7 @@ FloatingWindow {
                                 required property var modelData
                                 required property int index
                                 readonly property bool groupStart: index > 0 && navRepeater.model[index - 1].group !== modelData.group
-                                readonly property var hits: Catalog.matches(search.text, modelData.id, root.laptop)
+                                readonly property var hits: Catalog.matches(search.text, modelData.id, root.laptop, ShellLayout.layout)
                                 Layout.fillWidth: true; spacing: Shared.DesktopStyle.gapHair
                                 Rectangle {
                                     visible: entry.groupStart
@@ -269,8 +286,15 @@ FloatingWindow {
                     Layout.fillWidth: true; Layout.fillHeight: true; spacing: Shared.DesktopStyle.space3
                     RowLayout {
                         Layout.fillWidth: true
-                        UiLabel { text: Catalog.page(root.section).title; font.pixelSize: Shared.DesktopStyle.textHeadline; font.weight: Font.DemiBold; Layout.fillWidth: true }
+                        UiLabel { text: root.pageMeta(root.section).title; font.pixelSize: Shared.DesktopStyle.textHeadline; font.weight: Font.DemiBold; Layout.fillWidth: true }
                         UiLabel { visible: DesktopData.busy || ShellPrefs.busy || ShellLayout.busy; text: "Saving…"; color: Colors.muted; font.pixelSize: Shared.DesktopStyle.textSmall }
+                    }
+                    UiLabel {
+                        Layout.fillWidth: true
+                        visible: !!root.requiredStyle
+                        text: "Available in " + root.requiredStyle + ". Choose a desktop style below."
+                        color: Colors.muted
+                        wrapMode: Text.WordWrap
                     }
                     UiLabel {
                         readonly property string bannerError: DesktopData.error || ShellPrefs.error || ShellLayout.error || LiveWallpaperData.actionError
@@ -300,6 +324,7 @@ FloatingWindow {
                                 duration: Shared.DesktopStyle.control; easing.type: Easing.OutCubic
                             }
                             sourceComponent: root.page === "appearance" ? appearance : root.page === "calendars" ? calendars : root.page === "modes" ? modes
+                                : root.page === "widgetLibrary" ? widgetLibrary
                                 : root.page === "notifications" ? notificationSettings : controls
                             Rectangle {
                                 visible: root.highlightY >= 0; y: Math.max(0, root.highlightY); width: parent.width; height: Shared.DesktopStyle.px(40)
@@ -330,7 +355,33 @@ FloatingWindow {
     }
     Component { id: controls; ControlCenter { cal: root.cal } }
     Component { id: calendars; CalendarAccountsPage {} }
-    Component { id: appearance; AppearancePanel { section: root.appearanceSection } }
+    Component {
+        id: appearance
+        AppearancePanel {
+            cal: root.cal
+            section: root.appearanceSection
+            viewportHeight: scroll.availableHeight
+            onLibraryRequested: root.choose("widgetLibrary")
+            onPanelTabSelected: {
+                restoreScroll.stop()
+                root.requiredStyle = ""
+                root.focusText = ""
+                root.highlightY = -1
+                scroll.contentItem.contentY = 0
+            }
+        }
+    }
+    Component {
+        id: widgetLibrary
+        WidgetLibrary {
+            onPanelLayoutRequested: root.choose("panels", "Panel widgets")
+            onScrollToTop: {
+                restoreScroll.stop()
+                root.highlightY = -1
+                scroll.contentItem.contentY = 0
+            }
+        }
+    }
     Component { id: modes; WorkModesPage {} }
     Component { id: notificationSettings; NotificationsPage { onPageRequested: (page, target) => root.choose(page, target) } }
 }

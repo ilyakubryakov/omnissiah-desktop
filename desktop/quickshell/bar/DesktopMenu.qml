@@ -15,6 +15,10 @@ Scope {
     property var menuScreen: null
     property point at: Qt.point(0, 0)
     readonly property bool opened: menuScreen !== null
+    readonly property string cardOutput: Shared.Screens.main?.name ?? ""
+    readonly property var lagoonOutputs: ShellLayout.lagoonWidgets.length
+        ? screens.filter(s => ShellLayout.lagoonScreens === "all" || s.name === cardOutput) : []
+    function lagoonFor(output) { return lagoonSurfaces.instances.find(w => w.modelData === output) ?? null }
     property rect workArea
     function show(surface, position) {
         const screen = surface.screen
@@ -58,6 +62,12 @@ Scope {
                     readonly property rect bounds: desktopMask.cardScreen ? cards.visualizerRect : Qt.rect(0, 0, 0, 0)
                     x: bounds.x; y: bounds.y; width: bounds.width; height: bounds.height
                 }
+                Region {
+                    readonly property rect bounds: desktopMask.cardScreen ? cards.officeRect : Qt.rect(0, 0, 0, 0)
+                    x: bounds.x; y: bounds.y; width: bounds.width; height: bounds.height
+                }
+                Region { regions: desktopMask.cardScreen ? cards.widgetCards.map(card => card.inputRegion) : [] }
+                Region { regions: root.lagoonFor(surface.modelData)?.cutouts ?? [] }
             }
             MouseArea {
                 id: desktopArea
@@ -79,8 +89,44 @@ Scope {
     DesktopCards {
         id: cards
         cal: root.cal
-        screenTarget: Shared.Screens.main
+        screenTarget: root.screens.find(screen => screen.name === root.cardOutput) ?? null
+        unified: true
+        toolSlots: root.lagoonFor(screenTarget)?.toolSlots ?? ({})
+        captureDesktop: false
+        cutouts: editing ? root.lagoonFor(screenTarget)?.cutouts ?? [] : []
         onMenuRequested: position => root.show(cards, position)
+        onEditWidgetRequested: widgetId => {
+            WidgetData.editId = widgetId
+            root.openPanel("widgetLibrary")
+        }
+    }
+
+    Binding {
+        target: ShellLayout
+        property: "desktopMetrics"
+        value: cards.widgetCards.filter(card => card.shown).map(card => card.geometry)
+    }
+    Binding {
+        target: ShellLayout
+        property: "desktopOverflow"
+        value: lagoonSurfaces.instances.filter(w => w.modelData && w.width > 0 && w.height > 0 && w.overflow.length)
+            .map(w => ({name: w.modelData.name, widgets: w.overflow}))
+    }
+
+    Variants {
+        id: lagoonSurfaces
+        model: root.lagoonOutputs
+        LagoonWidgets {
+            id: widgets
+            cal: root.cal
+            readonly property bool sharesCards: cards.visible && cards.placedOn === modelData
+            mainOutput: modelData?.name === root.cardOutput
+            occupied: mainOutput ? ShellLayout.desktopMetrics : []
+            editingCards: sharesCards && !!cards.movingCard
+            captureDesktop: false
+            onMenuRequested: position => root.show(widgets, position)
+            onOpenPanel: page => root.openPanel(page)
+        }
     }
 
     Shared.ClickCatcher { active: root.opened; exceptScreen: root.menuScreen; onClicked: root.close() }
@@ -113,7 +159,8 @@ Scope {
                     ? Qt.rgba(Colors.background.r, Colors.background.g, Colors.background.b, 0.88)
                     : Colors.background
                 radius: Shared.DesktopStyle.radiusCard
-                border.width: 1
+                border.pixelAligned: false
+                border.width: Shared.DesktopStyle.windowStroke(Screen.name, Screen.devicePixelRatio)
                 border.color: Colors.windowOutline
                 focus: true
                 Keys.onEscapePressed: root.close()
@@ -124,6 +171,23 @@ Scope {
                     spacing: Shared.DesktopStyle.px(2)
 
                     DropdownRow { header: true; label: "Desktop" }
+                    DropdownRow {
+                        readonly property int hiddenCount: root.lagoonFor(root.menuScreen)?.overflow.length ?? 0
+                        glyph: "\u{F0493}"
+                        label: "Desktop widgets"
+                        detail: hiddenCount ? hiddenCount + " hidden" : ""
+                        onClicked: root.run(() => root.openPanel("cards"))
+                    }
+                    DropdownRow {
+                        readonly property var surface: root.lagoonFor(root.menuScreen)
+                        visible: (surface?.pages.length ?? 0) > 1
+                        glyph: "\u{F0142}"
+                        label: visible ? "Next widget page · " + (surface.page + 1) + "/" + surface.pages.length : ""
+                        onClicked: {
+                            const current = surface
+                            root.run(() => { if (current?.pages.length) current.page = (current.page + 1) % current.pages.length })
+                        }
+                    }
                     DropdownRow { glyph: "\u{F02E9}"; label: "Change wallpaper…"; onClicked: root.run(() => root.openPanel("wallpaper")) }
                     DropdownRow { glyph: "\u{F03D8}"; label: "Themes & appearance"; onClicked: root.run(() => root.openPanel("appearance")) }
                     DropdownRow {

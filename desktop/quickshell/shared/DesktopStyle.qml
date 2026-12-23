@@ -2,6 +2,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Hyprland
 import "UiMetricsDefaults.js" as MetricDefaults
 import "RadiusLogic.js" as Radius
 
@@ -56,6 +57,13 @@ Singleton {
     readonly property int iconLarge: px(24)
     readonly property int iconHero: px(32)
     readonly property int stroke: metrics.border_width
+    // A rounded window can lose its trailing edge if Qt rounds the stroke
+    // down while the surface rounds up. Use with border.pixelAligned: false.
+    function windowStroke(screenName, ratio) {
+        const output = Hyprland.monitors.values.find(m => m.name === screenName)
+        const scale = output?.lastIpcObject?.scale || ratio || 1
+        return Math.ceil(stroke * scale) / scale
+    }
     readonly property real disabledOpacity: 0.45
     readonly property int textMicro: px(10)
     readonly property int textCaption: px(11)

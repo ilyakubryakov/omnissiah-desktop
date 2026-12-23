@@ -67,8 +67,14 @@ const shelfPopup = shelf.slice(shelf.indexOf('id: shelfPopup'), shelf.indexOf('o
 assert.match(shelfPopup, /hoverOpens: false/);
 assert.match(shelfPopup, /idleClose: 15000/);
 assert.match(shelf, /onClicked: \{\s+if \(shelfPopup\.opened\) shelfPopup\.dismiss\(\)\s+else shelfPopup\.reveal\(false\)\s+\}/);
-for (const name of fs.readdirSync(__dirname + '/../bar').filter(name => name.endsWith('.qml') && name !== 'ShelfChip.qml' && name !== 'BarPopup.qml'))
-    assert.doesNotMatch(read('bar/' + name), /hoverOpens: false/, name);
+const trayCard = /id: trayOptions\s+anchorItem: trayToggle\s+barWindow: root\.bar\s+hoverOpens: false/;
+assert.match(read('bar/BarApplet.qml'), trayCard);
+assert.match(read('bar/BarApplet.qml'), /onRightClicked: trayOptions\.togglePinned\(\)/);
+assert.match(read('bar/BarApplet.qml'), /Accessible\.name: "Close tray settings"\s+onClicked: trayOptions\.dismiss\(\)/);
+for (const name of fs.readdirSync(__dirname + '/../bar').filter(name => name.endsWith('.qml') && name !== 'ShelfChip.qml' && name !== 'BarPopup.qml')) {
+    const source = read('bar/' + name);
+    assert.doesNotMatch(name === 'BarApplet.qml' ? source.replace(trayCard, '') : source, /hoverOpens: false/, name);
+}
 const state = read('bar/PopupState.qml');
 assert.match(state, /if \(!Popup\.mayClaim\(current, card, explicit\)\) return false/);
 assert.match(state, /function barPressed\(source\) \{\s*panelPressed\(source\)\s*if \(Popup\.barPressCloses\(current, source\)\) current\.dismiss\(\)\s*\}/);
@@ -81,7 +87,7 @@ const field = shelf.slice(shelf.indexOf('component ShelfField: TextField'), shel
 for (const signal of ['onTextChanged', 'onCursorPositionChanged', 'onSelectedTextChanged'])
     assert.match(field, new RegExp(signal + ': shelfPopup\\.touch\\(\\)'), signal);
 assert.match(shelf, /boundsBehavior: Flickable\.StopAtBounds\n\s+onContentYChanged: shelfPopup\.touch\(\)/);
-assert.match(card, /readonly property var glass: Colors\.glass\(surfaceBase, 0\.86\)/);
+assert.match(card, /readonly property var glass: Colors\.glass\(surfaceBase, ShellLayout\.isLagoon \? ShellLayout\.lagoonOpacity : 0\.86\)/);
 assert.match(card, /Qt\.rgba\(surfaceBase\.r, surfaceBase\.g, surfaceBase\.b, glass\.alpha\)/, 'the opacity that goes with the edge');
 assert.match(card, /border\.color: ShellLayout\.glassPopups \? glass\.edge : Colors\.windowOutline/);
 assert.match(read('bar/Colors.qml'), /const black = Qt\.color\("black"\), white = Qt\.color\("white"\)\n\s+return \[mix\(black, base, alpha\), mix\(white, base, alpha\)\]/);
@@ -89,7 +95,7 @@ const dock = read('bar/StationDock.qml'), top = read('bar/OmarchyTopBar.qml');
 assert.match(dock, /onPressed: PopupState\.barPressed\(tileMouse\)\n\s+onClicked:/, 'pinned and running apps in the dock');
 assert.match(dock, /onPressed: PopupState\.barPressed\(utilMouse\)\n\s+onClicked:/, 'dock utilities');
 assert.match(top, /onPressed: PopupState\.barPressed\(wsMouse\)\n\s+onClicked: Hyprland\.dispatch/, 'workspace numbers in the Dock top bar');
-assert.match(top, /acceptedButtons: Qt\.AllButtons\n\s+onPressed: PopupState\.barPressed\(emptyBar\)\n\s+onClicked: m => \{ if \(m\.button === Qt\.RightButton\) topBar\.openPanel\("panels"\) \}/,
+assert.match(top, /acceptedButtons: Qt\.AllButtons\n\s+onPressed: PopupState\.barPressed\(emptyBar\)\n\s+onClicked: m => \{ if \(m\.button === Qt\.RightButton\) topBar\.openPanel\("widgets"\) \}/,
     'empty top bar: every button closes the card, only the right one opens the editor');
 assert.match(read('bar/StationBar.qml'), /acceptedButtons: Qt\.AllButtons\n\s+onPressed: PopupState\.barPressed\(emptyBar\)\n\s+onClicked: m => \{\n\s+if \(m\.button !== Qt\.RightButton\) return/, 'the empty Classic bar too');
 assert.match(read('bar/BarApplet.qml'), /acceptedButtons: Qt\.LeftButton \| Qt\.RightButton \| Qt\.MiddleButton\n(\s+\/\/.*\n)*\s+onPressed: PopupState\.barPressed\(hover\)\n\s+onClicked: m => \{/,

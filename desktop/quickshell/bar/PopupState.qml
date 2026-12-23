@@ -27,6 +27,12 @@ Singleton {
         try { return action() } finally { instant = previous }
     }
 
+    function panelAnchor(item) {
+        for (let node = item; node; node = node.parent)
+            if (node.panelPopupAnchor) return node.panelPopupAnchor
+        return item
+    }
+
     function section(card, anchor) {
         const bar = card.barWindow
         if (!bar) return null

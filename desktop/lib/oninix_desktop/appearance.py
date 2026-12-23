@@ -279,7 +279,120 @@ ICON_TINT_ROLES = {'accent', 'foreground', 'bright', 'muted', 'dim', 'selection'
 ICON_TINT_SLOTS = {'mono': 'iconTintRole', 'shadow': 'iconTintShadow', 'highlight': 'iconTintHighlight'}
 ICON_TINT_SCOPES = {'launchpad': 'iconTintLaunchpad', 'dock': 'iconTintDock', 'panel': 'iconTintPanel'}
 
-VALID_LAYOUTS = {'classic', 'omarchy', 'beos', 'plasma'}
+VALID_LAYOUTS = {'classic', 'omarchy', 'beos', 'plasma', 'lagoon'}
+LAGOON_CHOICES = {
+    'placement': ('corners', 'mirror'), 'screens': ('main', 'all'),
+    'tint': ('wallpaper', 'theme', 'accent'), 'island': ('notch', 'pill'),
+    'align': ('center', 'left', 'right'), 'dockPosition': ('bottom', 'left', 'right'),
+    'dockVisibility': ('smart', 'autohide', 'always'), 'dockMagnify': ('smooth', 'subtle', 'off'),
+}
+LAGOON_OPTIONS = {
+    'face': ('balanced', 'music', 'day', 'quiet'), 'start': ('controls', 'overview', 'widgets'),
+    'dockIcons': ('theme', 'mono'), 'dockItems': ('all', 'pinned'), 'dockGrouping': ('grouped', 'terminals', 'window'),
+    'shelf': ('show', 'hide'),
+    'controlShape': ('tiles', 'discs'), 'frame': ('glass', 'solid', 'open'),
+}
+LAGOON_OPTIONAL_RANGES = {'dockOpacity': (40, 100), 'dockRadius': (0, 24)}
+LAGOON_RANGES = {'opacity': (65, 100), 'radius': (8, 32), 'width': (220, 360), 'dockIconSize': (36, 64)}
+
+LAGOON_WIDGETS = frozenset((
+    'clock', 'weather', 'calendar', 'upnext', 'day', 'date',
+    'world', 'digital', 'countdown', 'media', 'vinyl', 'lyrics',
+    'audio', 'controls', 'vitals', 'batteries', 'network', 'bluetooth',
+    'storage', 'performance', 'workspaces', 'uptime', 'screentime', 'tasks',
+    'notes', 'timers', 'focus', 'attention', 'deliveries', 'news',
+    'photo', 'palette', 'profile',
+    'oninixtoday', 'oninixoffice', 'oninixvisualizer',
+))
+
+LAGOON_MODES = {'normal', 'work', 'call', 'music', 'game'}
+CARD_RANGES = {'anchor': (0, 8), 'opacity': (40, 100), 'radius': (0, 36)}
+CARD_CHOICES = {'size': ('small', 'medium', 'large'), 'surface': ('solid', 'tinted', 'clear')}
+
+def valid_card_field(key, value):
+    if key in CARD_RANGES:
+        low, high = CARD_RANGES[key]
+        return type(value) is int and low <= value <= high
+    return value in CARD_CHOICES.get(key, ())
+
+def lagoon_settings(raw):
+    if len(raw) > 16384:
+        raise ValueError('Lagoon settings too large')
+    data = json.loads(raw)
+    if (not isinstance(data, dict)
+            or set(data) - {'cards', 'sets'} - LAGOON_OPTIONS.keys() - LAGOON_OPTIONAL_RANGES.keys()
+            != LAGOON_CHOICES.keys() | LAGOON_RANGES.keys() | {'widgets', 'extras'}):
+        raise ValueError('Invalid Lagoon settings')
+    for key, choices in (LAGOON_CHOICES | LAGOON_OPTIONS).items():
+        if key in data and data[key] not in choices:
+            raise ValueError(f'Invalid Lagoon {key}')
+    for key, (low, high) in (LAGOON_RANGES | LAGOON_OPTIONAL_RANGES).items():
+        if key not in data and key in LAGOON_OPTIONAL_RANGES:
+            continue
+        if type(data[key]) is not int or not low <= data[key] <= high:
+            raise ValueError(f'Invalid Lagoon {key}')
+    sets = data.get('sets', {})
+    if (not isinstance(data['extras'], bool) or not isinstance(sets, dict)
+            or not sets.keys() <= LAGOON_MODES):
+        raise ValueError('Invalid desktop widget sets')
+    for ids in [data['widgets'], *sets.values()]:
+        if (not isinstance(ids, list)
+                or any(not isinstance(item, str) or item not in LAGOON_WIDGETS for item in ids)
+                or len(ids) != len(set(ids))):
+            raise ValueError('Invalid desktop widget selection')
+    cards = data.get('cards', {})
+    if not isinstance(cards, dict) or not cards.keys() <= LAGOON_WIDGETS:
+        raise ValueError('Invalid Lagoon cards')
+    for card in cards.values():
+        if not isinstance(card, dict) or not all(valid_card_field(k, v) for k, v in card.items()):
+            raise ValueError('Invalid card options')
+    return data
+
+def merge_lagoon_widgets(saved, draft, keys, before):
+    """Apply only the cards and modes edited in this window, including resets."""
+    def selection(ids):
+        return list(dict.fromkeys(i for i in ids if isinstance(i, str) and i in LAGOON_WIDGETS))
+
+    conflict = ('Desktop widgets changed. Try this setting again.' if before else
+                'Desktop widget editor changed. Reload the panel and try again.')
+    if not before and any(key in saved and saved[key] != draft[key] for key in keys & {'widgets', 'extras'}):
+        raise ValueError(conflict)
+    if before and keys & {'widgets', 'sets', 'extras'}:
+        if 'extras' in saved and (saved['extras'] is True) != before['extras']:
+            raise ValueError(conflict)
+        if 'widgets' in keys and isinstance(saved.get('widgets'), list):
+            widgets = selection(saved['widgets'])
+            if before['extras']:
+                widgets = [item for item in widgets if isinstance(item, str) and not item.startswith('oninix')]
+            if widgets != before['widgets']:
+                raise ValueError(conflict)
+    for key in keys & {'sets', 'cards'}:
+        old = before.get(key, {}) if before else {}
+        current = saved.get(key, {})
+        if not isinstance(current, dict):
+            continue
+        if key == 'sets':
+            current = {mode: selection(ids) for mode, ids in current.items()
+                       if mode in LAGOON_MODES and isinstance(ids, list)}
+        else:
+            current = {name: {k: v for k, v in card.items() if valid_card_field(k, v)}
+                       for name, card in current.items() if name in LAGOON_WIDGETS and isinstance(card, dict)}
+            current = {name: card for name, card in current.items() if card}
+        edited = draft[key]
+        if not before and current.keys() - edited.keys() and not edited.keys() - current.keys():
+            raise ValueError(conflict)
+        merged = current.copy()
+        for item in old.keys() | edited.keys():
+            if old.get(item) == edited.get(item):
+                continue
+            if current.get(item) != old.get(item) and current.get(item) != edited.get(item):
+                raise ValueError(conflict)
+            if item in edited:
+                merged[item] = edited[item]
+            else:
+                merged.pop(item, None)
+        draft[key] = merged
+    return lagoon_settings(json.dumps(draft))
 
 def default_layout():
     value = os.environ.get('ONINIX_DESKTOP_STYLE', '')
@@ -289,9 +402,9 @@ PLASMA_TRAY_ITEMS = {'notebook', 'shelf', 'tools', 'controls', 'network', 'volum
                      'notifications', 'doctor', 'updates', 'resources', 'ai', 'media', 'weather', 'capture'}
 PANEL_ACTIONS = {
     'panel-mode', 'dock-radius', 'dock-bar-radius', 'dock-bar-clock',
-    'layout', 'panel-width', 'panel-height', 'panel-radius', 'panel-opacity', 'panel-background',
+    'layout', 'lagoon', 'panel-width', 'panel-height', 'panel-radius', 'panel-opacity', 'panel-background',
     'adaptive-panels', 'group-tone', 'group-strength', 'button-mode', 'button-tone', 'button-strength',
-    'dock-visibility', 'dock-position', 'dock-icon-size', 'dock-magnify', 'dock-icon-style', 'dock-running', 'dock-shelf',
+    'dock-visibility', 'dock-position', 'dock-icon-size', 'dock-magnify', 'dock-icon-style', 'dock-running', 'dock-grouping', 'dock-shelf',
     'dock-opacity', 'dock-bar-style', 'dock-bar-height', 'dock-bar-opacity', 'dock-bar-background',
     'dock-adaptive-bar', 'dock-telemetry', 'dock-glass-popups', 'wallpaper-dim',
     'icon-tint', 'icon-tint-role', 'icon-tint-scope',
@@ -441,6 +554,48 @@ def appearance_action(args):
                 raise ValueError('Invalid shell settings file')
             if kind == 'layout' and len(values) == 1 and values[0] in VALID_LAYOUTS:
                 config['layout'] = values[0]
+            elif kind == 'lagoon' and len(values) in (1, 2, 3, 4):
+                style = values[0] if len(values) >= 2 else 'lagoon'
+                if style not in VALID_LAYOUTS:
+                    raise ValueError('Invalid desktop style')
+                current = config.get('layout', default_layout())
+                if len(values) >= 2 and style != (current if current in VALID_LAYOUTS else default_layout()):
+                    raise ValueError('Desktop style changed. Try this setting again.')
+                draft = lagoon_settings(values[2] if len(values) >= 3 else values[-1])
+                if len(values) >= 3:
+                    keys = set(values[1].split(','))
+                    if not keys <= draft.keys():
+                        raise ValueError('Invalid desktop field')
+                    if style == 'lagoon':
+                        saved = config.get('lagoon')
+                    else:
+                        shared = config.get('desktopWidgets', {})
+                        if not isinstance(shared, dict):
+                            raise ValueError('Invalid desktop widgets')
+                        saved = shared.get(style)
+                    before = lagoon_settings(values[3]) if len(values) == 4 else None
+                    if isinstance(saved, dict):
+                        if keys & {'cards', 'sets', 'widgets', 'extras'}:
+                            draft = merge_lagoon_widgets(saved, draft, keys, before)
+                        known = draft.keys() | LAGOON_OPTIONAL_RANGES.keys() | {'sets', 'cards'}
+                        merged = draft | {k: v for k, v in saved.items() if k in known - keys}
+                        try:
+                            draft = lagoon_settings(json.dumps(merged))
+                        except ValueError:
+                            for key in known - keys:
+                                if key in saved:
+                                    try:
+                                        draft = lagoon_settings(json.dumps(draft | {key: saved[key]}))
+                                    except ValueError:
+                                        continue
+                if style == 'lagoon':
+                    config['lagoon'] = draft
+                else:
+                    shared = config.setdefault('desktopWidgets', {})
+                    if not isinstance(shared, dict):
+                        raise ValueError('Invalid desktop widgets')
+                    fields = ('widgets', 'cards', 'placement', 'screens', 'tint', 'opacity', 'radius', 'frame', 'controlShape', 'extras', 'sets')
+                    shared[style] = {key: draft[key] for key in fields if key in draft}
             elif kind == 'panel-width' and len(values) == 1 and values[0].isdigit() and 60 <= int(values[0]) <= 100:
                 config['panelWidth'] = int(values[0])
             elif kind == 'panel-height' and len(values) == 1 and values[0].isdigit() and 28 <= int(values[0]) <= 56:
@@ -479,6 +634,8 @@ def appearance_action(args):
                 config['dockIconStyle'] = values[0]
             elif kind == 'dock-running' and len(values) == 1 and values[0] in {'on', 'off'}:
                 config['dockRunning'] = values[0] == 'on'
+            elif kind == 'dock-grouping' and len(values) == 1 and values[0] in {'grouped', 'terminals', 'window'}:
+                config['dockGrouping'] = values[0]
             elif kind == 'dock-shelf' and len(values) == 1 and values[0] in {'on', 'off'}:
                 config['dockShelf'] = values[0] == 'on'
             elif kind == 'dock-opacity' and len(values) == 1 and values[0].isdigit() and 40 <= int(values[0]) <= 100:
@@ -578,9 +735,9 @@ def appearance_action(args):
             else:
                 raise ValueError('Invalid layout setting')
             config = {key: value for key, value in config.items() if key in {
-                'layout', 'panelMode', 'panelWidth', 'panelHeight', 'panelRadius', 'panelOpacity', 'panelBackground',
+                'layout', 'lagoon', 'desktopWidgets', 'panelMode', 'panelWidth', 'panelHeight', 'panelRadius', 'panelOpacity', 'panelBackground',
                 'adaptivePanels', 'groupStrength', 'groupTones', 'buttonMode', 'buttonTones', 'buttonStrength',
-                'dockVisibility', 'dockPosition', 'dockIconSize', 'dockMagnify', 'dockIconStyle', 'dockRunning', 'dockShelf',
+                'dockVisibility', 'dockPosition', 'dockIconSize', 'dockMagnify', 'dockIconStyle', 'dockRunning', 'dockGrouping', 'dockShelf',
                 'dockOpacity', 'dockRadius', 'dockBarStyle', 'dockBarHeight', 'dockBarOpacity', 'dockBarRadius', 'dockBarBackground', 'dockBarClock',
                 'dockAdaptiveBar', 'dockTelemetry', 'dockGlassPopups', 'wallpaperDimOnWindows', 'iconTint',
                 'beosMode', 'beosEdge', 'beosHeight', 'beosWidth', 'beosSurface', 'beosWindowList',

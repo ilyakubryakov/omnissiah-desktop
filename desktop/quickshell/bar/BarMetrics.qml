@@ -15,6 +15,7 @@ RowLayout {
     property real availableWidth: 1920
     property var cal: null
     property bool includeCare: true
+    property bool showMaintenance: includeCare
     property bool includeAi: true
     property bool includeWeather: false
     property bool includeSessionEnd: true
@@ -30,8 +31,9 @@ RowLayout {
     spacing: 0
 
     BarCluster {
-        visible: bar.includeCare
-        Loader { active: bar.includeCare; visible: active; Layout.fillHeight: true; sourceComponent: BarSystem { barWindow: bar.barWindow } }
+        visible: bar.showMaintenance
+        Loader { active: bar.showMaintenance; visible: active; Layout.fillHeight: true; sourceComponent: BarSystem { barWindow: bar.barWindow } }
+        Loader { active: bar.showMaintenance; visible: active; Layout.fillHeight: true; sourceComponent: BarUpdates { barWindow: bar.barWindow } }
     }
 
     BarCluster {

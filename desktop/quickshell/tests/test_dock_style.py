@@ -92,3 +92,65 @@ class DockStyleTest(unittest.TestCase):
         appearance.appearance_action(["desktop", "effects", "breeze"])
         self.assertEqual(oninix_power._desktop_blur_pref(), ["breeze", True])
         self.assertTrue(oninix_power._wanted_ac_blur(False, before=["haiku", False]))
+
+    def test_dock_grouping_validates_and_persists_across_styles(self):
+        for mode in ("grouped", "terminals", "window"):
+            appearance.appearance_action(["layout", "omarchy"])
+            appearance.appearance_action(["dock-grouping", mode])
+            self.assertEqual(self.shell_config()["dockGrouping"], mode)
+        appearance.appearance_action(["layout", "classic"])
+        self.assertEqual(self.shell_config()["dockGrouping"], "window")
+        for bad in (["dock-grouping"], ["dock-grouping", "split"], ["dock-grouping", "terminals", "extra"]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                appearance.appearance_action(bad)
+        self.assertEqual(self.shell_config()["dockGrouping"], "window")
+        draft = dict(widgets=["clock"], cards={}, extras=True, placement="corners",
+                     screens="main", tint="wallpaper", opacity=84, radius=22, width=264,
+                     island="notch", align="center", dockPosition="bottom", dockVisibility="smart",
+                     dockIconSize=40, dockMagnify="subtle", dockGrouping="terminals")
+        appearance.appearance_action(["layout", "lagoon"])
+        appearance.appearance_action(["lagoon", "lagoon", "dockGrouping", json.dumps(draft),
+                                      json.dumps(draft | {"dockGrouping": "grouped"})])
+        self.assertEqual(self.shell_config()["lagoon"]["dockGrouping"], "terminals")
+        self.assertEqual(self.shell_config()["dockGrouping"], "window")
+        with self.assertRaises(ValueError):
+            appearance.appearance_action(["lagoon", json.dumps(draft | {"dockGrouping": "split"})])
+
+    def test_lagoon_dock_and_per_style_desktop_widgets_stay_independent(self):
+        appearance.appearance_action(["layout", "omarchy"])
+        appearance.appearance_action(["dock-position", "left"])
+        appearance.appearance_action(["dock-icon-size", "48"])
+        appearance.appearance_action(["dock-radius", "16"])
+        appearance.appearance_action(["layout", "lagoon"])
+        draft = {
+            "widgets": ["controls", "calendar", "oninixtoday"],
+            "cards": {"weather": {"size": "small", "anchor": 2, "surface": "tinted", "opacity": 80, "radius": 18}},
+            "extras": True,
+            "placement": "mirror", "screens": "all", "tint": "accent", "opacity": 88, "radius": 24,
+            "frame": "glass", "controlShape": "discs", "width": 280, "island": "pill", "align": "left",
+            "face": "music", "start": "widgets", "dockPosition": "right", "dockVisibility": "always",
+            "dockIconSize": 44, "dockMagnify": "smooth", "dockGrouping": "terminals", "dockRadius": 20,
+        }
+        appearance.appearance_action(["lagoon", json.dumps(draft)])
+        cfg = self.shell_config()
+        self.assertEqual(cfg["layout"], "lagoon")
+        self.assertEqual(cfg["dockPosition"], "left", "Omarchy dock position untouched")
+        self.assertEqual(cfg["dockIconSize"], 48, "Omarchy dock size untouched")
+        self.assertEqual(cfg["lagoon"]["dockPosition"], "right")
+        self.assertEqual(cfg["lagoon"]["dockRadius"], 20)
+        self.assertEqual(cfg["lagoon"]["widgets"], ["controls", "calendar", "oninixtoday"])
+
+        # Saving another style's desktopWidgets while on lagoon is rejected cleanly
+        classic_widgets = dict(draft, widgets=["clock", "weather"])
+        with self.assertRaises(ValueError):
+            appearance.appearance_action(["lagoon", "classic", json.dumps(classic_widgets)])
+        # Switching to classic lets classic store its own desktopWidgets without clobbering lagoon
+        appearance.appearance_action(["layout", "classic"])
+        appearance.appearance_action(["lagoon", "classic", json.dumps(classic_widgets)])
+        cfg = self.shell_config()
+        self.assertEqual(cfg["desktopWidgets"]["classic"]["widgets"], ["clock", "weather"])
+        self.assertEqual(cfg["lagoon"]["widgets"], ["controls", "calendar", "oninixtoday"])
+
+        # Reject private/unknown widget IDs
+        with self.assertRaises(ValueError):
+            appearance.appearance_action(["lagoon", json.dumps(draft | {"widgets": ["stationphotos"]})])

@@ -161,7 +161,7 @@ PanelWindow {
         shelf: shelfChip.itemCount > 0 || shelfChip.dragActive,
     })
     readonly property var trayPartition: Plasma.partitionTray(ShellLayout.effectivePlasmaTrayInline, attentionMap)
-    function inlineHas(id) { return trayPartition.inline.indexOf(id) !== -1 }
+    function inlineHas(id) { return !WidgetData.alerts[id] && trayPartition.inline.includes(id) }
 
     readonly property real panelAlpha: ShellLayout.plasmaOpacity + (1 - ShellLayout.plasmaOpacity) * deFloatProgress
     readonly property color panelBase: ShellLayout.blend(Colors.surface, panelContext.appBackground, deFloatProgress)
@@ -928,134 +928,164 @@ PanelWindow {
                     }
                 }
 
+                readonly property int span: plasmaWindow.vertical ? plasmaWindow.height : plasmaWindow.width
+                Flickable {
+                    id: extraViewport
+                    readonly property int limit: Math.max(0, Math.min(Math.floor(mainFlow.span * 0.27),
+                        mainFlow.span - statusStrip.extent - Shared.DesktopStyle.px(400)))
+                    Layout.alignment: Qt.AlignCenter
+                    Layout.preferredWidth: plasmaWindow.vertical ? plasmaWindow.barHeight : Math.min(contentWidth, limit)
+                    Layout.preferredHeight: plasmaWindow.vertical ? Math.min(contentHeight, limit) : plasmaWindow.barHeight
+                    contentWidth: extras.implicitWidth
+                    contentHeight: extras.implicitHeight
+                    function clampScroll() {
+                        contentX = plasmaWindow.vertical ? 0 : Math.max(0, Math.min(contentX, contentWidth - width))
+                        contentY = plasmaWindow.vertical ? Math.max(0, Math.min(contentY, contentHeight - height)) : 0
+                    }
+                    onContentWidthChanged: Qt.callLater(clampScroll)
+                    onContentHeightChanged: Qt.callLater(clampScroll)
+                    onWidthChanged: Qt.callLater(clampScroll)
+                    onHeightChanged: Qt.callLater(clampScroll)
+                    Connections {
+                        target: plasmaWindow
+                        function onVerticalChanged() { extraViewport.cancelFlick(); extraViewport.contentX = extraViewport.contentY = 0 }
+                    }
+                    clip: true
+                    interactive: plasmaWindow.vertical ? contentHeight > height : contentWidth > width
+                    boundsBehavior: Flickable.StopAtBounds
+                    WheelHandler {
+                        enabled: extraViewport.interactive && !plasmaWindow.vertical
+                        onWheel: event => {
+                            extraViewport.contentX = Math.max(0, Math.min(extraViewport.contentWidth - extraViewport.width,
+                                extraViewport.contentX - event.angleDelta.y * 0.4))
+                        }
+                    }
+                    GridLayout {
+                        id: extras
+                        width: plasmaWindow.vertical ? extraViewport.width : implicitWidth
+                        height: plasmaWindow.vertical ? implicitHeight : extraViewport.height
+                        flow: plasmaWindow.vertical ? GridLayout.TopToBottom : GridLayout.LeftToRight
+                        columns: plasmaWindow.vertical ? 1 : -1
+                        rows: plasmaWindow.vertical ? -1 : 1
+                        columnSpacing: Shared.DesktopStyle.px(2)
+                        rowSpacing: Shared.DesktopStyle.px(2)
+
+                        ShelfChip {
+                            id: shelfChip
+                            Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
+                            barWindow: plasmaWindow
+                            backgroundWatch: true
+                            fallbackAnchor: trayExpandBtn
+                            visible: !Shared.StationMode.gaming && plasmaWindow.inlineHas("shelf")
+                        }
+
+                        Seg {
+                            id: mediaInline
+                            Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
+                            visible: !!plasmaWindow.player && plasmaWindow.inlineHas("media")
+                            glyph: plasmaWindow.player && plasmaWindow.player.playbackState === MprisPlaybackState.Playing ? "\u{F03E4}" : "\u{F040A}"
+                            label: plasmaWindow.vertical ? "" : (plasmaWindow.player ? (plasmaWindow.player.trackTitle || "Media") : "")
+                            maximumLabelWidth: Shared.DesktopStyle.px(160)
+                            tint: Colors.accent
+                            onClicked: mediaInlinePopup.togglePinned()
+                            BarPopup {
+                                id: mediaInlinePopup
+                                anchorItem: mediaInline
+                                barWindow: plasmaWindow
+                                above: plasmaWindow.edge === "bottom"
+                                cardWidth: Shared.DesktopStyle.cardDefault
+                                MediaCard { Layout.fillWidth: true; player: plasmaWindow.player; active: mediaInlinePopup.opened }
+                            }
+                        }
+
+                        Loader {
+                            active: plasmaWindow.inlineHas("ai")
+                            visible: active
+                            Layout.fillHeight: !plasmaWindow.vertical
+                            Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
+                            sourceComponent: IdleBriefing { barWindow: plasmaWindow }
+                        }
+
+                        Loader {
+                            active: plasmaWindow.inlineHas("tools")
+                            visible: active
+                            Layout.fillHeight: !plasmaWindow.vertical
+                            Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
+                            sourceComponent: StatusChip {
+                                id: toolsInlineChip
+                                glyph: "\u{F1064}"
+                                Accessible.name: "Tools"
+                                onClicked: toolsInlinePopup.togglePinned()
+                                BarToolTip { target: toolsInlineChip; shown: toolsInlineChip.hovered && !toolsInlinePopup.opened; text: "Tools" }
+                                BarPopup {
+                                    id: toolsInlinePopup
+                                    anchorItem: toolsInlineChip
+                                    barWindow: plasmaWindow
+                                    above: plasmaWindow.edge === "bottom"
+                                    cardWidth: Shared.DesktopStyle.cardWide
+                                    ToolsPanel {
+                                        Layout.fillWidth: true
+                                        opened: toolsInlinePopup.opened
+                                        heightLimit: Math.max(0, (toolsInlinePopup.screen ? toolsInlinePopup.screen.height : Shared.DesktopStyle.px(720)) - plasmaWindow.popupClearance - Shared.DesktopStyle.px(50))
+                                        onActionRequested: cmd => { toolsInlinePopup.dismiss(); if (cmd) Qt.callLater(() => Quickshell.execDetached(cmd)) }
+                                    }
+                                }
+                            }
+                        }
+
+                        Loader {
+                            active: plasmaWindow.inlineHas("resources")
+                            visible: active
+                            Layout.fillHeight: !plasmaWindow.vertical
+                            Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
+                            sourceComponent: StatusChip {
+                                id: resInlineChip
+                                Component.onCompleted: Sys.users++
+                                Component.onDestruction: Sys.users--
+                                glyph: "\u{F0EE0}"
+                                value: plasmaWindow.vertical ? "" : ((Sys.cpu < 0 ? "--" : Sys.cpu + "%") + " · " + (Sys.mem < 0 ? "--" : Sys.mem + "%"))
+                                tint: Sys.temp >= 85 ? Colors.statusUrgent : Colors.foreground
+                                Accessible.name: "Resources, CPU " + Sys.cpu + "%, memory " + Sys.mem + "%"
+                                onClicked: resInlinePopup.togglePinned()
+                                BarPopup {
+                                    id: resInlinePopup
+                                    anchorItem: resInlineChip
+                                    barWindow: plasmaWindow
+                                    above: plasmaWindow.edge === "bottom"
+                                    cardWidth: Shared.DesktopStyle.cardDefault
+                                    triggerHovered: resInlineChip.hovered
+                                    ResourceCard { Layout.fillWidth: true }
+                                }
+                            }
+                        }
+
+                        Loader {
+                            active: plasmaWindow.inlineHas("weather")
+                            visible: active
+                            Layout.fillHeight: !plasmaWindow.vertical
+                            Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
+                            sourceComponent: WeatherChips { barWindow: plasmaWindow; quiet: true }
+                        }
+                    }
+                }
+
                 GridLayout {
                     id: trayCluster
-                    Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
+                    Layout.alignment: Qt.AlignCenter
                     flow: plasmaWindow.vertical ? GridLayout.TopToBottom : GridLayout.LeftToRight
                     columns: plasmaWindow.vertical ? 1 : -1
                     rows: plasmaWindow.vertical ? -1 : 1
                     columnSpacing: Shared.DesktopStyle.px(2)
                     rowSpacing: Shared.DesktopStyle.px(2)
 
-                    ShelfChip {
-                        id: shelfChip
+                    WidgetStrip {
+                        id: statusStrip
+                        style: "plasma"
+                        bar: plasmaWindow
+                        vertical: plasmaWindow.vertical
+                        attention: plasmaWindow.attentionMap
+                        budget: Math.floor(mainFlow.span * 0.34)
                         Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
-                        barWindow: plasmaWindow
-                        backgroundWatch: true
-                        fallbackAnchor: trayExpandBtn
-                        visible: !Shared.StationMode.gaming && plasmaWindow.inlineHas("shelf")
-                    }
-
-                    Seg {
-                        id: mediaInline
-                        Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
-                        visible: !!plasmaWindow.player && plasmaWindow.inlineHas("media")
-                        glyph: plasmaWindow.player && plasmaWindow.player.playbackState === MprisPlaybackState.Playing ? "\u{F03E4}" : "\u{F040A}"
-                        label: plasmaWindow.vertical ? "" : (plasmaWindow.player ? (plasmaWindow.player.trackTitle || "Media") : "")
-                        maximumLabelWidth: Shared.DesktopStyle.px(160)
-                        tint: Colors.accent
-                        onClicked: mediaInlinePopup.togglePinned()
-                        BarPopup {
-                            id: mediaInlinePopup
-                            anchorItem: mediaInline
-                            barWindow: plasmaWindow
-                            above: plasmaWindow.edge === "bottom"
-                            cardWidth: Shared.DesktopStyle.cardDefault
-                            MediaCard { Layout.fillWidth: true; player: plasmaWindow.player; active: mediaInlinePopup.opened }
-                        }
-                    }
-
-                    Loader {
-                        active: plasmaWindow.inlineHas("doctor") || plasmaWindow.inlineHas("updates")
-                        visible: active
-                        Layout.fillHeight: !plasmaWindow.vertical
-                        Layout.fillWidth: plasmaWindow.vertical
-                        Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
-                        sourceComponent: BarSystem {
-                            barWindow: plasmaWindow
-                            showDoctor: plasmaWindow.inlineHas("doctor")
-                            showUpdates: plasmaWindow.inlineHas("updates")
-                        }
-                    }
-
-                    Loader {
-                        active: plasmaWindow.inlineHas("ai")
-                        visible: active
-                        Layout.fillHeight: !plasmaWindow.vertical
-                        Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
-                        sourceComponent: IdleBriefing { barWindow: plasmaWindow }
-                    }
-
-                    Loader {
-                        active: plasmaWindow.inlineHas("tools")
-                        visible: active
-                        Layout.fillHeight: !plasmaWindow.vertical
-                        Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
-                        sourceComponent: StatusChip {
-                            id: toolsInlineChip
-                            glyph: "\u{F1064}"
-                            Accessible.name: "Tools"
-                            onClicked: toolsInlinePopup.togglePinned()
-                            BarToolTip { target: toolsInlineChip; shown: toolsInlineChip.hovered && !toolsInlinePopup.opened; text: "Tools" }
-                            BarPopup {
-                                id: toolsInlinePopup
-                                anchorItem: toolsInlineChip
-                                barWindow: plasmaWindow
-                                above: plasmaWindow.edge === "bottom"
-                                cardWidth: Shared.DesktopStyle.cardWide
-                                ToolsPanel {
-                                    Layout.fillWidth: true
-                                    opened: toolsInlinePopup.opened
-                                    heightLimit: Math.max(0, (toolsInlinePopup.screen ? toolsInlinePopup.screen.height : Shared.DesktopStyle.px(720)) - plasmaWindow.popupClearance - Shared.DesktopStyle.px(50))
-                                    onActionRequested: cmd => { toolsInlinePopup.dismiss(); if (cmd) Qt.callLater(() => Quickshell.execDetached(cmd)) }
-                                }
-                            }
-                        }
-                    }
-
-                    Loader {
-                        active: plasmaWindow.inlineHas("resources")
-                        visible: active
-                        Layout.fillHeight: !plasmaWindow.vertical
-                        Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
-                        sourceComponent: StatusChip {
-                            id: resInlineChip
-                            Component.onCompleted: Sys.users++
-                            Component.onDestruction: Sys.users--
-                            glyph: "\u{F0EE0}"
-                            value: plasmaWindow.vertical ? "" : ((Sys.cpu < 0 ? "--" : Sys.cpu + "%") + " · " + (Sys.mem < 0 ? "--" : Sys.mem + "%"))
-                            tint: Sys.temp >= 85 ? Colors.statusUrgent : Colors.foreground
-                            Accessible.name: "Resources, CPU " + Sys.cpu + "%, memory " + Sys.mem + "%"
-                            onClicked: resInlinePopup.togglePinned()
-                            BarPopup {
-                                id: resInlinePopup
-                                anchorItem: resInlineChip
-                                barWindow: plasmaWindow
-                                above: plasmaWindow.edge === "bottom"
-                                cardWidth: Shared.DesktopStyle.cardDefault
-                                triggerHovered: resInlineChip.hovered
-                                ResourceCard { Layout.fillWidth: true }
-                            }
-                        }
-                    }
-
-                    Loader {
-                        active: plasmaWindow.inlineHas("weather")
-                        visible: active
-                        Layout.fillHeight: !plasmaWindow.vertical
-                        Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
-                        sourceComponent: WeatherChips { barWindow: plasmaWindow; quiet: true }
-                    }
-
-                    Repeater {
-                        model: ["recording", "awake", "battery", "notebook", "network", "microphone", "volume", "notifications", "controls", "capture"]
-                        BarApplet {
-                            required property string modelData
-                            Layout.alignment: Qt.AlignVCenter | Qt.AlignHCenter
-                            token: modelData
-                            bar: plasmaWindow
-                            visible: shown && (modelData === "recording" || modelData === "awake" || modelData === "battery" || plasmaWindow.inlineHas(modelData))
-                        }
                     }
 
                     Seg {

@@ -8,22 +8,27 @@ RowLayout {
     required property var barWindow
     readonly property bool vertical: !!(barWindow && barWindow.vertical)
     property bool roomy: false
+    property bool compact: false
+    property bool currentOnly: false
     property bool quiet: false
+    function activate() { weatherSeg.activate() }
     spacing: 0
     Layout.fillHeight: !vertical
     BarCluster {
         id: nowCluster
-        quiet: root.quiet
+        quiet: root.quiet && !root.currentOnly && !root.compact
         Seg {
             id: weatherSeg
             glyph: Weather.glyph(Weather.code, Weather.isDay)
-            label: root.vertical ? "" : (Weather.now ? Weather.now + (Weather.next !== "" && nowCluster.expanded ? " → " + Weather.next : "") : "--")
+            label: root.vertical || root.compact ? "" : Weather.now
+                ? Weather.now + (!root.currentOnly && Weather.next !== "" && nowCluster.expanded ? " → " + Weather.next : "") : "--"
+            Accessible.name: label || ("Weather " + (Weather.now || ""))
             onClicked: weatherPopup.togglePinned()
         }
         Seg {
             id: sunSeg
             onClicked: weatherPopup.togglePinned()
-            visible: !root.vertical && Weather.sun !== "" && nowCluster.expanded
+            visible: !root.vertical && !root.compact && !root.currentOnly && Weather.sun !== "" && nowCluster.expanded
             glyph: Weather.sunrise ? "\u{F059C}" : "\u{F059B}"
             label: Weather.sun
         }
