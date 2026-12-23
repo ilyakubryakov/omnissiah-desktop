@@ -18,7 +18,7 @@ PanelWindow {
     signal openCalendar()
     signal openTool(string tool)
 
-    readonly property int totalSlotCount: 3 + pinnedList.length + extraList.length + (ShellLayout.dockShelf && !Shared.StationMode.gaming ? 1 : 0)
+    readonly property int totalSlotCount: 3 + pinnedKeys.length + extraKeys.length + (ShellLayout.dockShelf && !Shared.StationMode.gaming ? 1 : 0)
     readonly property real mainLength: vertical ? height : width
     readonly property real crossLength: vertical ? width : height
     readonly property real mainCenter: mainLength / 2
@@ -70,7 +70,7 @@ PanelWindow {
     readonly property int slotGap: Shared.DesktopStyle.px(2)
     readonly property int dividerLength: Shared.DesktopStyle.px(14)
     readonly property var slotMetrics: Dock.dockSlotMetrics(
-        pinnedList.length, extraList.length, hasShelf, baseCellLength, slotGap, dividerLength, baseCellLength)
+        pinnedKeys.length, extraKeys.length, hasShelf, baseCellLength, slotGap, dividerLength, baseCellLength)
     readonly property real scrollOffset: main(dockViewport.contentX, dockViewport.contentY)
     readonly property real pointerInBase: Dock.pointerToBase(
         pointerScene, mainCenter, slotMetrics.totalLength, sizingLength - capsuleMainPad * 2, scrollOffset)
@@ -79,6 +79,7 @@ PanelWindow {
     property bool holdOpen: false
     property bool revealArmed: false
     property string dragAppId: ""
+    property string dragSlotKey: ""
     property point dragPoint: Qt.point(-1e6, -1e6)
     property real pointerScene: -1e6
     property bool pointerInside: false
@@ -145,12 +146,98 @@ PanelWindow {
         syncClearance()
     }
     onScreenChanged: syncClearance()
-    Component.onCompleted: syncClearance()
+    Component.onCompleted: {
+        syncClearance()
+        syncDockModel()
+    }
     Component.onDestruction: if (clearanceScreen) ShellLayout.setDockClearance(clearanceScreen, dockWindow, 0)
 
-    readonly property var pinnedList: PinnedApps.visibleIds
-    readonly property var extraList: Dock.extraDockIds(
-        Hypr.clients, pinnedList, AppIcons.apps, Minimized.order, ShellLayout.dockRunning)
+    ListModel { id: pinnedTiles }
+    ListModel { id: extraTiles }
+    property var pinnedKeys: []
+    property var extraKeys: []
+    property var slotMap: ({})
+    readonly property var dockModel: DockWindows.model
+    function syncDockModel() {
+        const model = dockModel
+        const nextMap = {}
+        const nextPinned = []
+        const nextExtra = []
+        for (let i = 0; i < model.pinned.length; i++) {
+            const s = model.pinned[i]
+            nextMap[s.key] = s
+            nextPinned.push(s.key)
+        }
+        for (let i = 0; i < model.extra.length; i++) {
+            const s = model.extra[i]
+            nextMap[s.key] = s
+            nextExtra.push(s.key)
+        }
+        if (dragSlotKey && (!nextMap[dragSlotKey]?.pinned || nextMap[dragSlotKey].appId !== dragAppId))
+            cancelDrag()
+        slotMap = nextMap
+        const pinsChanged = Dock.syncKeys(pinnedTiles, nextPinned)
+        const extrasChanged = Dock.syncKeys(extraTiles, nextExtra)
+        if (pinsChanged) pinnedKeys = nextPinned
+        if (extrasChanged) extraKeys = nextExtra
+        if (pinsChanged || extrasChanged) Qt.callLater(scrollFocusedIntoView)
+    }
+    onDockModelChanged: syncDockModel()
+    Connections {
+        target: Hypr
+        function onActiveChanged() { Qt.callLater(dockWindow.scrollFocusedIntoView) }
+    }
+    function cancelDrag() {
+        dragSlotKey = ""
+        dragAppId = ""
+        dragPoint = Qt.point(-1e6, -1e6)
+    }
+    function agentToneColor(tone) {
+        switch (tone) {
+        case "claude": return Colors.claudeBrand
+        case "green": return Colors.green
+        case "cyan": return Colors.cyan
+        case "blue": return Colors.blue
+        case "yellow": return Colors.yellow
+        case "accent": return Colors.accent
+        default: return Colors.surfaceRaised
+        }
+    }
+    function scrollDockBy(delta) {
+        if (!dockViewport.overflow) return
+        if (vertical) dockViewport.contentY = Dock.scrollOffset(dockViewport.contentY + delta, dockViewport.contentHeight, dockViewport.height)
+        else dockViewport.contentX = Dock.scrollOffset(dockViewport.contentX + delta, dockViewport.contentWidth, dockViewport.width)
+    }
+    function scrollFocusedIntoView() {
+        if (pointerInside || dragSlotKey || windowsPopup.opened || !dockViewport.overflow) return
+        const active = Hypr.active
+        if (!active || !active.address) return
+        let group = ""
+        let index = -1
+        for (let i = 0; i < pinnedKeys.length; i++) {
+            const s = slotMap[pinnedKeys[i]]
+            if (!s) continue
+            if (s.kind === "window" ? s.address === active.address : Dock.matchesApp(s.appId, active, AppIcons.apps)) {
+                group = "pinned"; index = i; break
+            }
+        }
+        if (index < 0) {
+            for (let j = 0; j < extraKeys.length; j++) {
+                const s = slotMap[extraKeys[j]]
+                if (!s) continue
+                if (s.kind === "window" ? s.address === active.address : Dock.matchesApp(s.appId, active, AppIcons.apps)) {
+                    group = "extra"; index = j; break
+                }
+            }
+        }
+        if (index < 0) return
+        const center = Dock.slotCenter(group, index, slotMetrics)
+        const viewLen = vertical ? dockViewport.height : dockViewport.width
+        const contentLen = vertical ? dockViewport.contentHeight : dockViewport.contentWidth
+        const nextOffset = Dock.scrollIntoView(scrollOffset, center - baseCellLength / 2, baseCellLength, viewLen, contentLen)
+        if (vertical) dockViewport.contentY = nextOffset
+        else dockViewport.contentX = nextOffset
+    }
 
     readonly property color dockSurface: ShellLayout.blend(ShellLayout.dockBarSurface, Colors.lightBackground, 0.14)
     readonly property color dockBorder: ShellLayout.blend(Colors.selection, Colors.foreground, 0.16)
@@ -245,7 +332,12 @@ PanelWindow {
             readonly property var rect: Dock.edgeRect(dockWindow.edge, dockWindow.mainCenter, length,
                 dockWindow.capsuleDepth, dockWindow.edgeGap, dockWindow.crossLength)
             x: rect.x; y: rect.y; width: rect.width; height: rect.height
-            radius: Math.min(Shared.DesktopStyle.radiusPanelSurface, dockWindow.capsuleDepth / 2)
+            readonly property real defaultCornerRadius: Math.min(Shared.DesktopStyle.radiusPanelSurface, dockWindow.capsuleDepth / 2)
+            readonly property real cornerRadius: ShellLayout.isLagoon && ShellLayout.lagoon.dockRadius === undefined
+                && !Shared.DesktopStyle.panelCornersSquare ? dockWindow.capsuleDepth / 2 : Dock.dockCapsuleRadius(
+                ShellLayout.hasDockRadius ? ShellLayout.dockRadius : null,
+                Shared.DesktopStyle.radiusPanelSurface, dockWindow.capsuleDepth)
+            radius: cornerRadius
             color: Qt.rgba(dockWindow.dockSurface.r, dockWindow.dockSurface.g, dockWindow.dockSurface.b, ShellLayout.dockOpacity)
             border.width: 1
             border.color: Qt.rgba(dockWindow.dockBorder.r, dockWindow.dockBorder.g, dockWindow.dockBorder.b, 0.72)
@@ -298,16 +390,15 @@ PanelWindow {
                 for (let i = 0; i < pinnedRepeater.count; i++) {
                     const item = pinnedRepeater.itemAt(i)
                     if (!item) continue
-                    slots.push({ target: item.modelData, start: dockWindow.main(item.x, item.y), length: item.length })
+                    slots.push({ target: item.appId, start: dockWindow.main(item.x, item.y), length: item.length })
                 }
-                return Dock.pinnedDropSlot(along, slots)
+                return Dock.pinnedDropSlot(along, Dock.groupPinnedSlots(slots))
             }
 
             function finishDrag() {
                 const dragged = dockWindow.dragAppId
                 const slot = dropSlot
-                dockWindow.dragAppId = ""
-                dockWindow.dragPoint = Qt.point(-1e6, -1e6)
+                dockWindow.cancelDrag()
                 if (dragged && slot && slot.target && slot.target !== dragged)
                     PinnedApps.move(dragged, slot.target, slot.after)
             }
@@ -352,7 +443,7 @@ PanelWindow {
                 x: Math.round(!dockWindow.vertical ? (parent.width - width) / 2
                     : dockWindow.edge === "left" ? icon.x + icon.width + gap : icon.x - width - gap)
                 y: Math.round(dockWindow.vertical ? (parent.height - height) / 2 : icon.y - height - gap)
-                width: dockWindow.vertical ? Math.min(dockWindow.sideTipWidth, tooltipText.implicitWidth + padding) : tooltipText.implicitWidth + padding
+                width: Math.min(dockWindow.sideTipWidth, tooltipText.implicitWidth + padding)
                 height: tooltipText.implicitHeight + Shared.DesktopStyle.px(8)
                 radius: Shared.DesktopStyle.radiusControl
                 color: Qt.rgba(Colors.background.r, Colors.background.g, Colors.background.b, 0.92)
@@ -400,7 +491,7 @@ PanelWindow {
 
                     Rectangle {
                         anchors.fill: parent
-                        radius: Math.round(width * 0.27)
+                        radius: Dock.dockTileRadius(width, capsule.radius, capsule.defaultCornerRadius)
                         color: util.useThemeIcon
                             ? Qt.rgba(Colors.foreground.r, Colors.foreground.g, Colors.foreground.b, utilMouse.pressed ? 0.18 : utilMouse.containsMouse ? 0.11 : 0)
                             : Qt.rgba(Colors.lightBackground.r, Colors.lightBackground.g, Colors.lightBackground.b, utilMouse.pressed ? 0.92 : utilMouse.containsMouse ? 0.85 : 0.62)
@@ -459,26 +550,47 @@ PanelWindow {
 
             component DockAppTile: DockCell {
                 id: tile
-                required property string appId
+                required property string slotKey
                 property bool pinned: true
+                readonly property var slot: dockWindow.slotMap[slotKey] || null
+                readonly property string appId: slot ? slot.appId : ""
+                readonly property bool isWindow: !!slot && slot.kind === "window"
+                readonly property string address: isWindow ? (slot.address || "") : ""
+                readonly property var window: isWindow ? slot.window : null
                 readonly property bool byClass: appId.startsWith("class:")
                 readonly property var entry: AppIcons.apps[appId]
                 readonly property string appClass: byClass ? appId.slice(6) : entry ? entry.startupClass || entry.name : appId
                 readonly property string name: entry ? entry.name : byClass ? Dock.prettyClassName(appId.slice(6)) : appId
-                readonly property int running: Minimized.visibleOf(appId).length
-                readonly property int minimized: Minimized.minimizedOf(appId).length
+                readonly property string liveTitle: isWindow && window ? Hypr.title(window) : ""
+                readonly property int running: isWindow ? (slot.minimized ? 0 : 1) : Minimized.visibleOf(appId).length
+                readonly property int minimized: isWindow ? (slot.minimized ? 1 : 0) : Minimized.minimizedOf(appId).length
                 readonly property bool focused: {
                     const a = Hypr.active
                     if (!a || !a.address) return false
+                    if (isWindow) return a.address === address
                     return Dock.matchesApp(appId, a, AppIcons.apps)
                 }
-                readonly property bool attention: minimized > 0 && Minimized.isUrgent(appId)
-                readonly property string badge: Minimized.badge(appId)
+                readonly property bool attention: isWindow
+                    ? (minimized > 0 && !!Minimized.urgent[address])
+                    : (minimized > 0 && Minimized.isUrgent(appId))
+                readonly property string badge: (!slot || slot.showBadge) ? Minimized.badge(appId) : ""
+                readonly property string tag: slot ? (slot.tag || "") : ""
+                readonly property string agentTone: slot ? (slot.agentTone || "") : ""
+                readonly property string agentGlyph: slot ? (slot.agentGlyph || "") : ""
+                readonly property color tagBg: agentTone !== ""
+                    ? dockWindow.agentToneColor(agentTone)
+                    : (focused ? Colors.accent : Colors.surfaceRaised)
+                readonly property color tagFg: agentTone !== ""
+                    ? Colors.best([Colors.background, Colors.bright, Colors.foreground], tagBg)
+                    : (focused ? Colors.onAccent : Colors.foreground)
+                readonly property string tooltipLabel: isWindow
+                    ? Dock.windowLabel(name, liveTitle, slot.agentKey ? { key: slot.agentKey, name: slot.agentName } : null, minimized > 0)
+                    : name
                 readonly property string themeIcon: entry ? AppIcons.icon(entry) : AppIcons.classIcon(appClass)
                 readonly property bool useThemeIcon: ShellLayout.dockIconStyle === "theme" && themeIcon !== ""
                 readonly property bool hovered: tileMouse.containsMouse
 
-                opacity: dockWindow.dragAppId === appId ? 0.35 : 1
+                opacity: dockWindow.dragAppId === appId && appId !== "" ? 0.35 : 1
 
                 Component.onDestruction: dockWindow.forgetTile(tile)
 
@@ -488,7 +600,7 @@ PanelWindow {
 
                     Rectangle {
                         anchors.fill: parent
-                        radius: Math.round(width * 0.27)
+                        radius: Dock.dockTileRadius(width, capsule.radius, capsule.defaultCornerRadius)
                         color: tile.useThemeIcon
                             ? Qt.rgba(Colors.foreground.r, Colors.foreground.g, Colors.foreground.b, tileMouse.pressed ? 0.18 : tileMouse.containsMouse ? 0.11 : tile.focused ? 0.08 : 0)
                             : Qt.rgba(Colors.lightBackground.r, Colors.lightBackground.g, Colors.lightBackground.b, tileMouse.pressed ? 0.92 : tileMouse.containsMouse ? 0.85 : 0.62)
@@ -513,9 +625,9 @@ PanelWindow {
                     ApplicationIcon {
                         visible: !tile.useThemeIcon
                         anchors.centerIn: parent
-                        appClass: tile.appClass
-                        appId: tile.entry ? tile.appId : ""
-                        glyph: Hypr.icon(appClass)
+                        appClass: tile.agentGlyph !== "" ? "" : tile.appClass
+                        appId: tile.agentGlyph !== "" ? "" : (tile.entry ? tile.appId : "")
+                        glyph: tile.agentGlyph !== "" ? tile.agentGlyph : Hypr.icon(tile.appClass)
                         iconSize: Math.max(Shared.DesktopStyle.px(18), Math.round(parent.width * 0.5))
                         glyphColor: tile.focused ? Colors.accent : Colors.foreground
                         opacity: tile.minimized > 0 && tile.running === 0 ? 0.72 : 1.0
@@ -539,6 +651,26 @@ PanelWindow {
                             font.pixelSize: Shared.DesktopStyle.px(10)
                             font.bold: true
                             color: Colors.background
+                        }
+                    }
+
+                    Rectangle {
+                        visible: tile.tag !== ""
+                        anchors { right: parent.right; bottom: parent.bottom; rightMargin: -Shared.DesktopStyle.px(2); bottomMargin: -Shared.DesktopStyle.px(2) }
+                        height: Shared.DesktopStyle.px(15)
+                        width: Math.max(height, dockTagText.implicitWidth + Shared.DesktopStyle.px(7))
+                        radius: height / 2
+                        color: tile.tagBg
+                        border.width: 1
+                        border.color: tile.agentTone !== "" || tile.focused ? Colors.background : Colors.selection
+                        Text {
+                            id: dockTagText
+                            anchors.centerIn: parent
+                            text: tile.tag
+                            font.family: Colors.textFont
+                            font.pixelSize: Shared.DesktopStyle.px(10)
+                            font.bold: true
+                            color: tile.tagFg
                         }
                     }
                 }
@@ -570,14 +702,15 @@ PanelWindow {
                 }
 
                 DockTooltip {
-                    visible: tileMouse.containsMouse && !dockWindow.dragAppId && tile.minimized === 0 && !windowsPopup.opened
+                    visible: tileMouse.containsMouse && !dockWindow.dragAppId && (tile.isWindow || tile.minimized === 0) && !windowsPopup.opened
                     icon: iconFrame
-                    label: tile.name
+                    label: tile.tooltipLabel
                 }
 
                 Accessible.role: Accessible.Button
-                Accessible.name: tile.name
-                Accessible.onPressAction: tile.pinned ? PinnedApps.launch(tile.appId) : Minimized.activate(tile.appId)
+                Accessible.name: tile.tooltipLabel
+                Accessible.onPressAction: tile.isWindow && tile.window ? Minimized.show(tile.window)
+                    : tile.pinned ? PinnedApps.launch(tile.appId) : Minimized.activate(tile.appId)
 
                 MouseArea {
                     id: tileMouse
@@ -591,6 +724,7 @@ PanelWindow {
                     onClicked: m => {
                         if (m.button === Qt.RightButton) dockWindow.menuTile(tile)
                         else if (m.button === Qt.MiddleButton && tile.entry) PinnedApps.start(tile.appId)
+                        else if (tile.isWindow && tile.window) Minimized.show(tile.window)
                         else if (tile.pinned) PinnedApps.launch(tile.appId)
                         else Minimized.activate(tile.appId)
                     }
@@ -603,10 +737,11 @@ PanelWindow {
                     acceptedButtons: Qt.LeftButton
                     cursorShape: Qt.ClosedHandCursor
                     onActiveChanged: {
-                        if (active) {
+                        if (active && tile.appId) {
                             PopupState.close()
+                            dockWindow.dragSlotKey = tile.slotKey
                             dockWindow.dragAppId = tile.appId
-                        } else if (dockWindow.dragAppId === tile.appId) {
+                        } else if (dockWindow.dragSlotKey === tile.slotKey && tile.appId !== "") {
                             dockStrip.finishDrag()
                         }
                     }
@@ -632,8 +767,8 @@ PanelWindow {
                 }
                 onContentXChanged: boundScroll()
                 onContentYChanged: boundScroll()
-                onContentWidthChanged: boundScroll()
-                onContentHeightChanged: boundScroll()
+                onContentWidthChanged: { boundScroll(); if (!dockWindow.vertical) Qt.callLater(dockWindow.scrollFocusedIntoView) }
+                onContentHeightChanged: { boundScroll(); if (dockWindow.vertical) Qt.callLater(dockWindow.scrollFocusedIntoView) }
                 onWidthChanged: boundScroll()
                 onHeightChanged: boundScroll()
                 WheelHandler {
@@ -674,7 +809,7 @@ PanelWindow {
 
                     Item {
                         id: pinnedContainer
-                        visible: dockWindow.pinnedList.length > 0
+                        visible: dockWindow.pinnedKeys.length > 0
                         width: visible ? pinnedRow.implicitWidth : 0
                         height: visible ? pinnedRow.implicitHeight : 0
 
@@ -682,11 +817,9 @@ PanelWindow {
                             id: pinnedRow
                             Repeater {
                                 id: pinnedRepeater
-                                model: dockWindow.pinnedList
+                                model: pinnedTiles
                                 DockAppTile {
-                                    required property string modelData
                                     required property int index
-                                    appId: modelData
                                     slotGroup: "pinned"
                                     slotIndex: index
                                     pinned: true
@@ -701,18 +834,16 @@ PanelWindow {
                             y: dockWindow.vertical ? start : Shared.DesktopStyle.px(4)
                             width: dockWindow.vertical ? dockWindow.baseIconSize - Shared.DesktopStyle.px(8) : Shared.DesktopStyle.px(3)
                             height: dockWindow.vertical ? Shared.DesktopStyle.px(3) : dockWindow.baseIconSize - Shared.DesktopStyle.px(8)
-                            radius: Shared.DesktopStyle.radiusPanel
+                            radius: Math.min(Shared.DesktopStyle.radiusPanel, capsule.radius)
                             color: Colors.accent
                         }
                     }
 
-                    DockDivider { visible: dockWindow.extraList.length > 0 }
+                    DockDivider { visible: dockWindow.extraKeys.length > 0 }
                     Repeater {
-                        model: dockWindow.extraList
+                        model: extraTiles
                         DockAppTile {
-                            required property string modelData
                             required property int index
-                            appId: modelData
                             slotGroup: "extra"
                             slotIndex: index
                             pinned: false
@@ -732,7 +863,7 @@ PanelWindow {
 
                             Rectangle {
                                 anchors.fill: parent
-                                radius: Math.round(width * 0.27)
+                                radius: Dock.dockTileRadius(width, capsule.radius, capsule.defaultCornerRadius)
                                 color: shelfHost.useThemeIcon
                                     ? Qt.rgba(Colors.foreground.r, Colors.foreground.g, Colors.foreground.b, shelfChip.dragActive ? 0.20 : shelfChip.hovered ? 0.11 : 0)
                                     : Qt.rgba(Colors.lightBackground.r, Colors.lightBackground.g, Colors.lightBackground.b, shelfChip.dragActive ? 0.92 : shelfChip.hovered ? 0.85 : 0.62)
@@ -808,41 +939,88 @@ PanelWindow {
                 }
             }
         }
+
+        component DockScrollButton: Rectangle {
+            id: scrollBtn
+            required property bool forward
+            readonly property bool canScroll: dockViewport.overflow && (forward
+                ? dockWindow.scrollOffset < (dockLine.length - dockStrip.length) - 1
+                : dockWindow.scrollOffset > 1)
+            visible: canScroll
+            width: Shared.DesktopStyle.px(22)
+            height: width
+            radius: width / 2
+            x: dockWindow.vertical
+                ? Math.round(capsule.x + (capsule.width - width) / 2)
+                : Math.round(forward ? capsule.x + capsule.width - width - Shared.DesktopStyle.px(3) : capsule.x + Shared.DesktopStyle.px(3))
+            y: dockWindow.vertical
+                ? Math.round(forward ? capsule.y + capsule.height - height - Shared.DesktopStyle.px(3) : capsule.y + Shared.DesktopStyle.px(3))
+                : Math.round(capsule.y + (capsule.height - height) / 2)
+            color: Qt.rgba(Colors.surfaceRaised.r, Colors.surfaceRaised.g, Colors.surfaceRaised.b, scrollMouse.pressed ? 0.96 : scrollMouse.containsMouse ? 0.92 : 0.84)
+            border.width: 1
+            border.color: scrollMouse.containsMouse ? Colors.accent : Colors.selection
+            UiIcon {
+                anchors.centerIn: parent
+                text: dockWindow.vertical ? (scrollBtn.forward ? "\u{F0140}" : "\u{F0143}") : (scrollBtn.forward ? "\u{F0142}" : "\u{F0141}")
+                size: Shared.DesktopStyle.px(13)
+                color: scrollMouse.containsMouse ? Colors.accent : Colors.foreground
+            }
+            Accessible.role: Accessible.Button
+            Accessible.name: forward ? "Scroll dock forward" : "Scroll dock back"
+            Accessible.onPressAction: dockWindow.scrollDockBy((forward ? 1 : -1) * Math.max(dockWindow.baseCellLength * 2, Math.round(dockStrip.length * 0.45)))
+            MouseArea {
+                id: scrollMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: dockWindow.scrollDockBy((scrollBtn.forward ? 1 : -1) * Math.max(dockWindow.baseCellLength * 2, Math.round(dockStrip.length * 0.45)))
+            }
+        }
+        DockScrollButton { forward: false }
+        DockScrollButton { forward: true }
     }
 
     property string popupApp: ""
+    property string popupAddress: ""
     property string popupName: ""
     property bool popupPinned: false
     property bool popupEntry: false
     property Item popupTile: null
     function targetTile(tile) {
         popupApp = tile.appId
-        popupName = tile.name
+        popupAddress = tile.isWindow ? (tile.address || "") : ""
+        popupName = tile.isWindow && tile.slot && tile.slot.agentName && tile.slot.agentKey !== "agent"
+            ? (tile.name + " · " + tile.slot.agentName) : tile.name
         popupPinned = tile.pinned
         popupEntry = !!tile.entry
         popupTile = tile
     }
     function hoverTile(tile) {
         if (windowsPopup.pinned) return
-        if (tile.minimized > 0) targetTile(tile)
+        if (!tile.isWindow && tile.minimized > 0) targetTile(tile)
         else if (windowsPopup.opened) windowsPopup.dismiss()
     }
     function menuTile(tile) {
-        if (windowsPopup.pinned && popupApp === tile.appId) windowsPopup.dismiss()
+        const same = popupApp === tile.appId && (typeof popupAddress === "string" ? popupAddress : "") === (tile.address || "")
+        if (windowsPopup.pinned && same) windowsPopup.dismiss()
         else { targetTile(tile); windowsPopup.reveal(true, windowMenuAnchor) }
     }
     function forgetTile(tile) {
-        if (popupTile === tile) { popupTile = null; windowsPopup.dismiss() }
+        if (tile.pinned && dragSlotKey && dragSlotKey === tile.slotKey) cancelDrag()
+        if (popupTile === tile) { popupTile = null; popupAddress = ""; windowsPopup.dismiss() }
     }
 
     BarPopup {
         id: windowsPopup
         readonly property var windows: dockWindow.popupApp ? Minimized.listOf(dockWindow.popupApp) : []
+        readonly property bool isWindowTarget: dockWindow.popupAddress !== ""
+        readonly property var targetWindow: isWindowTarget ? (windows.find(c => c.address === dockWindow.popupAddress) || null) : null
+        readonly property var displayedWindows: isWindowTarget ? (targetWindow ? [targetWindow] : []) : windows
         function run(action) { dismiss(); action() }
         anchorItem: windowMenuAnchor
         barWindow: dockWindow
         cardWidth: Shared.DesktopStyle.cardNarrow
-        triggerHovered: !!dockWindow.popupTile && dockWindow.popupTile.minimized > 0 && dockWindow.popupTile.hovered && dockWindow.dragAppId === ""
+        triggerHovered: !!dockWindow.popupTile && !dockWindow.popupTile.isWindow && dockWindow.popupTile.minimized > 0 && dockWindow.popupTile.hovered && dockWindow.dragAppId === ""
 
         UiLabel {
             Layout.fillWidth: true
@@ -852,13 +1030,13 @@ PanelWindow {
             elide: Text.ElideRight
         }
         UiLabel {
-            visible: !windowsPopup.windows.length
+            visible: !windowsPopup.displayedWindows.length
             Layout.fillWidth: true
             text: "No open windows"
             color: Colors.muted
         }
         Repeater {
-            model: windowsPopup.windows
+            model: windowsPopup.displayedWindows
             RowLayout {
                 id: windowRow
                 required property var modelData
@@ -883,13 +1061,33 @@ PanelWindow {
             columnSpacing: Shared.DesktopStyle.px(6)
             rowSpacing: Shared.DesktopStyle.px(6)
             UiButton {
+                visible: windowsPopup.isWindowTarget && !!windowsPopup.targetWindow && !Minimized.isMinimized(windowsPopup.targetWindow)
+                Layout.fillWidth: true
+                text: "Minimize"
+                onClicked: windowsPopup.run(() => Minimized.minimize(windowsPopup.targetWindow))
+            }
+            UiButton {
+                visible: windowsPopup.isWindowTarget && !!windowsPopup.targetWindow && Minimized.isMinimized(windowsPopup.targetWindow)
+                Layout.fillWidth: true
+                text: "Restore"
+                onClicked: windowsPopup.run(() => Minimized.show(windowsPopup.targetWindow))
+            }
+            UiButton {
+                visible: windowsPopup.isWindowTarget && !!windowsPopup.targetWindow
+                Layout.fillWidth: true
+                text: "Close"
+                danger: true
+                onClicked: windowsPopup.run(() => Minimized.close(windowsPopup.targetWindow))
+            }
+            UiButton {
                 visible: dockWindow.popupEntry
                 Layout.fillWidth: true
                 text: "New window"
                 onClicked: windowsPopup.run(() => PinnedApps.start(dockWindow.popupApp))
             }
             UiButton {
-                visible: windowsPopup.windows.some(c => !Minimized.isMinimized(c))
+                visible: (!windowsPopup.isWindowTarget || windowsPopup.windows.length > 1)
+                    && windowsPopup.windows.some(c => !Minimized.isMinimized(c))
                 Layout.fillWidth: true
                 text: "Minimize all"
                 onClicked: windowsPopup.run(() => Minimized.minimizeApp(dockWindow.popupApp))
@@ -901,7 +1099,7 @@ PanelWindow {
                 onClicked: windowsPopup.run(() => PinnedApps.toggle(dockWindow.popupApp))
             }
             UiButton {
-                visible: windowsPopup.windows.length > 0
+                visible: windowsPopup.isWindowTarget ? windowsPopup.windows.length > 1 : windowsPopup.windows.length > 0
                 Layout.fillWidth: true
                 text: "Close all"
                 danger: true

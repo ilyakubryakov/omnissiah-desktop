@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import "../shared" as Shared
+import "WidgetLogic.js" as Widgets
 
 ColumnLayout {
     id: root
@@ -69,6 +70,16 @@ ColumnLayout {
                 onCommitted: v => ShellLayout.change(["dock-opacity", String(Math.round(v))])
             }
         }
+        SettingsRow {
+            title: "Dock corner radius"
+            SettingSlider {
+                Layout.preferredWidth: root.sliderWidth
+                from: 0; to: 24; stepSize: 2
+                value: ShellLayout.dockRadius
+                format: v => Math.round(v) + " px"
+                onCommitted: v => ShellLayout.change(["dock-radius", String(Math.round(v))])
+            }
+        }
     }
 
     SettingsGroup {
@@ -76,6 +87,15 @@ ColumnLayout {
         title: "Dock items"
         footer: "Pinned applications stay shared with Classic. Drag icons in the dock to reorder, or right-click any icon for windows and pin options."
 
+        SettingsRow {
+            title: "Window grouping"
+            subtitle: "Group icons by app, split terminals and agents, or show every open window separately"
+            Segmented {
+                model: [{id: "grouped", title: "By app"}, {id: "terminals", title: "Split terminals"}, {id: "window", title: "Per window"}]
+                current: ShellLayout.dockGrouping
+                onChosen: id => ShellLayout.change(["dock-grouping", id])
+            }
+        }
         SettingsRow {
             title: "Running unpinned apps"
             subtitle: "Minimized windows always appear so nothing is lost"
@@ -130,7 +150,17 @@ ColumnLayout {
             }
         }
         SettingsRow {
-            title: "Background"
+            title: "Top bar corner radius"
+            SettingSlider {
+                Layout.preferredWidth: root.sliderWidth
+                from: 0; to: 24; stepSize: 2
+                value: ShellLayout.dockBarRadius
+                format: v => Math.round(v) + " px"
+                onCommitted: v => ShellLayout.change(["dock-bar-radius", String(Math.round(v))])
+            }
+        }
+        SettingsRow {
+            title: "Top bar background"
             SettingCombo {
                 Layout.preferredWidth: Shared.DesktopStyle.px(220)
                 model: ["Theme background", "Soft accent tint", "Wallpaper tint"]
@@ -139,7 +169,7 @@ ColumnLayout {
             }
         }
         SettingsRow {
-            title: "Filled workspace"
+            title: "Top bar on filled workspaces"
             subtitle: "Expands the floating bar to edge-to-edge on maximized or filled workspaces"
             Segmented {
                 model: [{id: "on", title: "Adapt bar"}, {id: "off", title: "Keep my style"}]
@@ -148,11 +178,22 @@ ColumnLayout {
             }
         }
         SettingsRow {
-            title: "System telemetry"
-            subtitle: "Quiet shows one chip per group and unfolds it under the pointer; Auto picks Quiet or Compact by screen width"
+            title: "Clock position"
+            subtitle: "Right keeps the clock at the end of the bar and frees space for widgets"
             Segmented {
-                model: [{id: "auto", title: "Auto"}, {id: "quiet", title: "Quiet"}, {id: "full", title: "Full"}, {id: "compact", title: "Compact"}]
-                current: ShellLayout.dockTelemetry
+                model: [{id: "center", title: "Center"}, {id: "right", title: "Right"}]
+                current: ShellLayout.dockBarClock
+                onChosen: id => ShellLayout.change(["dock-bar-clock", id])
+            }
+        }
+        SettingsRow {
+            title: "System telemetry"
+            subtitle: Widgets.hasOverrides(ShellPrefs.widgetLayouts.omarchy)
+                ? "Custom widgets are active. Reset the Panel widgets tab to restore this preset."
+                : "Auto fits individual widgets beside the clock. Quiet and Full use richer groups when space permits."
+            Segmented {
+                model: [{id: "auto", title: "Auto"}, {id: "quiet", title: "Quiet"}, {id: "full", title: "Full"}]
+                current: ShellLayout.dockTelemetry === "hub" ? "auto" : ShellLayout.dockTelemetry
                 onChosen: id => ShellLayout.change(["dock-telemetry", id])
             }
         }

@@ -263,32 +263,47 @@ for (const y of [largeBar.gap, largeBar.gap / 2, 0]) {
     assert.equal(y + height, largeBar.clearance, 'adaptive animation never opens a gap below the frame');
 }
 
-const leftBudget = barSrc.match(/readonly property real maxLeftWidth: (.+)/)[1];
+const leftBudget = barSrc.match(/readonly property real maxLeftWidth: ([^\n]+(?:\n {16}[^\n]+)*)/)[1];
 const wsWidth = barSrc.match(/id: wsHost[\s\S]*?implicitWidth: (.+)/)[1];
-const workspaceStripWidth = centerX => {
-    const env = { Shared: { DesktopStyle: { px: n => n } }, centerZone: { x: centerX }, contentWidth: 350 };
+const workspaceStripWidth = (centerX, hasCenterContent = true) => {
+    const env = {
+        Shared: { DesktopStyle: { px: n => n } },
+        topBar: { hasCenterContent },
+        centerZone: { x: centerX, width: 140 },
+        barFrame: { width: 1000 },
+        rightZone: { maxRightWidth: 680 },
+        contentWidth: 350,
+    };
     env.leftZone = { maxLeftWidth: vm.runInNewContext(leftBudget, env), width: 120 };
     return vm.runInNewContext(wsWidth, env);
 };
 assert.equal(workspaceStripWidth(840), 350, 'all workspaces fit when the center leaves enough room');
 assert.equal(workspaceStripWidth(260), 144, 'workspace strip scrolls in the compact layout');
+assert.equal(workspaceStripWidth(0, false), 180, 'without a centered item the right zone reserves its width');
 
-const telemetry = barSrc.split('id: telemetryPopup')[1].split('IdleBriefing')[0];
-assert.match(telemetry, /Flickable \{[\s\S]+clip: true[\s\S]+ScrollBar\.vertical/);
-assert.doesNotMatch(telemetry, /WeatherCard/);
-assert.match(barSrc.split('id: compactWeatherPopup')[1], /WeatherCard/);
-const scrollHeight = telemetry.match(/implicitHeight: ([\s\S]*?)\n\s+clip:/)[1];
-const telemetryHeight = contentHeight => vm.runInNewContext(scrollHeight, {
-    contentHeight, Shared: { DesktopStyle: { px } }, topBar: { screen: { height: 800 }, popupClearance: largeBar.clearance },
+assert.match(barSrc, /WidgetStrip \{\s+id: strip\s+bar: topBar\s+style: "omarchy"/);
+const budgetExpr = barSrc.match(/id: strip[\s\S]*?budget: (.+)/)[1];
+const stripBudget = (fits, usable) => vm.runInNewContext(budgetExpr, {
+    rightZone: { fits, usable, gutter: 8 }, telemetryRow: { implicitWidth: 400 },
 });
-assert.equal(telemetryHeight(320), 320);
-assert.ok(largeBar.clearance + px(6) + telemetryHeight(1400) + px(36) <= 800);
-assert.ok(telemetryHeight(1400) < 1400, 'long content can be scrolled');
+assert.equal(stripBudget(true, 980), 572, 'inline metrics reserve room for their width and gutter');
+assert.equal(stripBudget(false, 370), 370, 'fallback widgets recover the full width');
+assert.equal(stripBudget(true, 40), 0, 'transient layout changes never produce a negative budget');
+const stripSource = source('WidgetStrip.qml');
+const drawerList = stripSource.split('id: list')[1].split('id: choices')[0];
+assert.match(drawerList, /clip: true\s+ScrollBar\.vertical: ScrollBar/);
+const listHeight = drawerList.match(/implicitHeight: ([\s\S]+?)\s+contentWidth:/)[1];
+const drawerHeight = contentHeight => vm.runInNewContext(listHeight, {
+    contentHeight, Shared: { DesktopStyle: { px, controlHeight: px(32) } },
+    drawer: { viewTop: largeBar.clearance, viewBottom: 800 },
+});
+assert.equal(drawerHeight(210), 210);
+assert.ok(drawerHeight(1400) + largeBar.clearance + px(116) <= 800, 'the overflow list can scroll on a compact display');
 
 const binding = (name, property, fixture) => vm.runInNewContext(
     source(name).match(new RegExp(`^    readonly property \\w+ ${property}: ([^\\n]+(?:\\n {8}[^\\n]+)*)`, 'm'))[1], fixture);
 for (const [value, expected] of [[undefined, 'bottom'], ['side', 'bottom'], ['left', 'left'], ['right', 'right']]) {
-    assert.equal(binding('ShellLayout.qml', 'dockPosition', { state: { dockPosition: value } }), expected);
+    assert.equal(binding('ShellLayout.qml', 'dockPosition', { isLagoon: false, state: { dockPosition: value } }), expected);
 }
 const catalog = vm.createContext({});
 vm.runInContext(source('SettingsCatalog.js').replace(/^\.pragma library\s*/m, ''), catalog);
@@ -347,12 +362,23 @@ assert.doesNotMatch(source('OmarchyTopBar.qml'), /PanelBriefing\.toggleView/);
     assert.equal(firstChip(metrics, 'resourceCluster'), 'loadSeg');
     assert.equal(firstChip(source('WeatherChips.qml'), 'nowCluster'), 'weatherSeg');
     assert.match(metrics, /visible: resourceCluster\.expanded \|\| bar\.cpuHot/);
-    assert.match(source('BarSystem.qml'), /visible: root\.showUpdates && \(!root\.quiet \|\| root\.expanded \|\| attention\)/);
+    assert.match(source('BarUpdates.qml'), /tint: updates\.effectiveLevel === "due" \? Colors\.statusUrgent : "transparent"/);
+    const updatesChip = source('BarUpdates.qml');
+    assert.match(updatesChip, /readonly property var updates: Shared\.UpdatesData/);
+    assert.match(updatesChip, /badge: warning \? Colors\.statusWarning/);
+    const warning = updatesChip.match(/readonly property bool warning: (.+)/)[1];
+    const warned = (level, unreachable = []) => vm.runInNewContext(warning, { level, updates: { unreachable } });
+    assert.equal(warned("error"), true);
+    assert.equal(warned("unverified"), true);
+    assert.equal(warned("current", ["offline"]), true);
+    assert.equal(warned("current"), false);
+    const pinned = source('HubPinnedChips.qml');
+    assert.match(pinned, /active: root\.selected\("care"\)[\s\S]*?sourceComponent: BarSystem/);
+    assert.match(pinned, /active: root\.selected\("updates"\)[\s\S]*?sourceComponent: BarUpdates/);
     const bar = source('OmarchyTopBar.qml');
     const quiet = bar.split('active: topBar.telemetry === "quiet"')[1].split('active: topBar.telemetry === "full"')[0];
-    assert.match(quiet, /BarSystem \{ barWindow: topBar; quiet: true; expanded: careCluster\.expanded \}/);
     assert.match(quiet, /BarMetrics \{[^}]*quiet: true/);
-    assert.match(bar, /active: topBar\.telemetry !== "quiet"[\s\S]{0,160}sourceComponent: BarSystem/);
+    assert.match(bar, /WidgetStrip \{[\s\S]*?preset: topBar\.telemetry/);
 }
 
 const button = { ShellLayout: { isDock: true, buttonColor: () => 'classic-tone' }, accentable: true, accentGroup: 'status', tint: 'palette-tint' };
@@ -361,4 +387,175 @@ button.ShellLayout.isDock = false;
 assert.equal(binding('Seg.qml', 'buttonTint', button), 'classic-tone');
 assert.match(source('BarApplet.qml'), /id: trayIcon[\s\S]*?implicitHeight: root\.slotHeight/);
 
+// Configurable dock grouping (grouped default, terminals-only split, per-window split),
+// multi-agent disambiguation, pin semantics, badge deduplication, reorder spans, overflow & menus.
+assert.equal(ctx.normalizeGrouping(undefined), 'grouped');
+assert.equal(ctx.normalizeGrouping('invalid'), 'grouped');
+assert.equal(ctx.normalizeGrouping('terminals'), 'terminals');
+assert.equal(ctx.normalizeGrouping('window'), 'window');
+
+const splitApps = {
+    'google-chrome': { name: 'Google Chrome', startupClass: 'google-chrome' },
+    'kitty': { name: 'Kitty', startupClass: 'kitty' },
+    'org.kde.kate': { name: 'Kate', startupClass: 'org.kde.kate' },
+    'slack': { name: 'Slack', startupClass: 'Slack' },
+    'cli-tool': { name: 'CLI Tool', startupClass: 'cli-tool', runInTerminal: true },
+};
+assert.equal(ctx.isTerminalApp('kitty', null, splitApps), true);
+assert.equal(ctx.isTerminalApp('class:oninix-spirit', { class: 'oninix-spirit' }, splitApps), true);
+assert.equal(ctx.isTerminalApp('cli-tool', null, splitApps), true);
+assert.equal(ctx.isTerminalApp('google-chrome', null, splitApps), false);
+
+const splitClients = [
+    { address: '0x10', class: 'google-chrome', title: 'Docs - Google Chrome', mapped: true, workspace: { id: 1, name: '1' }, focusHistoryID: 3 },
+    { address: '0x11', class: 'google-chrome', title: 'Mail - Google Chrome', mapped: true, workspace: { id: 1, name: '1' }, focusHistoryID: 0 },
+    { address: '0x20', class: 'kitty', title: 'zsh', mapped: true, workspace: { id: 1, name: '1' }, focusHistoryID: 4 },
+    { address: '0x21', class: 'kitty', title: 'agent: claude · workspace', mapped: true, workspace: { id: 2, name: '2' }, focusHistoryID: 1 },
+    { address: '0x22', class: 'kitty', title: 'agent: codex · build', mapped: true, workspace: { id: -99, name: 'special:minimized' }, focusHistoryID: 6 },
+    { address: '0x30', class: 'oninix-spirit', title: 'agent: claude · review', mapped: true, workspace: { id: 2, name: '2' }, focusHistoryID: 2 },
+    { address: '0x31', class: 'oninix-spirit', title: 'agent: agy · audit', mapped: true, workspace: { id: 2, name: '2' }, focusHistoryID: 5 },
+    { address: '0x32', class: 'oninix-spirit', title: 'Machine spirit · Doctor', mapped: true, workspace: { id: 3, name: '3' }, focusHistoryID: 7 },
+    { address: '0x40', class: 'org.kde.kate', title: 'notes.md - Kate', mapped: true, workspace: { id: 1, name: '1' }, focusHistoryID: 8 },
+    { address: '0x41', class: 'org.kde.kate', title: 'todo.md - Kate', mapped: true, workspace: { id: -99, name: 'special:minimized' }, focusHistoryID: 9 },
+];
+
+const ord1 = ctx.updateWindowOrder({}, 0, splitClients);
+const refocusedSplit = splitClients.map(c => Object.assign({}, c, { focusHistoryID: c.address === '0x22' ? 0 : c.focusHistoryID + 10 })).reverse();
+const ord2 = ctx.updateWindowOrder(ord1.order, ord1.sequence, refocusedSplit);
+assert.deepEqual({ ...ord2.order }, { ...ord1.order }, 'refocusing does not change stable window order');
+const ord3 = ctx.updateWindowOrder(ord2.order, ord2.sequence, splitClients.concat([
+    { address: '0x05', class: 'kitty', title: 'htop', mapped: true, workspace: { id: 1, name: '1' }, focusHistoryID: 0 },
+]));
+assert.ok(ord3.order['0x05'] > ord2.sequence, 'newly opened window appends after existing windows');
+
+const grouped = ctx.dockSlots(splitClients, ['google-chrome', 'kitty', 'slack'], splitApps, { '0x41': 1 }, true, 'grouped', ord1.order);
+assert.deepEqual(Array.from(grouped.pinned, s => s.key), ['pin:google-chrome', 'pin:kitty', 'pin:slack']);
+assert.deepEqual(Array.from(grouped.extra, s => s.key), ['app:class:oninix-spirit', 'app:org.kde.kate']);
+assert.ok(grouped.pinned.every(s => s.kind === 'app' && s.tag === '' && s.showBadge));
+
+const terms = ctx.dockSlots(splitClients, ['google-chrome', 'kitty', 'slack'], splitApps, { '0x41': 1 }, true, 'terminals', ord1.order);
+assert.deepEqual(Array.from(terms.pinned, s => s.key), ['pin:google-chrome', 'win:0x20', 'win:0x21', 'win:0x22', 'pin:slack']);
+assert.deepEqual(Array.from(terms.pinned, s => s.tag), ['', '', 'CL1', 'CX', '']);
+assert.equal(terms.pinned[1].showBadge, true);
+assert.equal(terms.pinned[2].showBadge, false);
+assert.equal(terms.pinned[3].minimized, true);
+assert.deepEqual(Array.from(terms.extra, s => s.key), ['win:0x30', 'win:0x31', 'win:0x32', 'app:org.kde.kate']);
+assert.deepEqual(Array.from(terms.extra, s => s.tag), ['CL2', 'AG', 'MS', '']);
+assert.equal(terms.extra[0].agentGlyph, '\u{EC82}');
+assert.equal(terms.extra[1].agentGlyph, '\u{F0674}');
+assert.equal(terms.extra[2].agentGlyph, '');
+
+const perWin = ctx.dockSlots(splitClients, ['google-chrome', 'kitty', 'slack'], splitApps, { '0x41': 1 }, true, 'window', ord1.order);
+assert.deepEqual(Array.from(perWin.pinned, s => s.key), ['win:0x10', 'win:0x11', 'win:0x20', 'win:0x21', 'win:0x22', 'pin:slack']);
+assert.deepEqual(Array.from(perWin.pinned, s => s.tag), ['1', '2', '', 'CL1', 'CX', '']);
+assert.deepEqual(Array.from(perWin.extra, s => s.key), ['win:0x30', 'win:0x31', 'win:0x32', 'win:0x40', 'win:0x41']);
+assert.deepEqual(Array.from(perWin.extra, s => s.tag), ['CL2', 'AG', 'MS', '1', '2']);
+
+const hiddenRun = ctx.dockSlots(splitClients, ['google-chrome', 'kitty', 'slack'], splitApps, { '0x41': 1 }, false, 'window', ord1.order);
+assert.deepEqual(Array.from(hiddenRun.pinned, s => s.key), ['win:0x10', 'win:0x11', 'win:0x20', 'win:0x21', 'win:0x22', 'pin:slack']);
+assert.deepEqual(Array.from(hiddenRun.extra, s => s.key), ['win:0x41']);
+assert.equal(hiddenRun.extra[0].tag, '');
+
+assert.equal(ctx.windowLabel('Agent Terminal', 'agent: claude · workspace', { key: 'claude', name: 'Claude' }, false), 'Claude · workspace');
+assert.equal(ctx.windowLabel('Agent Terminal', 'Machine spirit · Doctor', { key: 'spirit', name: 'Machine Spirit' }, false), 'Machine Spirit · Doctor');
+assert.equal(ctx.windowLabel('Kitty', 'nvim DockLogic.js - Kitty', null, true), 'Kitty · nvim DockLogic.js · minimized');
+
+const mergedSpans = ctx.groupPinnedSlots([
+    { target: 'google-chrome', start: 0, length: 52 },
+    { target: 'kitty', start: 54, length: 52 },
+    { target: 'kitty', start: 108, length: 52 },
+    { target: 'slack', start: 162, length: 52 },
+]);
+assert.equal(mergedSpans.length, 3);
+assert.deepEqual({ ...mergedSpans[1] }, { target: 'kitty', start: 54, length: 106 });
+assert.deepEqual({ ...ctx.pinnedDropSlot(80, mergedSpans) }, { target: 'kitty', after: false, main: 54 });
+assert.deepEqual({ ...ctx.pinnedDropSlot(130, mergedSpans) }, { target: 'slack', after: false, main: 162 });
+assert.deepEqual({ ...ctx.pinnedDropSlot(200, mergedSpans) }, { target: 'slack', after: true, main: 214 });
+
+assert.equal(ctx.scrollIntoView(100, 120, 52, 400, 1000), 100);
+assert.equal(ctx.scrollIntoView(100, 600, 52, 400, 1000), 252);
+assert.equal(ctx.scrollIntoView(300, 80, 52, 400, 1000), 80);
+
+const winActions = [];
+const winDockFixture = {
+    popupApp: '',
+    popupAddress: '',
+    targetTile: tile => {
+        winActions.push(['target', tile.appId, tile.address || '']);
+        winDockFixture.popupApp = tile.appId;
+        winDockFixture.popupAddress = tile.isWindow ? (tile.address || '') : '';
+    },
+    windowMenuAnchor: {},
+    windowsPopup: {
+        pinned: false, opened: true,
+        dismiss: () => { winActions.push(['dismiss']); winDockFixture.windowsPopup.opened = false; winDockFixture.windowsPopup.pinned = false; },
+        reveal: (pin, anchor) => { winActions.push(['reveal', pin, anchor]); winDockFixture.windowsPopup.opened = true; winDockFixture.windowsPopup.pinned = pin; },
+    },
+};
+for (const name of ['hoverTile', 'menuTile']) {
+    vm.runInNewContext(dockSrc.match(new RegExp(`^    function ${name}\\(tile\\) \\{[\\s\\S]*?^    \\}`, 'm'))[0], winDockFixture);
+}
+winDockFixture.hoverTile({ appId: 'kitty', isWindow: true, address: '0x22', minimized: 1 });
+assert.deepEqual(winActions, [['dismiss']]);
+winDockFixture.menuTile({ appId: 'kitty', isWindow: true, address: '0x21', minimized: 0 });
+winDockFixture.menuTile({ appId: 'kitty', isWindow: true, address: '0x22', minimized: 1 });
+winDockFixture.menuTile({ appId: 'kitty', isWindow: true, address: '0x22', minimized: 1 });
+assert.deepEqual(winActions.slice(1), [
+    ['target', 'kitty', '0x21'], ['reveal', true, winDockFixture.windowMenuAnchor],
+    ['target', 'kitty', '0x22'], ['reveal', true, winDockFixture.windowMenuAnchor],
+    ['dismiss'],
+]);
+
+for (const [isLagoon, stateVal, lagoonVal, expected] of [
+    [false, undefined, 'window', 'grouped'],
+    [false, 'terminals', 'grouped', 'terminals'],
+    [false, 'window', 'grouped', 'window'],
+    [false, 'bogus', 'grouped', 'grouped'],
+    [true, 'grouped', 'terminals', 'terminals'],
+    [true, 'grouped', 'window', 'window'],
+]) {
+    assert.equal(binding('ShellLayout.qml', 'dockGrouping', {
+        isLagoon, state: { dockGrouping: stateVal }, lagoon: { dockGrouping: lagoonVal },
+    }), expected);
+}
+assert.match(source('DockSettings.qml'), /title: "Window grouping"[\s\S]*?ShellLayout\.change\(\["dock-grouping", id\]\)/);
+assert.equal(catalog.matches('window grouping', 'panels')[0].target, 'Window grouping');
+assert.match(source('AppearancePanel.qml'), /"Window grouping": \["panelTab", "layout"\]/);
+assert.match(dockSrc, /else if \(tile\.isWindow && tile\.window\) Minimized\.show\(tile\.window\)/);
+assert.match(dockSrc, /if \(isWindow\) return a\.address === address/);
+assert.match(dockSrc, /Minimized\.urgent\[address\]/);
+assert.match(dockSrc, /DockScrollButton \{ forward: false \}/);
+
 console.log('Dock regressions passed');
+
+assert.equal(ctx.dockCapsuleRadius(null, 18, 51), 18, 'unset dock radius follows UI metrics radiusPanelSurface');
+assert.equal(ctx.dockCapsuleRadius(undefined, 22, 51), 22);
+assert.equal(ctx.dockCapsuleRadius(22, 22, 51), ctx.dockCapsuleRadius(null, 22, 51), 'committing default 22 never jumps');
+assert.equal(ctx.dockCapsuleRadius(6, 22, 51), 6);
+assert.equal(ctx.dockCapsuleRadius(24, 22, 40), 20, 'clamps to half capsule depth');
+assert.equal(ctx.dockCapsuleRadius(0, 22, 51), 0, 'zero yields square dock');
+assert.equal(ctx.dockCapsuleRadius(12, 0, 51), 0, 'Panel corners = Square overrides dock radius');
+assert.equal(ctx.dockCapsuleRadius(12, 22, 0), 0);
+assert.equal(ctx.dockTileRadius(36, 22, 22), 10, 'default dock keeps 0.27 tile proportion');
+assert.equal(ctx.dockTileRadius(46, 22, 22), 12);
+assert.equal(ctx.dockTileRadius(64, 22, 22), 17, 'large dock icons preserve full 0.27 proportion');
+assert.equal(ctx.dockTileRadius(93, 22, 22), 25, 'magnified dock icons are not clipped at default radius');
+assert.equal(ctx.dockTileRadius(64, 24, 22), 17, 'above-default radius does not exceed 0.27');
+assert.equal(ctx.dockTileRadius(36, 6, 22), 3, 'smaller dock radius tightens inner icon tiles');
+assert.equal(ctx.dockTileRadius(36, 4, 22), 2);
+assert.equal(ctx.dockTileRadius(36, 0, 22), 0, 'explicit dockRadius=0 under Soft squares inner icon tiles');
+assert.equal(ctx.dockTileRadius(36, 0, 0), 10, 'Panel corners = Square preserves app icon tile shapes');
+assert.equal(ctx.dockTileRadius(0, 10, 22), 0);
+assert.equal(ctx.topBarRadius(null, 30, n => n), 14, 'unset top bar matches previous 14 px default');
+assert.equal(ctx.topBarRadius(14, 30, n => n), ctx.topBarRadius(null, 30, n => n), 'committing default 14 never jumps');
+assert.equal(ctx.topBarRadius(24, 30, n => n), 15, 'top bar clamps to half bar height');
+assert.equal(ctx.topBarRadius(6, 30, n => n), 6);
+assert.equal(ctx.topBarRadius(0, 30, n => n), 0);
+assert.equal(ctx.topBarItemRadius(null, 16, 36), 16, 'unset top bar preserves custom UI metrics tokens > 10');
+assert.equal(ctx.topBarItemRadius(14, 16, 36), 16, 'committing default 14 preserves custom UI metrics tokens without jumping');
+assert.equal(ctx.topBarItemRadius(14, 10, 22), 10, 'default top bar keeps workspace pill radius');
+assert.equal(ctx.topBarItemRadius(6, 10, 22), 4, 'tighter top bar softens workspace pills');
+assert.equal(ctx.topBarItemRadius(4, 6, 22), 2, 'tighter top bar softens Seg chips too');
+assert.equal(ctx.topBarItemRadius(0, 10, 22), 0, 'square top bar squares workspace pills');
+assert.equal(ctx.topBarItemRadius(10, 0, 22), 0, 'Panel corners = Square zeroes top bar items');
+assert.equal(ctx.topBarItemRadius(10, 10, -4), 0, 'negative unlaid-out height never returns negative radius');
