@@ -177,6 +177,50 @@ class NoctaliaScriptTests(unittest.TestCase):
                 cli.action('capture-set', ['backdrop', 'sometimes'])
             self.assertEqual(settings.capture_settings()['backdrop'], 'yes')
 
+    def test_sleep_summary_excludes_invalid_and_charging_samples(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = battery.sp.Paths(state=tmp, runtime=tmp, sysfs=Path(tmp) / 'sys/class/power_supply')
+            paths.sleep_log.parent.mkdir(parents=True)
+            rows = [
+                dict(start=5, hours=1, used_wh=0.4, ac=False),
+                dict(start=6, hours=2, used_wh=2, used_pct=4, ac=False),
+                dict(start=7, hours=1, used_wh=-2, used_pct=-3, ac=False),
+                dict(start=8, hours=1, used_wh='?', ac=False),
+                dict(start=9, hours=float('nan'), used_wh=1, ac=False),
+                dict(start=10, hours=True, used_wh=1, ac=False),
+                dict(start=11, hours=1, used_wh=1, ac=True),
+                dict(start=12, hours=1, used_wh=1, wh_per_h=1),
+                dict(start=13, hours=1, used_wh=10**400, ac=False),
+                dict(hours=1, used_wh=1, ac=False),
+            ]
+            raw = b'\xff\n' + b''.join(json.dumps(r).encode() + b'\n' for r in rows)
+            paths.sleep_log.write_bytes(raw)
+            report = battery.sp.sleep_report(paths)
+            self.assertEqual(report['summary'], dict(hours=3, sleeps=2, wh_per_h=0.8, pct_per_h=2.0))
+            self.assertEqual([r['start'] for r in report['records']], [5, 6, 7, 11, 12])
+            self.assertIsNone(battery.sp.standby_hours(report['records'][-1], {'energy_wh': 50}))
+            self.assertEqual(paths.sleep_log.read_bytes(), raw)
+            json.dumps(report, allow_nan=False)
+
+    def test_matching_policy_releases_manual_override_without_an_extra_write(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = battery.sp.Paths(state=tmp, runtime=tmp)
+            act = Mock()
+            act.get_profile.return_value = 'balanced'
+            act.get_brightness.return_value = None
+            act.get_blur.return_value = False
+            policy = battery.sp.Policy(paths, act)
+            policy.user_prefs = {'battery_profile_pref': 'balanced'}
+            policy.reconcile(True, 'normal', 'plug', 55)
+            act.get_profile.return_value = 'power-saver'
+            self.assertTrue(policy.profile_changed('normal')['manual_profile'])
+            policy.user_prefs = {'battery_profile_pref': 'power-saver'}
+            policy.reconcile(True, 'normal', 'policy', 54)
+            self.assertFalse(policy.reconcile(True, 'normal', 'level', 53)['manual_profile'])
+            act.set_profile.assert_not_called()
+            policy.reconcile(True, 'call', 'mode', 53)
+            act.set_profile.assert_called_once_with('balanced')
+
     def test_battery_ignores_invalid_login1_sleep_signals(self):
         daemon = Mock(paths=None)
         for line in (
@@ -328,6 +372,21 @@ GENERAL.STATE:100 (connected)
         result = meetings.clean_segments(rows)
         self.assertEqual([row['text'] for row in result], ['First second', 'Yes', 'Next'])
         self.assertEqual(result[0]['end'], 2)
+
+    def test_legacy_hub_pins_follow_their_own_preset_once(self):
+        omarchy = {'order': ['care', 'weather'], 'modes': {'care': 'hidden', 'weather': 'compact'}}
+        classic = {'order': ['weather'], 'modes': {'weather': 'hidden'}}
+        prefs = shell.normalize_preferences({'widgetLayouts': {'omarchy': omarchy, 'classic': classic}})
+        self.assertIn('weather', prefs['hubPins'])
+        self.assertNotIn('care', prefs['hubPins'])
+        self.assertNotIn('updates', prefs['hubPins'])
+        self.assertFalse(prefs['hubFollowAi'])
+        prefs['hubPins'].remove('weather')
+        restored = shell.normalize_preferences(prefs)
+        self.assertEqual(restored['hubPins'], prefs['hubPins'])
+        self.assertEqual(restored['widgetLayouts']['classic']['modes'], classic['modes'])
+        self.assertEqual(restored['widgetLayouts']['omarchy']['modes'], omarchy['modes'])
+        self.assertTrue(shell.normalize_preferences({'widgetLayouts': {'classic': classic}})['hubFollowAi'])
 
     def test_scroll_overshoot_and_unknown_pages(self):
         temp = self.enterContext(tempfile.TemporaryDirectory())

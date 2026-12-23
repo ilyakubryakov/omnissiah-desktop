@@ -13,10 +13,11 @@ Item {
     readonly property bool attention: minimized > 0 && Minimized.isUrgent(appId)
     readonly property string name: entry ? entry.name : byClass ? appId.slice(6) : appId
     readonly property bool hovered: mouse.containsMouse
-    readonly property color tone: ShellLayout.buttonColor(host.group)
+    readonly property color tone: ShellLayout.buttonColor(host?.group)
     implicitWidth: Math.max(Shared.DesktopStyle.px(30), PanelStyle.barHeight + Shared.DesktopStyle.px(2))
     implicitHeight: PanelStyle.barHeight
-    Component.onDestruction: host.forget(button)
+    // A layout change can destroy the panel before its delegates.
+    Component.onDestruction: if (typeof host?.forget === "function") host.forget(button)
 
     Rectangle {
         anchors.fill: parent; anchors.margins: Shared.DesktopStyle.px(3); radius: Shared.DesktopStyle.radiusPanel
@@ -30,7 +31,7 @@ Item {
         appId: button.entry ? button.appId : ""
         glyph: Hypr.icon(appClass)
         iconSize: Math.round(Math.max(Shared.DesktopStyle.iconSmall, Colors.fontSize + Shared.DesktopStyle.gapHair) / foundScale)
-        glyphColor: IconTint.panelColor(host.group, button.tone)
+        glyphColor: IconTint.panelColor(host?.group, button.tone)
     }
     readonly property string badge: Minimized.badge(appId)
     Rectangle {
@@ -67,7 +68,7 @@ Item {
         }
     }
     BarToolTip {
-        target: button; shown: mouse.containsMouse && !host.dragging && button.minimized === 0
+        target: button; shown: mouse.containsMouse && !!host && !host.dragging && button.minimized === 0
         text: button.name + (button.pinned ? " · drag to move" : "") + " · right-click for windows and options"
     }
     MouseArea {

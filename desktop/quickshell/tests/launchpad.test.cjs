@@ -138,7 +138,7 @@ assert.match(launchpadIcon, /automaticOnly: true/);
 assert.match(launchpadIcon, /visible: !symbol\.item \|\| !symbol\.item\.drawn/);
 assert.match(launchpadIcon, /tinted: IconTint\.launchpad/);
 assert.equal(fs.readFileSync(__dirname + '/../bar/StationDock.qml', 'utf8').match(/tinted: IconTint\.dock/g).length, 3);
-assert.match(fs.readFileSync(__dirname + '/../bar/AppButton.qml', 'utf8'), /glyphColor: IconTint\.panelColor\(host\.group, button\.tone\)/);
+assert.match(fs.readFileSync(__dirname + '/../bar/AppButton.qml', 'utf8'), /glyphColor: IconTint\.panelColor\(host\?\.group, button\.tone\)/);
 assert.match(singleton, /Logic\.readable\(\[flat, fallback, Colors\.foreground\], ShellLayout\.groupSurface\(group\)\)/);
 const layout = fs.readFileSync(__dirname + '/../bar/ShellLayout.qml', 'utf8');
 assert.match(layout, /return blend\(panelSurface, toneColor\(name\), name === "none" \? 0 : groupStrength\)/);

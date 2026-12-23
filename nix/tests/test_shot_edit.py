@@ -264,6 +264,34 @@ class ShotEditTest(unittest.TestCase):
             self.assertEqual(out1.read_bytes(), b'PNGDATA')
             self.assertEqual(out2.read_bytes(), b'PNGDATA')
 
+    def test_delayed_capture_and_stale_stop_leave_new_recording_running(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_stub(root, 'systemctl', """
+case "$2" in
+  is-active) exit 0 ;;
+  show) echo "$CURRENT_ID" ;;
+  stop) echo stop >> "$HOME/events" ;;
+  *) exit 2 ;;
+esac
+""")
+            self._make_stub(root, 'omasnap', 'echo "snap $*" >> "$HOME/events"')
+            self._make_stub(root, 'slurp', 'echo picker >> "$HOME/events"; exit 1')
+            env = dict(HOME=tmp, PATH=f"{root}:{os.environ['PATH']}", CURRENT_ID='a' * 32)
+            recorder = SHOT_SCRIPT.with_name('screenrecord.sh')
+            for mode in ('region', 'screen', 'video'):
+                subprocess.run(['sh', SHOT_SCRIPT, '--start-only', mode], env=env, check=True)
+            for stale in ('b' * 32, ''):
+                result = subprocess.run(['sh', recorder, 'stop', stale], env=env)
+                self.assertNotEqual(result.returncode, 0)
+            events = root / 'events'
+            self.assertEqual(events.read_text().splitlines(), ['snap ', 'snap --capture-fullscreen'])
+            subprocess.run(['sh', recorder, 'stop', env['CURRENT_ID']], env=env, check=True)
+            self.assertEqual(events.read_text().splitlines()[-1], 'stop')
+            # The normal capture key remains a toggle.
+            subprocess.run(['sh', SHOT_SCRIPT, 'region'], env=env, check=True)
+            self.assertEqual(events.read_text().splitlines().count('stop'), 2)
+
     def test_shot_sh_copies_immediately_and_calls_preview_ipc(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

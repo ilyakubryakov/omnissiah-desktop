@@ -1,5 +1,6 @@
 import fcntl
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -449,7 +450,7 @@ def _trim_lines(path, keep):
         atomic_write(path, '\n'.join(lines[-keep:]) + '\n', parent_mode=None)
 
 def standby_hours(record, battery):
-    if not record or record.get('ac') or record.get('hours', 0) < 0.25:
+    if not record or record.get('ac') is not False or record.get('hours', 0) < 0.25:
         return None
     if (record.get('used_wh') or 0) < 0 or (record.get('used_pct') or 0) < 0:
         return None
@@ -461,25 +462,38 @@ def standby_hours(record, battery):
 def sleep_report(paths, last=10):
     records = []
     limit = counter_limit(paths)
+    fields = ('hours', 'start', 'end', 'used_wh', 'used_pct', 'wh_per_h', 'pct_per_h', 's0ix_pct')
     try:
-        for line in paths.sleep_log.read_text().splitlines():
+        # A partial or damaged sample must not take the whole battery card down.
+        for line in paths.sleep_log.read_bytes().splitlines():
             try:
                 record = json.loads(line)
-                if isinstance(record, dict) and isinstance(record.get('hours'), (int, float)):
-                    if (record.get('s0ix_source') == HW_SLEEP and limit
-                            and record['hours'] * 3600 >= limit):
-                        record.pop('s0ix_pct', None)
-                        record.pop('s0ix_source', None)
-                    records.append(record)
-            except ValueError:
+                if not isinstance(record, dict):
+                    continue
+                if any(type(record[k]) not in (int, float) or not math.isfinite(record[k])
+                       for k in fields if record.get(k) is not None):
+                    continue
+                if (record.get('hours') is None or not 0 <= record['hours'] < 1e8
+                        or record.get('start') is None or not 0 <= record['start'] < 253402300800
+                        or abs(record.get('used_wh') or 0) > 1e9 or abs(record.get('used_pct') or 0) > 100):
+                    continue
+                if (record.get('s0ix_source') == HW_SLEEP and limit
+                        and record['hours'] * 3600 >= limit):
+                    record.pop('s0ix_pct', None)
+                    record.pop('s0ix_source', None)
+                records.append(record)
+            except (ValueError, OverflowError, RecursionError):
                 pass
     except OSError:
         pass
-    valid = [r for r in records if not r.get('ac') and r.get('hours', 0) >= 0.25 and r.get('used_wh') is not None]
+    valid = [r for r in records if r.get('ac') is False and r['hours'] >= 0.25
+             and r.get('used_wh') is not None and r['used_wh'] >= 0 and (r.get('used_pct') or 0) >= 0]
     hours = sum(r['hours'] for r in valid)
+    percent = [r for r in valid if r.get('used_pct') is not None]
     summary = {'sleeps': len(valid), 'hours': round(hours, 2),
                'wh_per_h': round(sum(r['used_wh'] for r in valid) / hours, 2) if hours else None,
-               'pct_per_h': round(sum(r['used_pct'] or 0 for r in valid) / hours, 2) if hours else None}
+               'pct_per_h': round(sum(r['used_pct'] for r in percent) / sum(r['hours'] for r in percent), 2)
+               if percent else None}
     return {'summary': summary, 'records': records[-last:]}
 
 class Actuators:
@@ -561,7 +575,7 @@ class Policy:
                 p['manual'] = False
             if not p.get('manual'):
                 want = self.wanted_profile(mode, percent=percent)
-                if want is not None and current not in (None, want) and self.act.set_profile(want):
+                if want is not None and current is not None and (current == want or self.act.set_profile(want)):
                     p['set_profile'] = want
                 elif want is None:
                     p.pop('set_profile', None)

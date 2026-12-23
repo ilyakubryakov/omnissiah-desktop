@@ -12,13 +12,16 @@ if [ -r "$conf" ]; then
         esac
     done < "$conf"
 fi
+# Delayed panel actions must never toggle a newer recording.
+start_only=no
+if [ "${1:-}" = --start-only ]; then start_only=yes; shift; fi
 case "${1:-}" in region|screen|video|instant) mode=$1; shift ;; esac
 save=${1:-}
 stamp=$(date '+%Y-%m-%d %H.%M.%S')
 
 record="$(dirname "$0")/screenrecord.sh"
-if [ "$mode" != instant ] && "$record" stop; then exit 0; fi
-if [ "$mode" = video ]; then exec "$record" video; fi
+if [ "$start_only" = no ] && [ "$mode" != instant ] && "$record" stop; then exit 0; fi
+if [ "$mode" = video ]; then exec "$record" --start-only video; fi
 
 have() { command -v "$1" >/dev/null 2>&1; }
 

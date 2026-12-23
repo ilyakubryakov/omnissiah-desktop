@@ -7,9 +7,18 @@ stop() { active && systemctl --user stop --no-block "$unit"; }
 
 case "${1:-}" in
     status) active; exit $? ;;
-    stop) stop; exit $? ;;
+    stop)
+        if [ "$#" -gt 1 ]; then
+            # A stop requested from the panel belongs to one systemd invocation.
+            active || exit 1
+            id=$(systemctl --user show -P InvocationID "$unit") || exit 1
+            [ -n "$id" ] && [ "$id" = "$2" ] || exit 1
+            exec systemctl --user stop --no-block "$unit"
+        fi
+        stop; exit $? ;;
+    --start-only) shift; if active; then exit 0; fi ;;
+    *) if stop; then exit 0; fi ;;
 esac
-if stop; then exit 0; fi
 
 conf="${XDG_STATE_HOME:-$HOME/.local/state}/oninix/capture.conf"
 audio=yes mic=no pointer=no
