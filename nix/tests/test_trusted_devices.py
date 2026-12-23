@@ -156,6 +156,53 @@ class Devices(unittest.TestCase):
             auth.assert_not_called()
             channel.sendall.assert_called_with(bytes([a.DENIED]))
 
+    def test_diagnostics_stay_on_tty_after_status_and_survive_hangup(self):
+        for hangup in (False, True):
+            channel, agent, command = Mock(), Mock(), Mock()
+            channel.recv.return_value = b'OK'
+            agent.poll.return_value = None
+            command.poll.return_value = 4
+            command.wait.return_value = 4
+            outputs = []
+
+            def launch(cmd, **kwargs):
+                if cmd[0] == a.TTY_AGENT:
+                    return agent
+                output = kwargs['stdout']
+                outputs.append(output)
+                self.assertEqual(kwargs['stderr'], a.sp.STDOUT)
+                self.assertEqual(os.fstat(output.fileno()).st_nlink, 0)
+                output.write(b'old-output' + b'x' * 8192 + b'\n' * 30 + b'\x1b[31mfailed unit\x07\n')
+                return command
+
+            def display(fd, data):
+                channel.sendall.assert_called_with(bytes([4]))
+                self.assertEqual(fd, 1)
+                self.assertIn(b'failed unit', data)
+                self.assertNotIn(b'old-output', data)
+                self.assertNotIn(b'\x1b', data)
+                self.assertNotIn(b'\x07', data)
+                if hangup:
+                    raise OSError('terminal closed')
+                return len(data)
+
+            with patch.object(c, 'authorize'), patch.object(c, 'route', return_value=('alpha', '', '')), \
+                    patch.object(a, 'validate'), patch.object(a.os, 'isatty', return_value=True), \
+                    patch.object(a.socket, 'socket', return_value=nullcontext(channel)), \
+                    patch.object(a.sp, 'Popen', side_effect=launch), patch.object(a.time, 'sleep'), \
+                    patch.object(a.select, 'select', side_effect=lambda inputs, *_: (inputs[:-1], [], [])), \
+                    patch.object(a.os, 'write', side_effect=display) as write:
+                self.assertEqual(a.confirm(c, 'beta', NAME, ARGV), 4)
+                write.assert_called_once()
+            self.assertTrue(outputs[0].closed)
+            self.assertEqual([x.args[0] for x in channel.sendall.call_args_list],
+                             [a.packet('beta', ARGV), bytes([4])])
+
+    def test_diagnostics_skip_redirected_terminal(self):
+        with patch.object(a.os, 'isatty', return_value=False), patch.object(a.os, 'write') as write:
+            a.show_diagnostics(None)
+            write.assert_not_called()
+
     def test_interrupted_terminal_returns_status_and_never_kills_command(self):
         for sig, status in [(signal.SIGHUP, 0), (signal.SIGINT, 126), (signal.SIGTERM, 4)]:
             channel, agent, command = Mock(), Mock(), Mock()

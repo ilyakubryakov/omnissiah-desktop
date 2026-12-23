@@ -319,7 +319,20 @@ def review(c, origin):
         return terminal(c, cmd)
 
 
-def authenticate(c, argv, channel, profile=None, cancelled=lambda: False):
+def show_diagnostics(output):
+    # Only the existing Polkit TTY may receive output, never the requester,
+    # redirected streams or logs. Treat terminal control sequences as text.
+    if not os.isatty(1):
+        return
+    fd = output.fileno()
+    start = max(0, os.fstat(fd).st_size - 4096)
+    tail = os.pread(fd, 4096, start).decode('utf-8', errors='replace')
+    text = ''.join(ch for ch in tail if ch.isprintable() or ch == '\n').strip()
+    if text:
+        os.write(1, ('\n'.join(text.splitlines()[-24:]) + '\n').encode())
+
+
+def authenticate(c, argv, channel, profile=None, cancelled=lambda: False, output=sp.DEVNULL):
     # Register as the unprivileged parent that pkexec checks. Polkit 128's
     # built-in agent can lose the session with a socket-activated PAM helper.
     # Both processes have the same parent. Only the text agent gets the TTY
@@ -344,7 +357,7 @@ def authenticate(c, argv, channel, profile=None, cancelled=lambda: False):
             # The text agent alone owns the terminal. A hangup or Ctrl+C
             # cannot interrupt an activation after successful authentication.
             command = sp.Popen([PKEXEC, '--disable-internal-agent', *argv], start_new_session=True,
-                               stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+                               stdin=sp.DEVNULL, stdout=output, stderr=sp.STDOUT)
             try:
                 while command.poll() is None and not cancelled():
                     if select.select([channel], [], [], .25)[0]:
@@ -379,7 +392,8 @@ def confirm(c, peer, name, argv):
         nonlocal cancelled
         cancelled = True
 
-    with interrupts(stop), socket.socket(socket.AF_UNIX) as channel:
+    with interrupts(stop), socket.socket(socket.AF_UNIX) as channel, \
+            tempfile.TemporaryFile(dir=c.runtime(), buffering=0) as output:
         profile = profiles()
         channel.settimeout(4)
         channel.connect(str(c.runtime()/name/'reply'))
@@ -395,7 +409,7 @@ def confirm(c, peer, name, argv):
                 if cancelled or not unchanged(profile):
                     raise c.Refused('Approval cancelled.')
                 print('Administrator request on ' + origin, ' '.join(argv), sep='\n', flush=True)
-                code = authenticate(c, argv, channel, profile, lambda: cancelled)
+                code = authenticate(c, argv, channel, profile, lambda: cancelled, output)
         except (KeyboardInterrupt, OSError, sp.SubprocessError, c.Refused):
             # Registration may fail after OK. Return a definite denial when
             # no command started instead of leaving the requester guessing.
@@ -408,6 +422,10 @@ def confirm(c, peer, name, argv):
             with suppress(OSError):
                 print('The requester disconnected. Check the target before retrying.', file=sys.stderr)
         if not cancelled:
+            # Status goes first. A hangup while displaying the tail cannot
+            # change the result or prevent its delivery.
+            with suppress(OSError):
+                show_diagnostics(output)
             with suppress(OSError):
                 print('Completed.' if code == 0 else f'Command exited with status {code}.', flush=True)
                 time.sleep(2)
