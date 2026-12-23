@@ -8,6 +8,8 @@ Singleton {
     id: root
     property bool opened: false
     property bool ready: false
+    property bool startSync: false
+    property string syncMessage: ""
     property string vault: ""
     property bool available: false
     property var notes: []
@@ -34,6 +36,8 @@ Singleton {
     property bool initialized: false
     signal noteLoaded()
     signal captureFailed(string message)
+    property bool deleting: false
+    signal noteDeleted(string id, string title, bool wasOpen)
 
     readonly property var tasks: {
         const out = [], lines = body.split("\n")
@@ -44,7 +48,7 @@ Singleton {
         return out
     }
     function toggleTask(index) {
-        if (conflict || loading) return
+        if (conflict || loading || deleting) return
         const lines = body.split("\n")
         const line = lines[index]
         if (line === undefined) return
@@ -56,7 +60,7 @@ Singleton {
     function capture(text) {
         const clean = text.replace(/\s+$/, "")
         if (!clean.trim()) { captureFailed("Select some text first."); return false }
-        if (loading || conflict) { captureFailed("Finish the open note first."); return false }
+        if (loading || conflict || deleting) { captureFailed("Finish the open note first."); return false }
         if (!note.id && !title.trim() && !body.trim())
             title = "Captured " + Qt.formatDateTime(new Date(), "yyyy-MM-dd HH:mm")
         edit(title, body.trim() ? body.replace(/\s+$/, "") + "\n\n" + clean + "\n" : clean + "\n")
@@ -89,7 +93,26 @@ Singleton {
         saving = true
         call({op:copy || !note.id ? "new" : "save", id:note.id || "", revision:note.revision || "", title:title, body:body})
     }
+    // Deleting is refused while this note still holds text the vault has not accepted.
+    function deleteBlocker(id) {
+        if (!id) return "Open a saved note first."
+        if (!ready || !available) return "Notebook is not connected to the vault."
+        if (deleting) return "Another note is being moved to Trash."
+        if (saving || loading) return "Wait for the note to finish saving."
+        if (note.id === id && (dirty || conflict)) return "Save a copy or reload this note before deleting it."
+        return ""
+    }
+    function canDelete(id) { return deleteBlocker(id) === "" }
+    // `revision` is the version the confirmation showed; the backend refuses any other.
+    function remove(id, revision) {
+        const blocker = deleteBlocker(id)
+        if (blocker) { error = blocker; return false }
+        deleting = true
+        call({op:"delete", id:id, revision:revision || ""})
+        return true
+    }
     function select(id) {
+        if (deleting) return
         if (saving || dirty) { nextNote = id; save(false); return }
         if (id === "new") adopt({})
         else { loading = true; call({op:"read", id:id}) }
@@ -106,12 +129,25 @@ Singleton {
         if (!request) return
         delete pending[response.requestId]
         const writing = request.op === "save" || request.op === "new"
+        if (request.background && (loading || saving || deleting || dirty || conflict || request.generation !== generation)) return
         if (writing) saving = false
         if (request.op === "read" || request.op === "reload") loading = false
+        if (request.op === "delete") deleting = false
         if (!response.ok) {
             if (request.op === "calculate") { calcError = response.message; result = ""; return }
+            // A read that started before the note was replaced or deleted has nothing to report.
+            if (request.op === "read" && request.generation !== generation) return
+            if (request.background && response.code === "missing" && request.id === note.id) {
+                adopt({})
+                call({op:"list", query:query})
+            }
+            if (request.background && error) return
             error = response.message || "The action failed."
             if (writing) { conflict = true; saveState = "Draft kept locally" }
+            if (request.op === "delete") {
+                if (available) call({op:"list", query:query})
+                if (response.code === "conflict" && request.id === note.id && !dirty && !saving) call({op:"read", id:note.id, background:true})
+            }
             return
         }
         const value = response.data
@@ -132,7 +168,9 @@ Singleton {
             if (request.query === query) notes = value
         } else if (["read", "reload"].includes(request.op)) {
             if (request.generation === generation) {
-                if (value.id !== note.id || value.revision !== note.revision || conflict) { error = ""; adopt(value) }
+                // Background refresh must not erase a rejected deletion warning.
+                if (!request.background) error = ""
+                if (value.id !== note.id || value.revision !== note.revision || conflict) adopt(value)
             }
         } else if (writing) {
             note = value; error = ""; conflict = false
@@ -145,14 +183,30 @@ Singleton {
         } else if (request.op === "calculate") {
             if (request.expression === expression) { result = value; calcError = "" }
             history = [{expression:request.expression, result:value}].concat(history).slice(0, 8)
+        } else if (request.op === "delete") {
+            error = ""
+            notes = notes.filter(item => item.id !== value.id)
+            const wasOpen = note.id === value.id
+            if (wasOpen && dirty) {
+                // Text typed after the confirmation is never dropped with the note.
+                note = ({}); conflict = true; generation++; saveState = "Draft kept locally"
+                error = "The note was moved to Trash. Save a copy to keep your newer edits."
+            } else if (wasOpen) adopt({})
+            noteDeleted(value.id, value.title || "", wasOpen)
+            call({op:"list", query:query})
         } else if (request.op === "vault") {
+            if (vault !== value.vault) { adopt({}); notes = [] }
             vault = value.vault; available = true; error = ""; refresh()
+            call({op:"sync"})
+        } else if (request.op === "sync") {
+            startSync = value.enabled
+            syncMessage = value.message
         } else if (["add", "done", "snooze", "pause", "resume"].includes(request.op)) {
             jobs = value; error = ""
         }
     }
     onOpenedChanged: {
-        if (opened) refresh()
+        if (opened) { refresh(); call({op:"sync"}) }
         else save(false)
     }
     onQueryChanged: search.restart()
@@ -166,13 +220,14 @@ Singleton {
             for (const line of root.outbox) write(line)
             root.outbox = []
             root.call({op:"status"})
+            root.call({op:"sync"})
             if (root.dirty && !root.conflict) autosave.restart()
         }
         stdout: SplitParser { onRead: line => {
             try { root.handle(JSON.parse(line)) } catch (_) { root.error = "Notebook response could not be read." }
         } }
         onExited: {
-            root.ready = false; root.saving = false; root.loading = false; root.pending = ({})
+            root.ready = false; root.saving = false; root.loading = false; root.deleting = false; root.pending = ({})
             root.error = "Notebook disconnected. Your text is still in the editor."
             reconnect.restart()
         }
@@ -182,6 +237,6 @@ Singleton {
     Timer { id: search; interval: 180; onTriggered: { if (root.available) root.call({op:"list", query:root.query}) } }
     Timer { interval: 5000; running: root.opened; repeat: true; onTriggered: {
         root.refresh()
-        if (root.note.id && !root.dirty && !root.saving) root.call({op:"read", id:root.note.id})
+        if (root.note.id && !root.dirty && !root.saving && !root.deleting) root.call({op:"read", id:root.note.id, background:true})
     } }
 }

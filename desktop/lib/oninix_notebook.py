@@ -3,12 +3,16 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, localcontext
+import ctypes
+import errno
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import stat
+import shutil
 import subprocess
 import time
 from urllib.parse import quote
@@ -46,6 +50,54 @@ def locked():
 
 def vault():
     return Path(read_json('settings.json', {}).get('vault', str(DEFAULT_VAULT))).expanduser().resolve()
+
+def sync_client(request):
+    """Start the user's native Sync client. Never run a second sync engine."""
+    root = vault()
+    settings = read_json('settings.json', {})
+    active = settings.get('syncVault') == str(root)
+    if request.get('enabled') is False:
+        settings.pop('syncVault', None)
+        write_json('settings.json', settings)
+        active = False
+    if not active and request.get('enabled') is not True:
+        return dict(enabled=False, message='Automatic start is off on this device.')
+    try:
+        config = Path(os.environ.get('XDG_CONFIG_HOME', HOME / '.config'))
+        entries = json.loads((config / 'obsidian/obsidian.json').read_text())['vaults']
+        key, entry = next((k, v) for k, v in entries.items()
+                          if re.fullmatch('[a-fA-F0-9]{16}', k) and Path(v['path']).resolve() == root)
+        plugins = json.loads((root / '.obsidian/core-plugins.json').read_text())
+        enabled = 'sync' in plugins if isinstance(plugins, list) else plugins.get('sync') is True
+        if not enabled or not shutil.which('obsidian'):
+            raise ValueError
+    except (OSError, KeyError, ValueError, TypeError, AttributeError, StopIteration, RuntimeError):
+        return dict(enabled=active, message='Open this vault in Obsidian and set up Sync first.')
+    if not active:
+        settings['syncVault'] = str(root)
+        write_json('settings.json', settings)
+    try:
+        clients = json.loads(subprocess.run(['hyprctl', 'clients', '-j'], capture_output=True,
+                                            check=True, timeout=2).stdout)
+        if any(c.get('class', '').lower() in ('obsidian', 'md.obsidian.obsidian') for c in clients):
+            message = ('Obsidian is open. Check sync progress there.' if entry.get('open')
+                       else 'Open this vault in the running Obsidian app.')
+        elif 0 <= time.time() - settings.get('syncStart', 0) < 30:
+            message = 'Waiting for Obsidian to start.'
+        else:
+            # Only a validated local ID can enter the compositor command.
+            command = 'obsidian obsidian://open?vault=' + key
+            script = 'hl.exec_cmd("' + command + '", { workspace = "special:minimized silent" })'
+            result = subprocess.run(['hyprctl', 'eval', script], capture_output=True, check=True, timeout=2)
+            if result.stdout.strip() != b'ok':
+                raise ValueError
+            settings['syncStart'] = time.time()
+            write_json('settings.json', settings)
+            message = 'Requested Obsidian in the background. Check sync progress there.'
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError, TypeError):
+        message = 'Could not start Obsidian automatically. Open this vault manually.'
+    return dict(enabled=True, message=message)
+
 
 def notes_dir():
     root = vault()
@@ -154,7 +206,7 @@ def list_notes(query=''):
         if query.casefold() not in (note['title'] + '\n' + note['body']).casefold():
             continue
         checks = re.findall(r'^\s*[-*] \[([ xX])\]', note['body'], re.M)
-        items.append(dict(id=note['id'], title=note['title'], modified=note['modified'],
+        items.append(dict(id=note['id'], title=note['title'], modified=note['modified'], revision=note['revision'],
                           preview=note['body'].strip()[:140], total=len(checks),
                           done=sum(c.lower() == 'x' for c in checks)))
     return items[:200]
@@ -195,6 +247,147 @@ def save_note(request, new=False):
     result = read_note(name)
     write_json('draft.json', {})
     return result
+
+def trash_home():
+    base = os.environ.get('XDG_DATA_HOME', '')
+    return (Path(base) if os.path.isabs(base) else HOME / '.local/share') / 'Trash'
+
+def trash_dir(folder, device):
+    """Freedesktop trash on the note's own filesystem, so the move is one rename."""
+    top = folder
+    while top.parent != top and top.parent.stat().st_dev == device:
+        top = top.parent
+    for root, base in ((trash_home(), None), (top / f'.Trash-{os.getuid()}', top)):
+        try:
+            for part in (root, root / 'files', root / 'info'):
+                if part.is_symlink():
+                    raise OSError('linked trash directory')
+                part.mkdir(parents=True, exist_ok=True, mode=0o700)
+                st = part.lstat()
+                if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o022:
+                    raise OSError('unsafe trash directory')
+            if (root / 'files').stat().st_dev == device and (root / 'info').stat().st_dev == device:
+                return root, base
+        except OSError:
+            continue
+    raise NotebookError('trash', 'Trash is not available for this vault. Nothing was deleted.')
+
+def reserve_trash_name(root, name, original):
+    """The exclusive .trashinfo file claims the name before anything moves."""
+    stamp = datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
+    for index in range(1000):
+        candidate = name if not index else f'{name[:-3]}.{index}.md'
+        info = root / 'info' / (candidate + '.trashinfo')
+        if os.path.lexists(root / 'files' / candidate):
+            continue
+        try:
+            fd = os.open(info, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        except FileExistsError:
+            continue
+        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+            handle.write(f'[Trash Info]\nPath={quote(original)}\nDeletionDate={stamp}\n')
+            handle.flush()
+            os.fsync(handle.fileno())
+        return candidate, info
+    raise NotebookError('trash', 'Trash has too many notes with this name. Nothing was deleted.')
+
+def read_open_note(fd):
+    os.lseek(fd, 0, os.SEEK_SET)
+    data = b''
+    while len(data) <= MAX_NOTE:
+        chunk = os.read(fd, MAX_NOTE + 1 - len(data))
+        if not chunk:
+            break
+        data += chunk
+    return data
+
+def move_exclusive(source, target, *, src_dir_fd=-100, dst_dir_fd=-100):
+    """Linux renameat2 with RENAME_NOREPLACE. No gap between the vault and Trash."""
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    if rename(src_dir_fd, os.fsencode(source), dst_dir_fd, os.fsencode(target), 1):
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
+
+
+def trash_note(request):
+    """Move one confirmed note to Trash. Nothing here unlinks or overwrites a note."""
+    name = request.get('id', '')
+    note_path(name)
+    folder = notes_dir()
+    revision = str(request.get('revision', ''))
+    if not revision.startswith('markdown-v3:'):
+        raise NotebookError('conflict', 'Notebook was updated. Reopen the note before deleting it.')
+    draft = read_json('draft.json', {})
+    if draft.get('id') == name and (draft.get('title') or draft.get('body')):
+        raise NotebookError('draft', 'This note has an unsaved draft. Save a copy or reload the original before deleting it.')
+    changed = 'This note changed in Obsidian or Sync. Nothing was deleted; review it before deleting.'
+    directory = note = info = None
+    moved_to_trash = False
+    try:
+        directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            note = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        except FileNotFoundError:
+            raise NotebookError('missing', 'This note was already moved or removed elsewhere.') from None
+        except OSError as exc:
+            if exc.errno != errno.ELOOP:
+                raise
+            raise NotebookError('path', 'Linked notes must be managed in Obsidian.') from None
+        seen = os.fstat(note)
+        if not stat.S_ISREG(seen.st_mode):
+            raise NotebookError('path', 'Only regular notes can be moved to Trash.')
+        raw = read_open_note(note)
+        if len(raw) > MAX_NOTE:
+            raise NotebookError('size', 'This note is too large for the sidebar. Delete it in Obsidian.')
+        if 'markdown-v3:' + hashlib.sha256(raw).hexdigest() != revision:
+            raise NotebookError('conflict', changed)
+        root, base = trash_dir(folder, seen.st_dev)
+        original = str(folder / name) if base is None else os.path.relpath(folder / name, base)
+        candidate, info = reserve_trash_name(root, name, original)
+        target = root / 'files' / candidate
+        move_exclusive(name, target, src_dir_fd=directory)
+        moved_to_trash = True
+        moved = os.lstat(target)
+        intact = (stat.S_ISREG(moved.st_mode) and (moved.st_dev, moved.st_ino) == (seen.st_dev, seen.st_ino)
+                  and read_open_note(note) == raw)
+        if not intact:
+            # Sync won the race. Never replace a newer version during rollback.
+            try:
+                move_exclusive(target, name, dst_dir_fd=directory)
+            except OSError:
+                pass
+            else:
+                moved_to_trash = False
+                raise NotebookError('conflict', changed)
+        for path in (folder, root / 'files'):
+            try:
+                handle = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(handle)
+                finally:
+                    os.close(handle)
+            except OSError:
+                pass
+        if not intact:
+            raise NotebookError('conflict', 'This note changed while it was being moved. That version is now in Trash; restore it from there if you need it.')
+        try:
+            title = split_note(raw.decode('utf-8'), name).title
+        except UnicodeDecodeError:
+            title = Path(name).stem
+        return dict(id=name, title=title, trash=str(target))
+    except OSError:
+        if moved_to_trash:
+            raise NotebookError('trash', 'The note moved, but verification failed. Check Trash and the vault.') from None
+        raise NotebookError('trash', 'Could not move the note to Trash. Nothing was deleted.') from None
+    finally:
+        if info is not None and not moved_to_trash:
+            try:
+                os.unlink(info)
+            except OSError:
+                pass
+        for fd in (note, directory):
+            if fd is not None:
+                os.close(fd)
 
 def calculate(expression):
     if not isinstance(expression, str) or not expression.strip() or len(expression) > 256:
@@ -298,19 +491,26 @@ def handle(request):
         op = request.get('op')
         if op == 'status':
             return dict(vault=str(vault()), available=(vault() / '.obsidian').is_dir(), jobs=jobs(), draft=read_json('draft.json', {}))
+        if op == 'sync': return sync_client(request)
         if op == 'vault':
             path = Path(str(request.get('path', ''))).expanduser().resolve()
             if not (path / '.obsidian').is_dir():
                 raise NotebookError('vault', 'Choose an existing Obsidian vault folder.')
-            write_json('settings.json', {'vault': str(path)})
+            if path != vault():
+                write_json('settings.json', {'vault': str(path)})
             return dict(vault=str(path))
         if op == 'list': return list_notes(str(request.get('query', ''))[:200])
-        if op == 'read': return read_note(request.get('id', ''))
+        if op == 'read':
+            try:
+                return read_note(request.get('id', ''))
+            except FileNotFoundError:
+                raise NotebookError('missing', 'This note was moved or removed elsewhere.') from None
         if op == 'reload':
             result = read_note(request.get('id', ''))
             write_json('draft.json', {})
             return result
         if op in ('save', 'new'): return save_note(request, new=op == 'new')
+        if op == 'delete': return trash_note(request)
         if op == 'calculate': return calculate(request.get('expression', ''))
         if op in ('add', 'done', 'snooze', 'pause', 'resume'): return change_job(request)
         if op == 'copy':
