@@ -35,6 +35,127 @@ class NotebookDeleteTest(unittest.TestCase):
         files = self.trash / 'files'
         return sorted(p.name for p in files.iterdir()) if files.is_dir() else []
 
+    def test_edit_observes_last_moment_sync_and_keeps_each_version(self):
+        for change in ('overwrite', 'replace', 'delete'):
+            with self.subTest(change=change):
+                note = notebook.handle(dict(op='new', title='A', body='Initial'))
+                path = notebook.note_path(note['id'])
+                exchange = notebook.exchange
+                def race(source, target):
+                    if source.name.startswith('.notebook-') and not getattr(race, 'ran', False):
+                        race.ran = True
+                        if change == 'overwrite':
+                            path.write_text('Remote')
+                        elif change == 'replace':
+                            notebook.atomic(path, 'Remote')
+                        else:
+                            path.unlink()
+                    exchange(source, target)
+
+                request = dict(note, op='save', body='Local')
+                with patch.object(notebook, 'exchange', race), self.assertRaises(notebook.NotebookError) as caught:
+                    notebook.handle(request)
+                self.assertEqual(caught.exception.code, 'conflict')
+                self.assertTrue(notebook.draft_saved(request))
+                if change == 'delete':
+                    self.assertFalse(path.exists())
+                else:
+                    self.assertEqual(path.read_text(), 'Remote')
+                self.assertFalse(list(path.parent.glob('.notebook-*')))
+
+    def test_competing_update_after_publication_keeps_remote_and_draft(self):
+        note = notebook.handle(dict(op='new', title='A', body='Initial'))
+        path = notebook.note_path(note['id'])
+        exchange = notebook.exchange
+        def race(source, target):
+            exchange(source, target)
+            notebook.atomic(path, 'Remote')
+
+        request = dict(note, op='save', body='Local')
+        with patch.object(notebook, 'exchange', race), self.assertRaises(notebook.NotebookError):
+            notebook.handle(request)
+        self.assertEqual(path.read_text(), 'Remote')
+        self.assertTrue(notebook.draft_saved(request))
+
+    def test_second_sync_during_rollback_keeps_latest_at_original_path(self):
+        note = notebook.handle(dict(op='new', title='A', body='Initial'))
+        path = notebook.note_path(note['id'])
+        exchange, move = notebook.exchange, notebook.move_exclusive
+
+        def first(source, target):
+            notebook.atomic(path, 'Remote')
+            exchange(source, target)
+
+        def second(source, target):
+            if source == path:
+                notebook.atomic(path, 'Latest')
+            move(source, target)
+
+        with patch.object(notebook, 'exchange', first), patch.object(notebook, 'move_exclusive', second), \
+                self.assertRaises(notebook.NotebookError):
+            notebook.handle(dict(note, op='save', body='Local'))
+        self.assertEqual(path.read_text(), 'Latest')
+        self.assertEqual([p.read_text() for p in path.parent.glob('Recovered note *.md')], ['Remote'])
+        self.assertEqual(notebook.handle(dict(op='status'))['draft']['body'], 'Local')
+
+    def test_recovery_keeps_open_writer_even_on_another_mount(self):
+        note = notebook.handle(dict(op='new', title='A', body='Initial'))
+        path = notebook.note_path(note['id'])
+        replace = os.replace
+
+        def cross_device(source, target):
+            if Path(source).name.startswith('.notebook-') and Path(target).parent == self.state/'previous':
+                raise OSError(notebook.errno.EXDEV, 'Another mount')
+            replace(source, target)
+
+        with path.open('a') as external, patch.object(os, 'replace', cross_device):
+            notebook.handle(dict(note, op='save', body='Local'))
+            external.write('Late write')
+        backup, = path.parent.glob('.notebook-previous-*')
+        self.assertTrue(backup.read_text().endswith('Late write'))
+        self.assertTrue(path.read_text().endswith('Local'))
+
+    def test_same_note_in_other_vault_rejects_old_confirmation(self):
+        note = notebook.handle(dict(op='new', title='A', body='Initial'))
+        first = notebook.note_path(note['id'])
+        other = self.vault.parent / 'copy'
+        (other/'.obsidian').mkdir(parents=True)
+        notebook.handle(dict(op='vault', path=str(other)))
+        second = notebook.note_path(note['id'])
+        second.write_bytes(first.read_bytes())
+        for op in ('delete', 'save'):
+            with self.assertRaises(notebook.NotebookError) as error:
+                notebook.handle(dict(note, op=op, body='Local'))
+            self.assertEqual(error.exception.code, 'conflict')
+            self.assertEqual(second.read_bytes(), first.read_bytes())
+
+    def test_oversize_retains_draft_and_io_failure_does_not_claim_success(self):
+        request = dict(op='new', title='A', body='x' * (520 * 1024))
+        with self.assertRaises(notebook.NotebookError):
+            notebook.handle(request)
+        self.assertTrue(notebook.draft_saved(request))
+        request['body'] = 'edited'
+        with patch.object(notebook, 'write_json', side_effect=OSError('full')), self.assertRaises(OSError):
+            notebook.handle(request)
+        self.assertFalse(notebook.draft_saved(request))
+
+    def test_reload_missing_keeps_draft(self):
+        note = notebook.handle(dict(op='new', title='A', body='Initial'))
+        notebook.note_path(note['id']).unlink()
+        request = dict(note, op='save', body='Local')
+        with self.assertRaises(notebook.NotebookError):
+            notebook.handle(request)
+        with self.assertRaises(notebook.NotebookError) as error:
+            notebook.handle(dict(note, op='reload'))
+        self.assertEqual(error.exception.code, 'missing')
+        self.assertTrue(notebook.draft_saved(request))
+
+    def test_sync_explains_missing_native_client(self):
+        with patch.object(notebook.shutil, 'which', return_value=None):
+            response = notebook.handle(dict(op='sync', enabled=True))
+        self.assertFalse(response['enabled'])
+        self.assertIn('native Obsidian', response['message'])
+
     def test_sync_off_by_default_and_bound_to_one_local_vault(self):
         with patch.dict(os.environ, XDG_CONFIG_HOME=str(self.state)), patch.object(notebook.subprocess, 'run') as run, patch.object(notebook.shutil, 'which', return_value='obsidian'):
             self.assertFalse(notebook.handle(dict(op='sync'))['enabled'])

@@ -23,13 +23,16 @@ else:
     for line in sys.stdin:
         request = {}
         try:
-            if len(line.encode()) > 600 * 1024:
-                raise ValueError('Request too large')
+            # Decode the request ID even for oversized edits so the panel can retry.
             request = json.loads(line)
+            if len(line.encode()) > 4 * 1024 * 1024:
+                raise notebook.NotebookError('size', 'Text too large. Copy it elsewhere before closing this editor.')
             result = dict(ok=True, data=notebook.handle(request))
         except notebook.NotebookError as exc:
             result = dict(ok=False, code=exc.code, message=str(exc))
         except Exception:
-            result = dict(ok=False, code='io', message='The notebook could not complete this action. Your draft was kept; check the vault folder and try again.')
+            result = dict(ok=False, code='io', message='The notebook could not complete this action. Check available space and folder access.')
+        if not result['ok'] and isinstance(request, dict):
+            result['draftSaved'] = notebook.draft_saved(request)
         result['requestId'] = request.get('requestId') if isinstance(request, dict) else None
         print(json.dumps(result, ensure_ascii=False), flush=True)

@@ -62,14 +62,18 @@ def sync_client(request):
         active = False
     if not active and request.get('enabled') is not True:
         return dict(enabled=False, message='Automatic start is off on this device.')
+    if not shutil.which('obsidian'):
+        return dict(enabled=active, message='Automatic start requires the native Obsidian app on PATH. With Flatpak, open the vault manually.')
     try:
-        config = Path(os.environ.get('XDG_CONFIG_HOME', HOME / '.config'))
+        config = Path(os.environ.get('XDG_CONFIG_HOME') or HOME / '.config')
+        if not config.is_absolute():
+            config = HOME / '.config'
         entries = json.loads((config / 'obsidian/obsidian.json').read_text())['vaults']
         key, entry = next((k, v) for k, v in entries.items()
                           if re.fullmatch('[a-fA-F0-9]{16}', k) and Path(v['path']).resolve() == root)
         plugins = json.loads((root / '.obsidian/core-plugins.json').read_text())
         enabled = 'sync' in plugins if isinstance(plugins, list) else plugins.get('sync') is True
-        if not enabled or not shutil.which('obsidian'):
+        if not enabled:
             raise ValueError
     except (OSError, KeyError, ValueError, TypeError, AttributeError, StopIteration, RuntimeError):
         return dict(enabled=active, message='Open this vault in Obsidian and set up Sync first.')
@@ -121,7 +125,9 @@ def editor_text(raw):
     return raw.replace('\r\n', '\n').replace('\r', '\n')
 
 def note_revision(raw):
-    return 'markdown-v3:' + hashlib.sha256(raw.encode('utf-8')).hexdigest()
+    # Bind confirmations to this vault even when another vault is an exact copy.
+    data = raw.encode('utf-8') if isinstance(raw, str) else raw
+    return 'markdown-v4:' + hashlib.sha256(os.fsencode(vault()) + b'\0' + data).hexdigest()
 
 @dataclass
 class NoteParts:
@@ -211,12 +217,120 @@ def list_notes(query=''):
                           done=sum(c.lower() == 'x' for c in checks)))
     return items[:200]
 
+def exchange(left, right):
+    """Linux RENAME_EXCHANGE requires both names and retains the displaced inode."""
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    if rename(-100, os.fsencode(left), -100, os.fsencode(right), 2):
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
+
+
+def matches(path, data):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        try:
+            return stat.S_ISREG(os.fstat(fd).st_mode) and read_open_note(fd) == data
+        finally:
+            os.close(fd)
+    except OSError:
+        return False
+
+
+def restore_conflict(path, staged, ours, new):
+    # A second exchange could overwrite a later publication. Claim our name
+    # without replacing anything, then put back whichever version we actually
+    # claimed. A newer sync or deletion during rollback takes precedence.
+    if not os.path.lexists(path) or not os.path.samestat(ours, path.lstat()):
+        return
+    held = path.with_name('.notebook-' + uuid.uuid4().hex)
+    try:
+        move_exclusive(path, held)
+    except FileNotFoundError:
+        return
+    local = os.path.samestat(ours, held.lstat()) and matches(held, new)
+    try:
+        move_exclusive(staged if local else held, path)
+    except FileExistsError:
+        if not local:
+            keep_conflict(held)
+    finally:
+        if local:
+            held.unlink()
+
+
+def keep_conflict(staged):
+    # Preserve concurrent versions in the note list, never overwrite a file
+    # or promote an unexpected link into a Markdown document.
+    if stat.S_ISREG(staged.lstat().st_mode):
+        visible = staged.with_name('Recovered note ' + uuid.uuid4().hex + '.md')
+        move_exclusive(staged, visible)
+        staged = visible
+    raise NotebookError('conflict', f'The note changed again. Check Quick Notes/{staged.name} and save your draft as a copy.')
+
+
+def publish_edit(path, original, content):
+    # Obsidian does not share our advisory lock. Inspect the exact version
+    # displaced by publication, including writes after the initial revision check.
+    conflict = 'The note changed during save. Check the original and save your draft as a copy.'
+    previous = STATE / 'previous' / path.name
+    atomic(previous, original)
+    old, new = original.encode(), content.encode()
+    staged = path.with_name('.notebook-' + uuid.uuid4().hex)
+    atomic(staged, content)
+    ours = staged.stat()
+    try:
+        try:
+            exchange(staged, path)
+        except FileNotFoundError:
+            raise NotebookError('conflict', conflict) from None
+        if not matches(staged, old):
+            restore_conflict(path, staged, ours, new)
+            raise NotebookError('conflict', conflict)
+        # Keep the actual old inode where possible, including late writes
+        # through a file descriptor that the other editor still has open.
+        try:
+            os.replace(staged, previous)
+        except OSError as exc:
+            if exc.errno != errno.EXDEV:
+                raise
+            # A different mount cannot accept the inode. Keep one hidden
+            # recovery version on the vault mount for outstanding writers.
+            backup = '.notebook-previous-' + hashlib.sha256(os.fsencode(path.name)).hexdigest()
+            os.replace(staged, path.with_name(backup))
+        fd = os.open(path.parent, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        if not matches(path, new):
+            raise NotebookError('conflict', conflict)
+    finally:
+        if os.path.lexists(staged):
+            if os.path.samestat(ours, staged.lstat()) and matches(staged, new):
+                staged.unlink()
+            else:
+                keep_conflict(staged)
+
+
+def draft_fields(request):
+    return {k: request.get(k, '') for k in ('id', 'title', 'body', 'revision')}
+
+
+def draft_saved(request):
+    if request.get('op') not in ('new', 'save'):
+        return False
+    try:
+        return read_json('draft.json', None) == draft_fields(request)
+    except (OSError, ValueError):
+        return False
+
+
 def save_note(request, new=False):
     title = str(request.get('title', '')).strip()
     body = str(request.get('body', ''))
+    write_json('draft.json', draft_fields(request))
     if '\n' in title or '\r' in title or len(title) > 180 or len(body.encode()) > MAX_NOTE - 2048:
-        raise NotebookError('size', 'Use a single-line title and a note smaller than 512 KiB.')
-    write_json('draft.json', {k: request.get(k, '') for k in ('id', 'title', 'body', 'revision')})
+        raise NotebookError('size', 'Use a single-line title up to 180 characters and a note smaller than 510 KiB.')
     day = datetime.now().date().isoformat()
     if new:
         name = datetime.now().strftime('Quick Note %Y-%m-%d %H%M%S-') + uuid.uuid4().hex[:8] + '.md'
@@ -229,7 +343,7 @@ def save_note(request, new=False):
         if not path.exists():
             raise NotebookError('conflict', 'This note was moved or removed elsewhere. Save your edit as a copy.')
         raw = path.read_bytes().decode('utf-8')
-        if not str(request.get('revision', '')).startswith('markdown-v3:'):
+        if not str(request.get('revision', '')).startswith('markdown-v4:'):
             raise NotebookError('conflict', 'Notebook was updated. Your draft is safe; save a copy or reload the original before editing.')
         if note_revision(raw) != request.get('revision'):
             raise NotebookError('conflict', 'This note changed in Obsidian or Sync. Your draft is safe; save a copy or reload.')
@@ -242,9 +356,15 @@ def save_note(request, new=False):
         if parts.front:
             parts.front = re.sub(r'(?m)^updated:[^\r\n]*', 'updated: ' + day, parts.front)
         content = parts.render(title, body)
-        atomic(STATE / 'previous' / name, raw)
-    atomic(path, content)
+    if len(content.encode()) > MAX_NOTE:
+        raise NotebookError('size', 'The complete Markdown file must fit within 512 KiB.')
+    if new:
+        atomic_write(path, content, replace=False, fsync_parent=True)
+    else:
+        publish_edit(path, raw, content)
     result = read_note(name)
+    if result['revision'] != note_revision(content):
+        raise NotebookError('conflict', 'This note changed during save. Save your draft as a copy.')
     write_json('draft.json', {})
     return result
 
@@ -315,7 +435,7 @@ def trash_note(request):
     note_path(name)
     folder = notes_dir()
     revision = str(request.get('revision', ''))
-    if not revision.startswith('markdown-v3:'):
+    if not revision.startswith('markdown-v4:'):
         raise NotebookError('conflict', 'Notebook was updated. Reopen the note before deleting it.')
     draft = read_json('draft.json', {})
     if draft.get('id') == name and (draft.get('title') or draft.get('body')):
@@ -339,7 +459,7 @@ def trash_note(request):
         raw = read_open_note(note)
         if len(raw) > MAX_NOTE:
             raise NotebookError('size', 'This note is too large for the sidebar. Delete it in Obsidian.')
-        if 'markdown-v3:' + hashlib.sha256(raw).hexdigest() != revision:
+        if note_revision(raw) != revision:
             raise NotebookError('conflict', changed)
         root, base = trash_dir(folder, seen.st_dev)
         original = str(folder / name) if base is None else os.path.relpath(folder / name, base)
@@ -500,14 +620,13 @@ def handle(request):
                 write_json('settings.json', {'vault': str(path)})
             return dict(vault=str(path))
         if op == 'list': return list_notes(str(request.get('query', ''))[:200])
-        if op == 'read':
+        if op in ('read', 'reload'):
             try:
-                return read_note(request.get('id', ''))
+                result = read_note(request.get('id', ''))
             except FileNotFoundError:
-                raise NotebookError('missing', 'This note was moved or removed elsewhere.') from None
-        if op == 'reload':
-            result = read_note(request.get('id', ''))
-            write_json('draft.json', {})
+                raise NotebookError('missing', 'This note was moved or removed elsewhere. Save your edits as a copy.') from None
+            if op == 'reload':
+                write_json('draft.json', {})
             return result
         if op in ('save', 'new'): return save_note(request, new=op == 'new')
         if op == 'delete': return trash_note(request)

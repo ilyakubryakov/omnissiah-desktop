@@ -87,6 +87,7 @@ PanelWindow {
     Connections {
         target: NotebookData
         function onCaptureFailed(message) { root.captureNote = message; captureNoteClear.restart() }
+        function onVaultChanged() { root.deleteTarget = null }
         function onDeletingChanged() { if (!NotebookData.deleting) root.refocus() }
         function onNoteDeleted(id, title, wasOpen) {
             if (wasOpen) root.editing = NotebookData.dirty
@@ -232,7 +233,7 @@ PanelWindow {
             UiButton { text: "Use this vault"; enabled: !NotebookData.dirty && !NotebookData.saving && !NotebookData.deleting && !NotebookData.loading; onClicked: NotebookData.call({op:"vault", path:vaultPath.text}) }
             RowLayout {
                 Layout.fillWidth: true
-                UiLabel { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Start Obsidian minimized at sign-in and when opening Notebook" }
+                UiLabel { Layout.fillWidth: true; wrapMode: Text.Wrap; text: "Start native Obsidian minimized at sign-in and when opening Notebook" }
                 UiSwitch {
                     name: "Start Obsidian for Sync"
                     checked: NotebookData.startSync
@@ -256,12 +257,9 @@ PanelWindow {
                     else { NotebookData.select("new"); root.editing = true }
                 } }
                 UiButton { visible: root.editing; glyph: "\u{F0192}"; enabled: !selection.running; onClicked: selection.running = true; Accessible.name: "Add selected text (Super+Shift+N)" }
-                UiButton { visible: root.editing && !!NotebookData.note.url; glyph: "\u{F03CC}"; onClicked: {
-                    NotebookData.save(false)
-                    const hidden = Minimized.windows.filter(c => ["obsidian", "md.obsidian.obsidian"].includes((c["class"] || "").toLowerCase()))
-                    if (hidden.length === 1) Minimized.show(hidden[0])
-                    Qt.openUrlExternally(NotebookData.note.url)
-                } Accessible.name: "Open in Obsidian" }
+                UiButton { visible: root.editing && !!NotebookData.note.url; glyph: "\u{F03CC}"; enabled: !NotebookData.loading && !NotebookData.deleting
+                    onClicked: NotebookData.openExternal()
+                    Accessible.name: "Open in Obsidian" }
                 UiButton {
                     visible: root.editing && !!NotebookData.note.id; glyph: "\u{F0A7A}"; danger: true
                     enabled: NotebookData.canDelete(NotebookData.note.id || "")

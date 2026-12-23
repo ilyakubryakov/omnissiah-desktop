@@ -29,6 +29,20 @@ Singleton {
     property var pending: ({})
     property var outbox: []
     property string nextNote: ""
+    property string externalId: ""
+    function openExternal() {
+        externalId = ""
+        if (!note.url || deleting || loading) return
+        if (conflict) { error = "Save a copy or reload before opening in Obsidian."; return }
+        if (dirty || saving) {
+            externalId = note.id
+            save(false)
+            return
+        }
+        const hidden = Minimized.windows.filter(c => ["obsidian", "md.obsidian.obsidian"].includes((c["class"] || "").toLowerCase()))
+        if (hidden.length === 1) Minimized.show(hidden[0])
+        if (!Qt.openUrlExternally(note.url)) error = "Could not open this note in Obsidian."
+    }
     property string expression: ""
     property string result: ""
     property string calcError: ""
@@ -69,6 +83,7 @@ Singleton {
     }
 
     function call(value) {
+        if (value.op === "vault") loading = true
         value.requestId = ++sequence
         pending[value.requestId] = Object.assign({}, value, {generation: generation})
         const line = JSON.stringify(value) + "\n"
@@ -79,6 +94,7 @@ Singleton {
         call({op:"status"})
     }
     function adopt(value) {
+        externalId = ""
         note = value; title = value.title || ""; body = value.body || ""
         dirty = false; conflict = false; saveState = value.id ? "Saved in Obsidian" : "Start typing to create a note"
         generation++; noteLoaded()
@@ -131,7 +147,7 @@ Singleton {
         const writing = request.op === "save" || request.op === "new"
         if (request.background && (loading || saving || deleting || dirty || conflict || request.generation !== generation)) return
         if (writing) saving = false
-        if (request.op === "read" || request.op === "reload") loading = false
+        if (["read", "reload", "vault"].includes(request.op)) loading = false
         if (request.op === "delete") deleting = false
         if (!response.ok) {
             if (request.op === "calculate") { calcError = response.message; result = ""; return }
@@ -143,7 +159,12 @@ Singleton {
             }
             if (request.background && error) return
             error = response.message || "The action failed."
-            if (writing) { conflict = true; saveState = "Draft kept locally" }
+            if (writing) {
+                externalId = ""; nextNote = ""
+                conflict = true
+                saveState = response.draftSaved && request.generation === generation
+                    ? "Draft kept locally" : "Unsaved. Copy this text before closing."
+            }
             if (request.op === "delete") {
                 if (available) call({op:"list", query:query})
                 if (response.code === "conflict" && request.id === note.id && !dirty && !saving) call({op:"read", id:note.id, background:true})
@@ -179,6 +200,7 @@ Singleton {
                 if (!title.trim()) { title = value.title; noteLoaded() }
             } else { dirty = true; autosave.restart() }
             call({op:"list", query:query})
+            if (!dirty && externalId && externalId === note.id && !nextNote) openExternal()
             if (!dirty && nextNote) { const id = nextNote; nextNote = ""; select(id) }
         } else if (request.op === "calculate") {
             if (request.expression === expression) { result = value; calcError = "" }
@@ -189,7 +211,7 @@ Singleton {
             const wasOpen = note.id === value.id
             if (wasOpen && dirty) {
                 // Text typed after the confirmation is never dropped with the note.
-                note = ({}); conflict = true; generation++; saveState = "Draft kept locally"
+                note = ({}); conflict = true; generation++; saveState = "Unsaved. Save a copy before closing."
                 error = "The note was moved to Trash. Save a copy to keep your newer edits."
             } else if (wasOpen) adopt({})
             noteDeleted(value.id, value.title || "", wasOpen)
@@ -207,7 +229,7 @@ Singleton {
     }
     onOpenedChanged: {
         if (opened) { refresh(); call({op:"sync"}) }
-        else save(false)
+        else { externalId = ""; save(false) }
     }
     onQueryChanged: search.restart()
     Process {
@@ -227,6 +249,13 @@ Singleton {
             try { root.handle(JSON.parse(line)) } catch (_) { root.error = "Notebook response could not be read." }
         } }
         onExited: {
+            root.externalId = ""
+            if (root.saving) {
+                // Publication may have succeeded. Never auto-replay a creation.
+                root.conflict = true
+                root.nextNote = ""
+                root.saveState = "Save unconfirmed. Check Quick Notes before saving a copy."
+            }
             root.ready = false; root.saving = false; root.loading = false; root.deleting = false; root.pending = ({})
             root.error = "Notebook disconnected. Your text is still in the editor."
             reconnect.restart()
