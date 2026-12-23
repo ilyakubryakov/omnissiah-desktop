@@ -43,13 +43,11 @@ ColumnLayout {
 
     RowLayout {
         Layout.fillWidth: true; spacing: Shared.DesktopStyle.cardSpacing
-        Image {
+        BrandEmblem {
             Layout.preferredWidth: Shared.DesktopStyle.px(40); Layout.preferredHeight: Shared.DesktopStyle.px(40)
-            source: "../assets/mechanicus.png"
-            sourceSize: Qt.size(Shared.DesktopStyle.px(96), Shared.DesktopStyle.px(96))
-            fillMode: Image.PreserveAspectFit
-            smooth: true; mipmap: true
-            Accessible.ignored: true
+            size: Shared.DesktopStyle.px(40)
+            monochrome: false
+            badge: true
         }
         ColumnLayout {
             Layout.fillWidth: true; spacing: Shared.DesktopStyle.px(2)

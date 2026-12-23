@@ -44,8 +44,8 @@ let
     [ session greeter.iconTheme.package greeter.cursorTheme.package pkgs.glycin-loaders pkgs.shared-mime-info ]
     ++ lib.optional (greeter.theme.package != null) greeter.theme.package
   );
-  palette = builtins.fromTOML (builtins.readFile ../../desktop/themes/omnissiah/colors.toml);
-  paletteNames = builtins.attrNames palette;
+  palette = builtins.fromTOML (builtins.readFile ../boot/brand-colors.toml);
+  paletteNames = builtins.filter (n: n != "mode") (builtins.attrNames palette);
   greeterCss = lib.replaceStrings
     (map (name: "@${name}@") paletteNames)
     (map (name: palette.${name}) paletteNames)
@@ -106,7 +106,7 @@ let
     export XDG_DATA_HOME="$run/data" XDG_STATE_HOME="$run/state"
     export ONINIX_GREETER_RUN="$run"
     export ONINIX_GREETER_THEME=${../greeter/greeter-theme.json}
-    export ONINIX_GREETER_EMBLEM=${../boot/mechanicus.png}
+    export ONINIX_GREETER_EMBLEM=${../boot/plymouth-emblem.png}
     export ONINIX_GREETER_USER=${lib.escapeShellArg cfg.user.name}
     export ONINIX_GREETER_USERS=${lib.escapeShellArg (builtins.toJSON normalUsers)}
     export ONINIX_GREETER_SESSION=${lib.escapeShellArg (builtins.toJSON sessionArgs)}
@@ -148,9 +148,9 @@ in
       extraCss = greeterCss;
       settings = {
         skip_selection = false;
-        background = { path = "${../boot/mechanicus-dark.png}"; fit = "Cover"; };
+        background = { path = "${../greeter/login-dark.png}"; fit = "Cover"; };
         GTK.application_prefer_dark_theme = true;
-        appearance.greeting_msg = "ONINIX · Communing with the machine spirit";
+        appearance.greeting_msg = "OniNix Relay · Sign in";
         widget.clock = { format = "%H:%M · %A, %e %B"; resolution = "1s"; };
       };
     };

@@ -63,7 +63,7 @@ fi
     if [ -f "$palette" ] && [ -r "$palette" ]; then
         printf 'source = %s\n' "$palette"
     fi
-    printf '$lock_wallpaper = %s\n$lock_summary = %s/lock-summary\n' "$wallpaper" "$scripts"
+    printf '$lock_wallpaper = %s\n$lock_emblem = %s/oninix-emblem.png\n$lock_summary = %s/lock-summary\n' "$wallpaper" "$hypr" "$scripts"
     printf 'source = %s/hyprlock-metrics.conf\n' "$hypr"
     if [ -r "$state/theme/current/hyprlock-metrics.conf" ]; then
         printf 'source = %s/hyprlock-metrics.conf\n' "$state/theme/current"

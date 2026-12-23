@@ -673,12 +673,9 @@ PanelWindow {
                         RowLayout {
                             anchors { fill: parent; leftMargin: Shared.DesktopStyle.px(8); rightMargin: Shared.DesktopStyle.px(8) }
                             spacing: Shared.DesktopStyle.px(6)
-                            Image {
-                                source: "../assets/mechanicus.png"
-                                Layout.preferredWidth: Shared.DesktopStyle.iconSmall
-                                Layout.preferredHeight: Shared.DesktopStyle.iconSmall
-                                fillMode: Image.PreserveAspectFit
-                                Accessible.ignored: true
+                            BrandEmblem {
+                                size: Shared.DesktopStyle.iconSmall
+                                color: beosMenu.opened ? Colors.onText : Colors.accent
                             }
                             UiLabel {
                                 Layout.fillWidth: true
@@ -1553,7 +1550,7 @@ PanelWindow {
 
                     RowLayout {
                         anchors.centerIn: parent; spacing: Shared.DesktopStyle.px(4)
-                        UiIcon { text: "\u{F032A}"; size: Shared.DesktopStyle.px(15); color: beosMenu.opened ? Colors.onText : Colors.accent }
+                        BrandEmblem { size: Shared.DesktopStyle.px(15); color: beosMenu.opened ? Colors.onText : Colors.accent }
                         UiLabel { text: "OniNix"; font.pixelSize: Shared.DesktopStyle.px(12); font.weight: Font.DemiBold; color: beosMenu.opened ? Colors.onText : Colors.foreground; wrapMode: Text.NoWrap; maximumLineCount: 1 }
                     }
                     MouseArea {

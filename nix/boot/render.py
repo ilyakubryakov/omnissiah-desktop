@@ -1,12 +1,40 @@
+"""Render OniNix Relay boot assets from the brand palette, without editing artwork."""
 from pathlib import Path
+import re
+import struct
 import sys
 import tomllib
+import zlib
+
+
+def solid_png(hex_color):
+    """Build a 1x1 RGB PNG from #RRGGBB using only the Python standard library."""
+    rgb = bytes.fromhex(hex_color.lstrip('#'))
+    raw = b'\x00' + rgb
+
+    def chunk(tag, data):
+        return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    return (
+        b'\x89PNG\r\n\x1a\n'
+        + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 2, 0, 0, 0))
+        + chunk(b'IDAT', zlib.compress(raw))
+        + chunk(b'IEND', b'')
+    )
+
 
 palette_path, source_path, output_path = map(Path, sys.argv[1:])
 palette = tomllib.loads(palette_path.read_text())
-geometry = tomllib.loads((source_path / 'geometry.toml').read_text())['boot']
-replacements = {'@THEME_DIR@': str(output_path / 'share/plymouth/themes/oninix')}
+geometry_doc = tomllib.loads((source_path / 'geometry.toml').read_text())
+geometry = geometry_doc['boot']
+login_geometry = geometry_doc['login']
+overlap = geometry.keys() & login_geometry.keys()
+if overlap:
+    raise SystemExit('geometry.toml: duplicate boot and login keys: ' + ', '.join(sorted(overlap)))
+theme_dir = output_path / 'share/plymouth/themes/oninix'
+replacements = {'@THEME_DIR@': str(theme_dir)}
 replacements.update({f'@geo_{name}@': str(value) for name, value in geometry.items()})
+replacements.update({f'@geo_{name}@': str(value) for name, value in login_geometry.items()})
 for name, value in palette.items():
     if isinstance(value, str) and value.startswith('#'):
         replacements[f'@{name}@'] = value
@@ -20,6 +48,10 @@ for source, destination in [
     text = (source_path / source).read_text()
     for token, value in replacements.items():
         text = text.replace(token, value)
-    if '@geo_' in text:
-        raise SystemExit(f'{source}: geometry.toml lacks a value this template uses')
+    leftover = re.search(r'@[A-Za-z0-9_]+@', text)
+    if leftover:
+        raise SystemExit(f'{source}: unresolved template token {leftover.group(0)}')
     (output_path / destination).write_text(text)
+
+(theme_dir / 'field-bg.png').write_bytes(solid_png(palette['background']))
+(theme_dir / 'field-border.png').write_bytes(solid_png(palette['accent']))

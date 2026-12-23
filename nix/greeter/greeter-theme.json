@@ -1,13 +1,13 @@
 {
-  "generated": "Generated from desktop/themes/omnissiah/colors.toml, desktop/themes/ui-metrics.toml and nix/boot/geometry.toml.",
+  "generated": "Generated from nix/boot/brand-colors.toml, desktop/themes/ui-metrics.toml and nix/boot/geometry.toml.",
   "colors": {
-    "background": "#0a0909",
-    "field": "#121010",
-    "text": "#f3cba2",
-    "soft": "#d9c4a3",
-    "muted": "#a68a6f",
-    "accent": "#c1893e",
-    "error": "#b8473a"
+    "background": "#171719",
+    "field": "#212124",
+    "text": "#f5efe1",
+    "soft": "#d6cec1",
+    "muted": "#a19a90",
+    "accent": "#ff9953",
+    "error": "#de551a"
   },
   "metrics": {
     "font_family": "Inter",

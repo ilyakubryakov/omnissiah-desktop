@@ -352,7 +352,7 @@ ColumnLayout {
         id: wallpaperGroup
         visible: root.section === "themes" && root.themeTab === "wallpaper"
         title: "Wallpaper"
-        footer: root.liveWallpaperView ? "" : "Lock screen follows the current wallpaper with blur. The login screen and boot keep the dark Mechanicus artwork."
+        footer: root.liveWallpaperView ? "" : "Lock screen follows the current wallpaper with blur. Startup and sign-in use the dark OniNix Relay artwork."
         Timer {
             interval: 15000
             repeat: true

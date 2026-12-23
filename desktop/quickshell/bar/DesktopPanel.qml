@@ -167,19 +167,25 @@ FloatingWindow {
                 event.accepted = true
             }
         }
-        Rectangle { anchors.fill: parent; radius: Shared.DesktopStyle.radiusWindow; color: Colors.surface; border.width: Shared.DesktopStyle.stroke; border.color: Colors.windowOutline }
+        Rectangle {
+            anchors.fill: parent
+            radius: Shared.DesktopStyle.radiusWindow
+            color: Colors.surface
+            border.pixelAligned: false
+            border.width: Shared.DesktopStyle.windowStroke(Screen.name, Screen.devicePixelRatio)
+            border.color: Colors.windowOutline
+        }
         ColumnLayout {
             anchors.fill: parent; anchors.margins: Shared.DesktopStyle.space4; spacing: Shared.DesktopStyle.space4
             RowLayout {
                 Layout.fillWidth: true; spacing: Shared.DesktopStyle.space4
                 Item {
                     Layout.preferredWidth: root.navigationWidth; Layout.preferredHeight: Shared.DesktopStyle.px(44)
-                    Image {
-                        width: Shared.DesktopStyle.px(44); height: Shared.DesktopStyle.px(44)
-                        source: "../assets/mechanicus.png"
-                        readonly property int rasterSize: Math.ceil(width * (root.screen ? root.screen.devicePixelRatio : 1))
-                        sourceSize: Qt.size(rasterSize, rasterSize); fillMode: Image.PreserveAspectFit; smooth: true; mipmap: true
-                        Accessible.ignored: true
+                    BrandEmblem {
+                        y: Shared.DesktopStyle.px(2)
+                        size: Shared.DesktopStyle.px(40)
+                        monochrome: false
+                        badge: true
                     }
                     UiLabel { x: Shared.DesktopStyle.px(54); anchors.verticalCenter: parent.verticalCenter; text: "Control Station"; font.pixelSize: Shared.DesktopStyle.textLabel; font.weight: Font.DemiBold }
                     MouseArea { anchors.fill: parent; cursorShape: Qt.SizeAllCursor; onPressed: root.startSystemMove() }

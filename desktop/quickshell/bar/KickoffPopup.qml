@@ -255,7 +255,7 @@ PanelWindow {
                     anchors { fill: parent; leftMargin: Shared.DesktopStyle.space4; rightMargin: Shared.DesktopStyle.space4 }
                     spacing: Shared.DesktopStyle.space3
 
-                    UiIcon { text: "\u{F313}"; size: Shared.DesktopStyle.px(20); color: Colors.accent }
+                    BrandEmblem { size: Shared.DesktopStyle.px(20); color: Colors.accent }
 
                     Rectangle {
                         Layout.fillWidth: true

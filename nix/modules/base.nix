@@ -8,7 +8,7 @@ let
     postBuild = ''
       rm "$out/bin/fastfetch"
       makeWrapper ${lib.getExe pkgs.python3} "$out/bin/fastfetch" \
-        --add-flags "${../../desktop/fastfetch/fit.py} ${lib.getExe pkgs.fastfetch} ${../../desktop/fastfetch/config.jsonc} ${../../desktop/quickshell/assets/mechanicus.png}"
+        --add-flags "${../../desktop/fastfetch/fit.py} ${lib.getExe pkgs.fastfetch} ${../../desktop/fastfetch/config.jsonc} ${../../desktop/fastfetch/oninix-emblem.png} ${../../desktop/fastfetch/relay.ans}"
     '';
   };
 in

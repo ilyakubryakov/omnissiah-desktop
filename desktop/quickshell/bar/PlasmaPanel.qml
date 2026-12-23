@@ -504,7 +504,14 @@ PanelWindow {
 
                     UiIcon {
                         anchors.centerIn: parent
-                        text: ShellLayout.plasmaLauncher === "launchpad" ? "\u{F003B}" : "\u{F313}"
+                        visible: ShellLayout.plasmaLauncher === "launchpad"
+                        text: "\u{F003B}"
+                        size: Shared.DesktopStyle.px(20)
+                        color: kickoff.opened ? Colors.onText : Colors.accent
+                    }
+                    BrandEmblem {
+                        anchors.centerIn: parent
+                        visible: ShellLayout.plasmaLauncher !== "launchpad"
                         size: Shared.DesktopStyle.px(20)
                         color: kickoff.opened ? Colors.onText : Colors.accent
                     }

@@ -8,28 +8,28 @@ terminal-top: "20%"
 terminal-width: "90%"
 terminal-height: "65%"
 + label {
-  left = 6%
+  left = 4%
   top = 18%
-  width = 40%
+  width = 48%
   height = 32
-  text = "OMNISSIAH"
+  text = "ONINIX RELAY"
   font = "OniNix Sans Regular 24"
   color = "@accent@"
 }
 + label {
-  left = 6%
-  top = 23%
-  width = 40%
+  left = 4%
+  top = 24%
+  width = 48%
   height = 32
-  text = "ONINIX / NIXOS"
+  text = "NIXOS"
   font = "OniNix Sans Regular 24"
   color = "@foreground@"
 }
 + boot_menu {
-  left = 6%
+  left = 4%
   top = 34%
-  width = 82%
-  height = 35%
+  width = 58%
+  height = 38%
   item_font = "OniNix Sans Regular 24"
   selected_item_font = "OniNix Sans Regular 24"
   item_color = "@muted@"
@@ -42,17 +42,17 @@ terminal-height: "65%"
 }
 + label {
   id = "__timeout__"
-  left = 6%
-  top = 78%
-  width = 40%
+  left = 4%
+  top = 77%
+  width = 50%
   height = 32
   text = "Booting in %d seconds"
   font = "OniNix Sans Regular 24"
   color = "@accent@"
 }
 + label {
-  left = 6%
-  top = 85%
+  left = 4%
+  top = 84%
   width = 88%
   height = 32
   text = "Enter: boot    Arrows: select    e: edit    c: console"

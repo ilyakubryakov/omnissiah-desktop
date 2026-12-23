@@ -1,6 +1,6 @@
 [Plymouth Theme]
 Name=OniNix
-Description=Mechanicus artwork with a quiet brass pulse
+Description=OniNix Relay emblem with quiet pulse and encrypted disk prompt
 ModuleName=script
 
 [script]

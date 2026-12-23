@@ -4,9 +4,9 @@ let
     nativeBuildInputs = [ pkgs.python3 pkgs.grub2 ];
   } ''
     mkdir -p "$out/grub" "$out/share/plymouth/themes/oninix"
-    cp ${../boot/mechanicus-dark.png} "$out/grub/background.png"
-    cp ${../boot/mechanicus.png} "$out/share/plymouth/themes/oninix/mechanicus.png"
-    python3 ${../boot/render.py} ${../../desktop/themes/omnissiah/colors.toml} ${../boot} "$out"
+    cp ${../boot/grub-background.png} "$out/grub/background.png"
+    cp ${../boot/plymouth-emblem.png} "$out/share/plymouth/themes/oninix/plymouth-emblem.png"
+    python3 ${../boot/render.py} ${../boot/brand-colors.toml} ${../boot} "$out"
     grub-mkfont --name="OniNix Sans" --size=24 --output="$out/grub/oninix.pf2" \
       ${pkgs.dejavu_fonts.minimal}/share/fonts/truetype/DejaVuSans.ttf
   '';
@@ -22,6 +22,7 @@ lib.mkIf config.oninix.enable {
       configurationLimit = lib.mkDefault 20;
       theme = "${artwork}/grub";
       splashImage = null;
+      gfxmodeEfi = lib.mkDefault "5120x2160,3840x2160,3200x2000,2560x1600,2560x1440,2560x1080,1920x1200,1920x1080,1280x720,1024x768,auto";
       font = "${artwork}/grub/oninix.pf2";
     };
   };

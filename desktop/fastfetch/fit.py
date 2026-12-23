@@ -38,8 +38,25 @@ def clipped(text, limit):
     return ''.join(token for token, _ in parts) + '\x1b[0m'
 
 
+def select_logo(columns, rows, use_image, image, ansi=None, no_color=False):
+    image_width = 0
+    position = 'left'
+    if use_image and columns >= 96 and rows >= 22:
+        image_width = min(42, columns // 3, (rows - 6) * 2)
+    elif use_image and columns >= 54 and rows >= 30:
+        image_width = min(24, (rows - 18) * 2)
+        position = 'top'
+    if image_width and image and Path(image).is_file():
+        logo = {'type': 'kitty', 'source': str(image), 'width': image_width,
+                'position': position, 'padding': {'right': 3, 'bottom': 1}}
+        return logo, (image_width + 3 if position == 'left' else 0)
+    if not no_color and ansi and Path(ansi).is_file() and columns >= 96 and rows >= 24:
+        return {'type': 'file-raw', 'source': str(ansi), 'padding': {'right': 2}}, 50
+    return {'type': 'none'}, 0
+
+
 def main():
-    binary, config_path, image, *args = sys.argv[1:]
+    binary, config_path, image, ansi_path, *args = sys.argv[1:]
     config_home = Path(os.getenv('XDG_CONFIG_HOME') or Path.home() / '.config')
     user_config = config_home / 'fastfetch' / 'config.jsonc'
     legacy_config = Path.home() / '.fastfetch' / 'config.jsonc'
@@ -50,17 +67,9 @@ def main():
     columns, rows = shutil.get_terminal_size()
     use_image = (os.environ.get('TERM') == 'xterm-kitty' or os.environ.get('KITTY_WINDOW_ID'))
     use_image = use_image and not (os.environ.get('TMUX') or os.environ.get('STY'))
-    image_width = 0
-    position = 'left'
-    if use_image and columns >= 96 and rows >= 22:
-        image_width = min(42, columns // 3, (rows - 6) * 2)
-    elif use_image and columns >= 54 and rows >= 30:
-        image_width = min(24, (rows - 18) * 2)
-        position = 'top'
-    logo = {'type': 'none'}
-    if image_width:
-        logo = {'type': 'kitty', 'source': image, 'width': image_width,
-                'position': position, 'padding': {'right': 3, 'bottom': 1}}
+    logo, logo_reserve = select_logo(
+        columns, rows, use_image, image, ansi=ansi_path, no_color='NO_COLOR' in os.environ,
+    )
 
     if columns < 90 or rows < 30:
         omitted = {'board', 'shell', 'display', 'localip', 'custom', 'break'}
@@ -77,7 +86,7 @@ def main():
         if isinstance(module, dict) and module['type'] == 'shell':
             module.update(type='custom', format=shell.replace('{', '{{'))
 
-    width = max(1, columns - (image_width + 3 if image_width and position == 'left' else 0) - 1)
+    width = max(1, columns - logo_reserve - 1)
     config['display']['key']['width'] = 12 if width >= 44 else 8 if width >= 24 else 0
     if width < 24:
         config['display']['key']['type'] = 'none'

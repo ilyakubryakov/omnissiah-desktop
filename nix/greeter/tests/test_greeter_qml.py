@@ -13,7 +13,7 @@ import unittest
 GREETER = Path(__file__).resolve().parents[1]
 UI = GREETER / 'quickshell'
 THEME = GREETER / 'greeter-theme.json'
-EMBLEM = GREETER.parent / 'boot/mechanicus.png'
+EMBLEM = GREETER.parent / 'boot/plymouth-emblem.png'
 PROBLEM = re.compile(r'\b(WARN|ERROR|CRITICAL|FATAL)\b|qml:.*(Error|undefined)|is not a type|Unable to assign')
 
 PROBE = """import QtQuick
@@ -482,7 +482,7 @@ ShellRoot {
                 self.assertIsNone(re.search(r'#[0-9a-fA-F]{3,8}\b', text))
                 self.assertIsNone(re.search(r'rgba?\(', text))
         theme = json.loads(THEME.read_text())
-        palette = tomllib.loads((GREETER.parents[1] / 'desktop/themes/omnissiah/colors.toml').read_text())
+        palette = tomllib.loads((GREETER.parent / 'boot/brand-colors.toml').read_text())
         geometry = tomllib.loads((GREETER.parent / 'boot/geometry.toml').read_text())
         self.assertEqual(theme['colors']['background'], palette['dark_background'])
         self.assertEqual(theme['colors']['field'], palette['background'])

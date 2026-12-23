@@ -22,24 +22,40 @@ Item {
     implicitWidth: loader.item ? loader.item.implicitWidth : 0
     implicitHeight: compactSlot > 0 ? compactSlot : (loader.item && vertical ? loader.item.implicitHeight : slotHeight)
 
+    function activate() {
+        if (shown) loader.item?.activate()
+    }
+
     Loader {
         id: loader
         height: root.compactSlot > 0 ? root.compactSlot : (root.vertical ? implicitHeight : parent.height)
         sourceComponent: ({
-            applications: applications, notebook: notebook, tray: tray, network: network, battery: battery,
-            recording: recording, awake: awake, capture: capture, microphone: microphone,
+            applications: applications, notebook: notebook, tray: tray, network: network, battery: battery, draw: draw,
+            displays: displays, recording: recording, awake: awake, capture: capture, microphone: microphone,
             notifications: notifications, volume: volume, clock: clock, controls: controls
         })[root.token] || null
     }
 
     Component {
         id: applications
-        Seg { glyph: "\u{F313}"; toolTip: "Applications"; tint: Colors.accent; onClicked: root.bar.openPanel("launchpad") }
+        Seg {
+            id: appsSeg
+            toolTip: "Applications"
+            tint: Colors.accent
+            iconComponent: Component {
+                BrandEmblem {
+                    size: Math.max(Shared.DesktopStyle.iconSmall, Colors.fontSize + Shared.DesktopStyle.gapHair)
+                    color: appsSeg.glyphColor
+                }
+            }
+            onClicked: root.bar.openPanel("launchpad")
+        }
     }
     Component {
         id: notebook
         Seg {
             glyph: "\u{F03EB}"
+            label: root.showName ? "Notebook" : ""
             toolTip: MeetingsData.active ? "Meeting recording · " + MeetingsData.clock(MeetingsData.active.elapsed) : "Notebook"
             tint: MeetingsData.active ? Colors.red : Colors.accent
             onClicked: root.bar.openPanel("notebook")
