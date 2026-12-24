@@ -53,5 +53,5 @@ for source, destination in [
         raise SystemExit(f'{source}: unresolved template token {leftover.group(0)}')
     (output_path / destination).write_text(text)
 
-(theme_dir / 'field-bg.png').write_bytes(solid_png(palette['background']))
+(theme_dir / 'field-bg.png').write_bytes(solid_png(palette['dark_background']))
 (theme_dir / 'field-border.png').write_bytes(solid_png(palette['accent']))

@@ -1,6 +1,6 @@
 [Plymouth Theme]
 Name=OniNix
-Description=OniNix Relay emblem with quiet pulse and encrypted disk prompt
+Description=OniNix Relay emblem with static status and encrypted disk prompt
 ModuleName=script
 
 [script]

@@ -14,7 +14,7 @@ terminal-height: "65%"
   height = 32
   text = "ONINIX RELAY"
   font = "OniNix Sans Regular 24"
-  color = "@accent@"
+  color = "@bright_foreground@"
 }
 + label {
   left = 4%
@@ -32,8 +32,8 @@ terminal-height: "65%"
   height = 38%
   item_font = "OniNix Sans Regular 24"
   selected_item_font = "OniNix Sans Regular 24"
-  item_color = "@muted@"
-  selected_item_color = "@bright_foreground@"
+  item_color = "@foreground@"
+  selected_item_color = "@accent@"
   item_height = 38
   item_spacing = 8
   icon_width = 0
@@ -57,5 +57,5 @@ terminal-height: "65%"
   height = 32
   text = "Enter: boot    Arrows: select    e: edit    c: console"
   font = "OniNix Sans Regular 24"
-  color = "@muted@"
+  color = "@foreground@"
 }

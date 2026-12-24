@@ -29,12 +29,8 @@ FocusScope {
     }
 
     Component.onCompleted: focusField()
-    onBusyChanged: {
-        if (busy) fall.stop()
-        Qt.callLater(focusField)
-    }
+    onBusyChanged: Qt.callLater(focusField)
     onPrimaryChanged: {
-        if (!primary) fall.stop()
         heartbeatPending = false
         Qt.callLater(focusField)
     }
@@ -110,55 +106,6 @@ FocusScope {
         sourceSize.height: Math.ceil(height)
         smooth: true
         asynchronous: false
-        visible: !fall.running
-    }
-
-    // One cached image, sliced into cells. The field stays live throughout.
-    NumberAnimation {
-        id: fall
-        target: cascade
-        property: "tick"
-        from: 0
-        to: 54
-        duration: 1080
-    }
-
-    Item {
-        id: cascade
-        anchors.fill: emblem
-        clip: true
-        property real tick: 0
-        property bool started: false
-        readonly property bool ready: view.primary && view.visible && view.windowLive && width > 0 && height > 0
-                                      && !view.busy && emblem.status === Image.Ready
-        function startOnce() {
-            if (started || !ready) return
-            started = true
-            fall.start()
-        }
-        Component.onCompleted: startOnce()
-        onReadyChanged: Qt.callLater(startOnce)
-        Repeater {
-            model: fall.running ? 36 : 0
-            delegate: Item {
-                id: strip
-                required property int index
-                readonly property int delay: (index * 13 + index * index * 3) % 23
-                readonly property real t: Math.max(0, Math.min(1, (cascade.tick - delay) / 32))
-                x: Math.round(index * cascade.width / 36)
-                width: Math.round((index + 1) * cascade.width / 36) - x
-                height: cascade.height
-                clip: true
-                Image {
-                    source: emblem.source
-                    sourceSize: emblem.sourceSize
-                    width: cascade.width
-                    height: cascade.height
-                    x: -strip.x
-                    y: Math.round(height * (strip.t * strip.t - 1))
-                }
-            }
-        }
     }
 
     // The guard owns the connection deadline and recovery. Keep the error
@@ -211,20 +158,7 @@ FocusScope {
         color: Theme.accent
         font.family: Theme.bootFont
         font.pixelSize: view.dotsPixels
-        visible: opacity > 0
-        opacity: view.showing === "busy" ? pulse.level : 0
-        Behavior on opacity { enabled: view.showing !== "busy"; NumberAnimation { duration: 150 } }
-
-        QtObject {
-            id: pulse
-            property real level: 1
-        }
-        SequentialAnimation {
-            running: view.showing === "busy"
-            loops: Animation.Infinite
-            NumberAnimation { target: pulse; property: "level"; from: 1; to: 0.35; duration: 900; easing.type: Easing.InOutSine }
-            NumberAnimation { target: pulse; property: "level"; from: 0.35; to: 1; duration: 900; easing.type: Easing.InOutSine }
-        }
+        visible: view.showing === "busy"
     }
 
     Item {
@@ -264,19 +198,15 @@ FocusScope {
 
     Rectangle {
         id: fieldBox
-        property real shift: 0
         width: Math.round(Theme.fieldWidth * view.unit)
         height: Math.round(Theme.fieldHeight * view.unit)
-        x: Math.round((view.width - width) / 2 + shift)
+        x: Math.round((view.width - width) / 2)
         y: Math.round(dots.y + dots.height / 2 - height / 2)
         radius: Math.round(Theme.fieldRadius * view.unit)
         color: Theme.field
         border.width: Math.max(1, Math.round(Theme.borderWidth * view.unit))
-        border.color: Auth.rejected ? Theme.error : Theme.accent
-        visible: opacity > 0
-        opacity: view.showing === "input" ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: 150 } }
-        Behavior on border.color { ColorAnimation { duration: 150 } }
+        border.color: Auth.rejected ? Theme.text : Theme.accent
+        visible: view.showing === "input"
 
         TextInput {
             id: field
@@ -294,11 +224,7 @@ FocusScope {
             font.family: Theme.fontFamily
             font.pixelSize: Theme.points(Theme.labelSize, view.height)
             inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
-            onTextEdited: {
-                cascade.started = true
-                fall.stop()
-                Auth.clearMessage()
-            }
+            onTextEdited: Auth.clearMessage()
             onAccepted: {
                 if (!Auth.canSubmit) return
                 const secret = text
@@ -318,14 +244,6 @@ FocusScope {
                 Auth.clearMessage()
             }
         }
-
-        SequentialAnimation {
-            id: shake
-            NumberAnimation { target: fieldBox; property: "shift"; to: -8 * view.unit; duration: 50 }
-            NumberAnimation { target: fieldBox; property: "shift"; to: 8 * view.unit; duration: 70 }
-            NumberAnimation { target: fieldBox; property: "shift"; to: -4 * view.unit; duration: 50 }
-            NumberAnimation { target: fieldBox; property: "shift"; to: 0; duration: 50 }
-        }
     }
 
     Text {
@@ -338,24 +256,16 @@ FocusScope {
         font.pixelSize: Theme.points(Theme.labelSize, view.height)
     }
 
-    Connections {
-        target: Auth
-        enabled: view.primary
-        function onDenied() { shake.restart() }
-    }
-
     Text {
         id: notice
-        visible: view.primary && opacity > 0
+        visible: view.showing === "input" && Auth.message !== ""
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: fieldBox.bottom
         anchors.topMargin: Math.round(14 * view.unit)
         text: Auth.message
-        color: Theme.muted
+        color: Theme.error
         font.family: Theme.fontFamily
         font.pixelSize: Theme.points(Theme.captionSize, view.height)
-        opacity: Auth.message !== "" && view.showing === "input" ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: 200 } }
     }
 
     component PowerGlyph: Item {
@@ -396,7 +306,6 @@ FocusScope {
             color: button.armed ? Theme.error : hover.hovered || button.activeFocus ? Theme.text : Theme.muted
             font.family: Theme.monoFamily
             font.pixelSize: Math.round(20 * view.unit)
-            Behavior on color { ColorAnimation { duration: 150 } }
         }
         HoverHandler { id: hover }
         TapHandler { onTapped: button.press() }

@@ -14,34 +14,6 @@ GREETER = Path(__file__).resolve().parents[1]
 UI = GREETER / 'quickshell'
 THEME = GREETER / 'greeter-theme.json'
 EMBLEM = GREETER.parent / 'boot/plymouth-emblem.png'
-MOTION = """import QtQuick
-import Quickshell
-
-ShellRoot {
-    FloatingWindow {
-        implicitWidth: 1280
-        implicitHeight: 720
-        GreeterView { id: main; anchors.fill: parent }
-        GreeterView { id: side; anchors.fill: parent; primary: false }
-    }
-    function strips(view) {
-        return view.children.find(child => child.tick !== undefined).children.length - 1
-    }
-    Timer {
-        running: main.windowLive
-        interval: 250
-        onTriggered: {
-            const counts = [strips(main), strips(side)]
-            main.primary = false
-            main.primary = true
-            Qt.callLater(() => {
-                console.log("FACTS " + JSON.stringify(counts.concat(strips(main))))
-                Qt.quit()
-            })
-        }
-    }
-}
-"""
 
 PROBLEM = re.compile(r'\b(WARN|ERROR|CRITICAL|FATAL)\b|qml:.*(Error|undefined)|is not a type|Unable to assign')
 
@@ -492,10 +464,12 @@ ShellRoot {
         self.assertNotIn("LOGIN SERVICE UNAVAILABLE", facts["texts"])
         self.assertFalse(any("greetd unavailable" in text for text in facts["texts"]))
 
-    def test_columns_only_fall_once_on_the_active_screen(self):
-        counts, output = self.probe(MOTION)
-        self.assertFalse(self.problems(output), output)
-        self.assertEqual(counts, [36, 0, 0])
+    def test_login_stays_static_including_authentication_and_errors(self):
+        view = (UI / 'GreeterView.qml').read_text()
+        self.assertNotRegex(view, r'[A-Za-z]*Animation\b|Behavior on|\bTransition\b|\bshake\b|\bcascade\b')
+        self.assertIn('text: Auth.message', view)
+        self.assertIn('visible: view.showing === "busy"', view)
+        self.assertEqual(len(set(json.loads(THEME.read_text())['colors'].values())), 4)
 
     def test_emblem_sits_where_plymouth_draws_it(self):
         facts, _ = self.probe()
@@ -527,12 +501,12 @@ ShellRoot {
         palette = tomllib.loads((GREETER.parent / 'boot/brand-colors.toml').read_text())
         geometry = tomllib.loads((GREETER.parent / 'boot/geometry.toml').read_text())
         self.assertEqual(theme['colors']['background'], palette['dark_background'])
-        self.assertEqual(theme['colors']['field'], palette['background'])
+        self.assertEqual(theme['colors']['field'], palette['dark_background'])
         self.assertEqual(theme['colors']['text'], palette['bright_foreground'])
         self.assertEqual(theme['colors']['soft'], palette['foreground'])
-        self.assertEqual(theme['colors']['muted'], palette['muted'])
+        self.assertEqual(theme['colors']['muted'], palette['foreground'])
         self.assertEqual(theme['colors']['accent'], palette['accent'])
-        self.assertEqual(theme['colors']['error'], palette['red'])
+        self.assertEqual(theme['colors']['error'], palette['accent'])
         self.assertEqual(theme['boot'], geometry['boot'])
         self.assertEqual(theme['metrics']['field_width'], geometry['login']['field_width'])
         self.assertEqual(theme['metrics']['field_height'], geometry['login']['field_height'])

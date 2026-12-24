@@ -16,7 +16,7 @@ Singleton {
     readonly property color soft: values.colors?.soft ?? "white"
     readonly property color muted: values.colors?.muted ?? "gray"
     readonly property color accent: values.colors?.accent ?? "white"
-    readonly property color error: values.colors?.error ?? "red"
+    readonly property color error: values.colors?.error ?? "white"
 
     readonly property var metrics: values.metrics ?? ({})
     readonly property string fontFamily: metrics.font_family ?? "sans-serif"

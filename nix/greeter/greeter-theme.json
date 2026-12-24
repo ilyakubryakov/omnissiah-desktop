@@ -2,12 +2,12 @@
   "generated": "Generated from nix/boot/brand-colors.toml, desktop/themes/ui-metrics.toml and nix/boot/geometry.toml.",
   "colors": {
     "background": "#171719",
-    "field": "#212124",
+    "field": "#171719",
     "text": "#f5efe1",
     "soft": "#d6cec1",
-    "muted": "#a19a90",
+    "muted": "#d6cec1",
     "accent": "#ff9953",
-    "error": "#de551a"
+    "error": "#ff9953"
   },
   "metrics": {
     "font_family": "Inter",
