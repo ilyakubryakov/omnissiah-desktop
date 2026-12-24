@@ -129,16 +129,18 @@ class CommandPaletteBackendTest(unittest.TestCase):
         self.session = commands.Session(self.launcher)
 
     def test_launcher_cli_routes_all_scopes_via_ipc_and_offers_recovery(self):
+        tools = (QUICKSHELL / "bar/ToolsPanel.qml").read_text()
+        self.assertIn('["oninix-shell", "ipc", "call", "--", "cheat", "show"]', tools)
         main = runpy.run_path(str(BIN / "oninix-launcher"))["main"]
         with patch.dict(os.environ, WAYLAND_DISPLAY="", PATH="", USER=""), patch.object(sys, "argv", ["oninix-launcher"]), \
                 patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=b"true\n")) as ipc:
             main()
-            self.assertEqual(ipc.call_args.args[0], ["oninix-shell", "ipc", "call", "commands", "toggle"])
+            self.assertEqual(ipc.call_args.args[0], ["oninix-shell", "ipc", "call", "--", "commands", "toggle"])
             for flag, expected in (("actions", "actions"), ("agents", "agents"), ("projects", "projects"),
                                    ("shelf", "shelf"), ("apps", "apps"), ("files", "files"), ("search", "files")):
                 sys.argv[:] = ["oninix-launcher", "--show-" + flag]
                 main()
-                self.assertEqual(ipc.call_args.args[0], ["oninix-shell", "ipc", "call", "commands", "show", expected])
+                self.assertEqual(ipc.call_args.args[0], ["oninix-shell", "ipc", "call", "--", "commands", "show", expected])
             for scope in ("projects", "files", "agents", "actions"):
                 sys.argv[:] = ["oninix-launcher", scope]
                 main()

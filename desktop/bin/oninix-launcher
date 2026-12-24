@@ -599,7 +599,7 @@ def run_action(key: str) -> None:
 
 def show_palette(scope: str | None) -> None:
     args = ["show", scope] if scope else ["toggle"]
-    command = [resolve_executable("oninix-shell") or "oninix-shell", "ipc", "call", "commands", *args]
+    command = [resolve_executable("oninix-shell") or "oninix-shell", "ipc", "call", "--", "commands", *args]
     try:
         panel = subprocess.run(command, capture_output=True, timeout=2, check=False)
         if panel.returncode == 0 and panel.stdout.strip() == b"true":

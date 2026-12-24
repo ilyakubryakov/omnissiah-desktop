@@ -20,7 +20,7 @@ ColumnLayout {
             {label: "Displays", bind: "displays: quick layout switcher (extend / mirror / external / laptop)", glyph: "\u{F0379}", command: ["oninix-shell", "ipc", "call", "displays", "toggle"]},
             {label: "Windows", bind: "window and workspace overview", glyph: "\u{F0574}", command: ["oninix-shell", "ipc", "call", "tools", "toggle", "overview"]},
             {label: "Clipboard", bind: "clipboard with previews", glyph: "\u{F014C}", command: ["oninix-shell", "ipc", "call", "tools", "toggle", "clipboard"]},
-            {label: "Keyboard shortcuts", bind: "this cheatsheet", glyph: "\u{F030C}", command: ["oninix-shell", "ipc", "call", "cheat", "show"]}
+            {label: "Keyboard shortcuts", bind: "this cheatsheet", glyph: "\u{F030C}", command: ["oninix-shell", "ipc", "call", "--", "cheat", "show"]}
         ]},
         {title: "System", tiles: [
             {label: "System monitor", glyph: "\u{F029A}", command: ["oninix-app", "kitty", "-e", "btop"]},
