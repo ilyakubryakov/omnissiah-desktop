@@ -22,6 +22,19 @@
       # subprocesses entering and leaving /proc between review and confirmation.
       forgeBraidFor = host: forgebraid.packages.${host}.forgebraid.overrideAttrs (old: {
         dontUseCargoParallelTests = true;
+        # The Iced layout tests use the default font at fixed pixel widths.
+        # Expose only DejaVu Sans so fallback order cannot select a monospace face.
+        preCheck = ''
+          export HOME="$TMPDIR"
+          mkdir -p "$HOME/.fonts"
+          fonts=${nixpkgs.legacyPackages.${host}.dejavu_fonts}/share/fonts/truetype
+          for face in DejaVuSans.ttf DejaVuSans-Bold.ttf; do
+            test -r "$fonts/$face"
+            ln -s "$fonts/$face" "$HOME/.fonts/"
+          done
+          export FONTCONFIG_FILE="$HOME/check-fonts.conf"
+          echo "<fontconfig><dir>$HOME/.fonts</dir></fontconfig>" > "$FONTCONFIG_FILE"
+        '';
         # The CLI explains a rejected confirmation on stdout.
         patches = (old.patches or [ ]) ++ [ ./nix/pkgs/forgebraid-remove-diagnostics.patch ];
       });
