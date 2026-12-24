@@ -279,6 +279,59 @@ class PanelRestartAndAiChipTests(unittest.TestCase):
             config_file.write_text(json.dumps(data))
             self.assertEqual(shell.preferences()['aiChip'], {'pinned': ['claude'], 'window': 'long'})
 
+class LayerLoginTests(unittest.TestCase):
+    def test_compositor_preference_and_config_argument(self):
+        source = (ROOT / 'nix/layer/oninix-layer-compositor').read_text()
+        launch = source[source.index('config=$(realpath'):]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / 'test share/hypr/hyprland.lua'
+            config.parent.mkdir(parents=True)
+            config.touch()
+            env = dict(os.environ, ONINIX_SHARE=str(config.parents[1]))
+            for name in ('hyprland', 'Hyprland', 'start-hyprland'):
+                program = root / name
+                program.write_text('#!/bin/sh\nprintf "%s\\n" "$0" "$@"\n')
+                program.chmod(0o755)
+                command = launch.replace('/usr/bin/', './')
+                result = subprocess.run(['sh', '-ec', command], cwd=root, env=env,
+                                        capture_output=True, text=True, check=True)
+                separator = ['--'] if name == 'start-hyprland' else []
+                self.assertEqual(result.stdout.splitlines(), ['./' + name, *separator, '--config', str(config)])
+
+    def test_sddm_build_accounts_and_admin_overrides(self):
+        install = (ROOT / 'oninix-install').read_text()
+        setup = install[install.index('hidden=/etc/sddm'):install.index('if [[ $action == uninstall && ! -d $registry')]
+        cleanup = install[install.index('        if [[ -f $saved'):install.index('        rm -f "$launcher"')]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            etc = root / 'etc'
+            etc.mkdir()
+            (etc / 'group').write_text('nixbld:x:30000:nixbld1,nixbld2\n')
+            (etc / 'passwd').write_text('nixbld1:x:30001:30000::/var/empty:/sbin/nologin\n'
+                                        'nixbld2:x:30002:30000::/var/empty:/usr/sbin/nologin\n'
+                                        'nixbld3:x:30003:30000::/var/empty:/bin/bash\n'
+                                        'nixbld4:x:30004:50000::/var/empty:/sbin/nologin\n'
+                                        'human:x:1000:30000::/home/human:/bin/bash\n')
+            script = setup.replace('/etc/', './etc/').replace('/usr/lib/', './usr/lib/')
+            def run(action):
+                subprocess.run(['bash', '-euc', script + action], cwd=root, check=True,
+                               env=dict(os.environ, registry=tmp, temp=tmp))
+            target = etc / 'sddm.conf.d/60-oninix-build-users.conf'
+            run('hide_build_users')
+            self.assertEqual(target.read_text(), '[Users]\nHideUsers=nixbld1,nixbld2\n')
+            run(cleanup)
+            self.assertFalse(target.exists())
+            (etc / 'sddm.conf').write_text('[Users]\nHideUsers=local\n')
+            run('hide_build_users')
+            self.assertFalse(target.exists())
+            (etc / 'sddm.conf').unlink()
+            run('hide_build_users')
+            target.write_text('# local edit\n')
+            run(cleanup)
+            run('hide_build_users')
+            self.assertEqual(target.read_text(), '# local edit\n')
+
 class LayerDbusLinkTest(unittest.TestCase):
     SERVICES = {
         'org.freedesktop.FileManager1.service': 'org.freedesktop.FileManager1',

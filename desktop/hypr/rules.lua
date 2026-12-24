@@ -45,7 +45,7 @@ hl.layer_rule({ match = { namespace = "^(quickshell.*)$" }, no_anim = true })
 
 hl.window_rule({ match = { class = "^(org\\.quickshell)$", title = "^(Wallpaper (for .*|gallery|collection)|Live wallpapers)$" }, float = true, center = true })
 hl.window_rule({ match = { class = "^(org\\.quickshell)$", title = "^(Music visualizer)$" }, float = true, center = true, idle_inhibit = "none" })
-hl.window_rule({ match = { class = "^(org\\.quickshell)$", title = "^(Control Station)$" }, float = true, center = true, no_anim = true, border_size = 0, no_blur = true, rounding = 22, rounding_power = 2 })
+hl.window_rule({ match = { class = "^(org\\.quickshell)$", title = "^(Control Station)$" }, float = true, center = true, no_anim = true, border_size = 0, no_blur = true, rounding = 20, rounding_power = 2 })
 
 hl.layer_rule({ match = { namespace = "^oninix-(panel|omarchy-bar|dock|plasma-panel|beos-deskbar)$" }, blur = true, ignore_alpha = 0.05, no_anim = true })
 hl.window_rule({ match = { class = "^(org\\.quickshell)$", title = "^(Launchpad)$" }, float = true, center = true, no_anim = true, no_blur = true })

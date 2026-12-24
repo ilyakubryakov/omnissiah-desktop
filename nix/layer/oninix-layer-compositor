@@ -31,12 +31,12 @@ if [ "$(readlink "$idle_dropin" 2>/dev/null || :)" != "$idle_override" ]; then
 fi
 systemctl --user daemon-reload
 config=$(realpath "$ONINIX_SHARE/hypr/hyprland.lua")
-if [ -x /usr/bin/Hyprland ]; then
-    /usr/bin/Hyprland --config "$config" 9>&- &
-elif [ -x /usr/bin/hyprland ]; then
-    /usr/bin/hyprland --config "$config" 9>&- &
-else
+if [ -x /usr/bin/start-hyprland ]; then
     /usr/bin/start-hyprland -- --config "$config" 9>&- &
+elif [ -x /usr/bin/Hyprland ]; then
+    /usr/bin/Hyprland --config "$config" 9>&- &
+else
+    /usr/bin/hyprland --config "$config" 9>&- &
 fi
 compositor=$!
 wait "$compositor"
