@@ -129,7 +129,7 @@ FocusScope {
         clip: true
         property real tick: 0
         property bool started: false
-        readonly property bool ready: view.primary && view.visible && width > 0 && height > 0
+        readonly property bool ready: view.primary && view.visible && view.windowLive && width > 0 && height > 0
                                       && !view.busy && emblem.status === Image.Ready
         function startOnce() {
             if (started || !ready) return
@@ -290,6 +290,7 @@ FocusScope {
             font.pixelSize: Theme.points(Theme.labelSize, view.height)
             inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
             onTextEdited: {
+                cascade.started = true
                 fall.stop()
                 Auth.clearMessage()
             }

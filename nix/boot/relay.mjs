@@ -61,7 +61,7 @@ function print(char, x, y, color, opacity = 1) {
 
 if (width !== 720) {
     console.log(`<rect width="100%" height="100%" fill="${graphite}"/>`);
-    // Keep streams clear of the menu and the footer, including a 4:3 crop.
+    // Keep streams clear of the menu and the footer, when fitted to the screen width.
     const center = Math.round(width * .76);
     for (let col = -23; col <= 23; ++col) {
         const length = 3 + ((col + 29) * (col + 23) * 7 % 17) + Math.max(0, Math.abs(col) - 15) * 3;

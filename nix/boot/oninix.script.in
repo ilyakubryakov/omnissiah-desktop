@@ -170,10 +170,14 @@ fun layout() {
     next_safe_width = next_width;
     next_safe_height = next_height;
     for (i = 0; Window.GetWidth(i) != NULL; i++) {
-        next_safe_width = Math.Min(next_safe_width, Window.GetWidth(i));
-        next_safe_height = Math.Min(next_safe_height, Window.GetHeight(i));
+        // An output waiting for its first modeset must not hide a disk prompt.
+        output_width = Window.GetWidth(i);
+        output_height = Window.GetHeight(i);
+        if (output_width > 0 && output_height > 0) {
+            next_safe_width = Math.Min(next_safe_width, output_width);
+            next_safe_height = Math.Min(next_safe_height, output_height);
+        }
     }
-    // A newly attached output can report zero size until its first modeset.
     // Wait for a usable canvas before updating the cache or scaling any image.
     if (next_safe_width < 64 || next_safe_height < 64) return;
     if (next_width == global.width && next_height == global.height &&
