@@ -127,10 +127,12 @@ publish() {
         return 0
     fi
     pending=$(mktemp "${target%/*}/.oninix.XXXXXX")
+    unpublished=$pending
     install -m "$mode" "$source" "$pending"
     identity "$pending" > "$temp/owner"
     printf '%s\n' "$pending" >> "$temp/owner"
     mv -T -- "$temp/owner" "$receipt"
+    unpublished=
     ln -T -- "$pending" "$target"
     rm -f -- "$pending"
 }
@@ -168,7 +170,13 @@ install -d -m 0700 "$registry"
 exec 9>"$registry/lock"
 flock 9
 temp=$(mktemp -d "$registry/.session.XXXXXX")
-trap 'rm -rf -- "$temp"' EXIT
+unpublished=
+cleanup_registration() {
+    if [[ -n $unpublished ]]; then rm -f -- "$unpublished"; fi
+    rm -rf -- "$temp"
+}
+trap cleanup_registration EXIT
+trap 'exit 1' HUP INT TERM
 cat > "$temp/launcher" <<'LAUNCHER'
 #!/bin/sh
 profile="${XDG_STATE_HOME:-$HOME/.local/state}/oninix/layer/profile"
@@ -245,10 +253,12 @@ fi
 for dir in /usr/local/libexec /usr/share/wayland-sessions; do
     [[ -d $dir ]] || install -d -m 0755 "$dir"
 done
-# Reserve the user before publishing either file so a retry can finish it.
-touch "$registry/$uid"
+# Only the first registration needs a reservation to recover partial files.
+# Additional users must not hold registration open on a path conflict.
+if ! compgen -G "$registry/[0-9]*" >/dev/null; then touch "$registry/$uid"; fi
 publish "$temp/launcher" "$launcher" 0755
 publish "$temp/desktop" "$desktop" 0644
+touch "$registry/$uid"
 if [[ ( -f $registry/sddm || -f $registry/sddm-pending ) && $(systemctl show -p Id --value display-manager.service) == sddm.service ]]; then
     if [[ -f $registry/sddm-pending ]]; then
         manage_sddm=1

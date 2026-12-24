@@ -371,7 +371,14 @@ class LayerLoginTests(unittest.TestCase):
             self.assertEqual(directory.stat().st_mode & 0o777, 0o711)
             self.assertIn('set-default graphical.target', (root / 'calls').read_text())
             self.assertFalse(marker.exists())
+            launcher = directory / 'oninix-layer-session'
+            launcher.write_text('admin override')
+            result = subprocess.run(['bash', '-ec', body, 'test', 'install', '1001', '0'],
+                                    cwd=root, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((registry / '1001').exists())
             run('uninstall')
+            self.assertEqual(launcher.read_text(), 'admin override')
             self.assertFalse((registry / 'require-receipts').exists())
 
     def test_ubuntu_partial_install_only_records_enabled_sddm(self):
