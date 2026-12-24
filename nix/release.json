@@ -1,6 +1,18 @@
 {
   "releases": [
     {
+      "version": "0.5.2",
+      "date": "2026-12-24",
+      "notes": [
+        "Use Super+Space or Super+K to find an app, switch windows or return to a project in the same command palette.",
+        "Choose which panel widgets stay visible, group them and adjust individual windows in the dock. Try the Lagoon layout.",
+        "Quick Notes keeps local drafts when another editor changes a note. Review conflicts and move unwanted notes to the trash.",
+        "Pair trusted devices explicitly. Review a proposed system change separately from a remote desktop session.",
+        "The base OS includes ForgeBraid and Fleetwright. Inspect a repository and find earlier work without enabling AI providers.",
+        "Relay artwork follows startup through sign-in. The live image includes the matching titlebar plugin for offline use."
+      ]
+    },
+    {
       "version": "0.5.1",
       "date": "2026-12-21",
       "notes": [

@@ -88,7 +88,7 @@ footer { padding: 64px 0 48px; color: var(--dim); font-size: 14px; text-align: c
     <div class="cta">
       <a class="btn primary" href="https://oninix.k3lmiir.eu/iso/oninix-latest-x86_64.iso">Download ISO</a>
       <a class="btn ghost" href="#try">Try in a VM</a>
-      <a class="btn ghost" href="https://github.com/ilyakubryakov/omnissiah-desktop/">GitHub</a>
+      <a class="btn ghost" href="https://github.com/ilyakubryakov/oninix/">GitHub</a>
     </div>
     <img class="shot hero-shot" width="1920" height="1080" decoding="async" src="screenshots/beos-haiku.png" alt="BeOS / Haiku desktop style on OniNix with yellow window tabs and vertical Deskbar">
   </header>
@@ -105,8 +105,8 @@ footer { padding: 64px 0 48px; color: var(--dim); font-size: 14px; text-align: c
     <p class="sub">Verify on Linux in the download folder and confirm that it prints <code>oninix-latest-x86_64.iso: OK</code>:</p>
 <pre>curl -fsSO https://oninix.k3lmiir.eu/iso/SHA256SUMS
 sha256sum --ignore-missing -c SHA256SUMS</pre>
-    <p class="sub">Already on Nix with flakes? You can also build the preconfigured demo VM (<code>demo</code> / <code>demo</code>) from source with <code>nix --extra-experimental-features 'nix-command flakes' build github:ilyakubryakov/omnissiah-desktop#nixosConfigurations.demo.config.system.build.vm &amp;&amp; ./result/bin/run-oninix-demo-vm</code>.</p>
-    <p>Tried the live ISO or installer? Share a quick <a href="https://github.com/ilyakubryakov/omnissiah-desktop/issues/new?template=boot-report.yml">Boot / VM test report</a>.</p>
+    <p class="sub">Already on Nix with flakes? You can also build the preconfigured demo VM (<code>demo</code> / <code>demo</code>) from source with <code>nix --extra-experimental-features 'nix-command flakes' build github:ilyakubryakov/oninix#nixosConfigurations.demo.config.system.build.vm &amp;&amp; ./result/bin/run-oninix-demo-vm</code>.</p>
+    <p>Tried the live ISO or installer? Share a quick <a href="https://github.com/ilyakubryakov/oninix/issues/new?template=boot-report.yml">Boot / VM test report</a>.</p>
   </section>
 
   <section id="spirit">
@@ -202,17 +202,17 @@ sha256sum --ignore-missing -c SHA256SUMS</pre>
 
   <section id="install">
     <h2>Install</h2>
-    <p class="sub">Download <a href="https://oninix.k3lmiir.eu/iso/oninix-latest-x86_64.iso">oninix-latest-x86_64.iso</a>, verify it against <a href="https://oninix.k3lmiir.eu/iso/SHA256SUMS">SHA256SUMS</a>, and write it to a USB stick as a disk image (DD mode in Rufus on Windows, or <code>dd</code> / GNOME Disks on Linux). Boot in UEFI mode with Secure Boot disabled, then launch <strong>Install OniNix</strong>. Review the graphical disk plan and type the action shown to confirm. Pick your desktop layout at first sign-in. The installer needs a network connection and a target disk of at least 32 GB. See the <a href="https://github.com/ilyakubryakov/omnissiah-desktop#install">full installation and dual-boot guide</a>.</p>
+    <p class="sub">Download <a href="https://oninix.k3lmiir.eu/iso/oninix-latest-x86_64.iso">oninix-latest-x86_64.iso</a>, verify it against <a href="https://oninix.k3lmiir.eu/iso/SHA256SUMS">SHA256SUMS</a>, and write it to a USB stick as a disk image (DD mode in Rufus on Windows, or <code>dd</code> / GNOME Disks on Linux). Boot in UEFI mode with Secure Boot disabled, then launch <strong>Install OniNix</strong>. Review the graphical disk plan and type the action shown to confirm. Pick your desktop layout at first sign-in. The installer needs a network connection and a target disk of at least 32 GB. See the <a href="https://github.com/ilyakubryakov/oninix#install">full installation and dual-boot guide</a>.</p>
     <p class="sub">Or build the ISO from source with Nix on x86-64 Linux:</p>
-<pre>git clone https://github.com/ilyakubryakov/omnissiah-desktop.git
-cd omnissiah-desktop
+<pre>git clone https://github.com/ilyakubryakov/oninix.git
+cd oninix
 nix --extra-experimental-features 'nix-command flakes' build .#iso</pre>
-    <p class="sub">I also run this desktop as a Nix layer on Ubuntu, Fedora and Arch. Run <code>./oninix-install</code> from the checkout and choose OniNix at the login screen. Fedora requires the community Hyprland COPR. <a href="https://github.com/ilyakubryakov/omnissiah-desktop#on-ubuntu-fedora-or-arch">Layer setup</a></p>
+    <p class="sub">I also run this desktop as a Nix layer on Ubuntu, Fedora and Arch. Run <code>./oninix-install</code> from the checkout and choose OniNix at the login screen. Fedora requires the community Hyprland COPR. <a href="https://github.com/ilyakubryakov/oninix#on-ubuntu-fedora-or-arch">Layer setup</a></p>
   </section>
 </div>
 <footer>
   <div class="wrap">
-    <p><a href="https://oninix.k3lmiir.eu/docs/">Online manual</a> · <a href="https://github.com/ilyakubryakov/omnissiah-desktop/tree/main/docs">Repository guides</a></p>
+    <p><a href="https://oninix.k3lmiir.eu/docs/">Online manual</a> · <a href="https://github.com/ilyakubryakov/oninix/tree/main/docs">Repository guides</a></p>
     OniNix is an unofficial fan project. Warhammer 40,000 and Adeptus Mechanicus are trademarks of Games Workshop Limited; this project is not made, endorsed or supported by Games Workshop. Code under MIT.
   </div>
 </footer>

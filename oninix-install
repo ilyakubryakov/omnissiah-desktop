@@ -247,7 +247,7 @@ if [[ ! -e $flake/flake.nix ]]; then
                 source_ref="path:$repo"
             fi
         else
-            source_ref='git+ssh://git@github.com/ilyakubryakov/omnissiah-desktop.git'
+            source_ref='git+ssh://git@github.com/ilyakubryakov/oninix.git'
         fi
     fi
     [[ $source_ref != *$'\n'* && $source_ref != *$'\r'* ]] || die 'Invalid flake source'

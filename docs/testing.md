@@ -8,7 +8,7 @@ Use a disposable VM with UEFI, Secure Boot off, internet and an empty virtual di
 
 ## Results
 
-For the [0.5.1 test summary](https://github.com/ilyakubryakov/omnissiah-desktop/releases/tag/v0.5.1), see the release notes. The older checks below apply only to the version shown.
+For the [0.5.1 test summary](https://github.com/ilyakubryakov/oninix/releases/tag/v0.5.1), see the release notes. The older checks below apply only to the version shown.
 
 A row covers one version, environment and task. **Tested** means the maintainers ran it, **Reported** means a user described it, **Untested** means there is no result yet. **Unsupported** is outside the stated requirements. An empty result means no attempt. Record failures and blocked attempts even when the next attempt succeeds.
 
@@ -16,7 +16,7 @@ A row covers one version, environment and task. **Tested** means the maintainers
 
 | Date | Version | Environment | Task | Evidence | Result | Limits |
 |---|---|---|---|---|---|---|
-| 2026-12-21 | [0.5](https://github.com/ilyakubryakov/omnissiah-desktop/releases/tag/v0.5) | QEMU/KVM, OVMF, virtio, 72 GiB | Graphical install with encryption and Coding, remove ISO, sign in, complete Welcome | Tested | Pass | VM only, [installer](https://github.com/ilyakubryakov/oninix/blob/v0.5/docs/screenshots/installer-summary.png) and [Welcome](https://github.com/ilyakubryakov/oninix/blob/v0.5/docs/screenshots/welcome.png) |
+| 2026-12-21 | [0.5](https://github.com/ilyakubryakov/oninix/releases/tag/v0.5) | QEMU/KVM, OVMF, virtio, 72 GiB | Graphical install with encryption and Coding, remove ISO, sign in, complete Welcome | Tested | Pass | VM only, [installer](https://github.com/ilyakubryakov/oninix/blob/v0.5/docs/screenshots/installer-summary.png) and [Welcome](https://github.com/ilyakubryakov/oninix/blob/v0.5/docs/screenshots/welcome.png) |
 | 2026-12-21 | 0.5 → 0.5.1 (3a6e5e4) | QEMU/KVM, OVMF, virtio, 72 GiB | First upgrade harness attempt | Tested | Blocked | Host process stopped before a complete result. Repeated under a dedicated runner. |
 | 2026-12-21 | 0.5 → 0.5.1 (3a6e5e4) | QEMU/KVM, OVMF, virtio, 72 GiB | Install 0.5, sign in, update, reboot, preview, decline, apply and undo | Tested | Pass, 3/3 | Local pinned source. Settings and home marker survived. Undo restored the post-update lock and active system as generation 4. |
 | 2026-12-21 | 0.5.1 (3a6e5e4) | Two upgrade VMs | Select generation 1 in GRUB after undo | Tested | Pass, 2/2 | Running system returned to 0.5. Profile remained on generation 4. Settings and lock did not change. |
@@ -31,7 +31,7 @@ The local candidate was `3a6e5e4aafc3af82d021814127ddc7b92ac38fdd`. The two fres
 
 ## Send a useful report
 
-[Open the test form](https://github.com/ilyakubryakov/omnissiah-desktop/issues/new?template=boot-report.yml). A short report is enough.
+[Open the test form](https://github.com/ilyakubryakov/oninix/issues/new?template=boot-report.yml). A short report is enough.
 
 1. Give the version, VM or hardware, GPU, storage type and firmware mode.
 2. Select a result for each step you tried. Leave the others at **Not tried**.

@@ -1,5 +1,5 @@
 {
-  inputs.oninix.url = "github:ilyakubryakov/omnissiah-desktop";
+  inputs.oninix.url = "github:ilyakubryakov/oninix";
   inputs.nixpkgs.follows = "oninix/nixpkgs";
 
   outputs = { oninix, nixpkgs, ... }: {
