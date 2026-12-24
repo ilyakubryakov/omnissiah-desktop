@@ -38,11 +38,11 @@ This checkout describes **OniNix 0.5.2**. Until the matching release appears on 
 ## New in 0.5.2
 
 - **Return to work.** Both launcher shortcuts now open the same palette. Search apps, windows, projects and local sessions. Review a session before ending it.
-- **Keep an edit.** Quick Notes in Notebook saves local drafts when another editor changes the file. Compare the conflict before reloading. Cancel a deletion or move the note to the trash.
+- **Keep an edit.** Quick Notes in Notebook saves local drafts when another editor changes the file. Compare the conflict before reloading. Choose Cancel to keep the note or Move to Trash to remove it.
 - **Make room on a small screen.** Group widgets, choose what stays visible and adjust window tiles in the dock. Try Lagoon in **Control Station → Panels & windows**.
-- **Connect deliberately.** Pair trusted devices explicitly. A request to review a particular system build is separate from sharing a desktop. Authentication stays on the target.
+- **Connect deliberately.** Review [trusted device setup](docs/trusted-devices.md) before pairing. A request to approve a specific build is separate from a remote desktop session. Authentication stays on the target. Tests used fixtures, with no physical device pair.
 - **Recognize each boot step.** Relay artwork carries through the boot menu, disk unlock, sign-in and Fastfetch. The live image includes the matching titlebar plugin for offline startup.
-- **Check a patch and its context.** The base OS now includes ForgeBraid and Fleetwright. The optional [desktop layer](#on-ubuntu-fedora-or-arch) uses tools installed on the host.
+- **Check a patch and its context.** OniNix OS now includes ForgeBraid and Fleetwright. The optional [desktop layer](#on-ubuntu-fedora-or-arch) uses tools installed on the host.
 
 | Choose a project action | Cancel a deletion |
 | --- | --- |
@@ -92,9 +92,9 @@ nix --extra-experimental-features 'nix-command flakes' build github:ilyakubryako
 
 See the [versioned test results](docs/testing.md) for preview, decline and undo.
 
-**Try a manual change first.** On an installed OniNix OS, copy `/etc/nixos/settings.nix` to a new file named `proposal.nix` in a working directory. Edit the copy, then run `oninix-spirit apply-settings proposal.nix --preview`. Read the configuration and package diffs. You can stop here with the current system still active.
+**Try a manual change first.** On an installed OniNix OS, copy `/etc/nixos/settings.nix` to a new file named `proposal.nix` in a working directory. Edit the copy, then run `oninix-spirit apply-settings proposal.nix --preview`. Read the configuration and package diffs. You can stop here with the current system still active. Work in your own directory as a regular user.
 
-Run `oninix-spirit apply-settings proposal.nix` to review the current build again. Answer **n** to decline. If you approve, verify the result before making another change. The same user can run `oninix-spirit undo` while the recorded state still matches. See the [manual workflow](nix/agents/reference/safe-change.md).
+Run `oninix-spirit apply-settings proposal.nix` to review the proposed build again. Answer **n** to decline. If you approve, authenticate in the terminal when prompted. Check the result before making another change. For example, if you added GNU Hello to a system without it, run `/run/current-system/sw/bin/hello` and look for `Hello, world!`. The same user can run `oninix-spirit undo` while the recorded state still matches. See the [manual workflow](nix/agents/reference/safe-change.md).
 
 **To ask an agent for a proposal**, press **Super+A**, or hold **Right Ctrl** and say it. "Install Blender." "Turn on the gaming set." "Add the German layout."
 
@@ -125,7 +125,7 @@ For first-run troubleshooting, see the [dictation status on a VM without GPU acc
 
 - Switch between Classic twin panels, Omarchy Dock, BeOS / Haiku Deskbar, Plasma Breeze with Kickoff and Lagoon. Welcome offers four presets. Choose Lagoon in Control Station. Panel and compositor styles are independent.
 - Tiling or floating per workspace: a floating workspace works like a classic desktop, with windows at a comfortable size, shadows and titlebars (animated left-aligned Pin button, close, maximize, minimize to the panel).
-- Folio handles folders and file dialogs. Open a file from the Shelf or drop several there to keep them handy between apps.
+- Folio handles folders and file dialogs. See [optional SSHFS folders and camera import](docs/folio-devices.md) for setup and limits. Open a file from the Shelf or drop several there to keep them handy between apps.
 - `Print` copies the focused display to both the clipboard and the Shelf. Remove sensitive captures from both. You can take a scrolling screenshot with `Ctrl+Shift+Print` or sample a color with `Super+Print`.
 
 ### Media and power
@@ -187,7 +187,7 @@ DDC controls appear for detected monitors when laptop power support is enabled a
 
 ## Agents and the harness
 
-OniNix OS 0.5.2 includes [ForgeBraid](https://github.com/ilyakubryakov/forgebraid) and [Fleetwright](https://github.com/ilyakubryakov/fleetwright) in the base system. The optional desktop layer leaves both installations to the host.
+OniNix OS 0.5.2 includes two separate tools, [ForgeBraid 1.1.0](https://github.com/ilyakubryakov/forgebraid/tree/00e4c908f6a901b51512de011f369a33b3474b53) and [Fleetwright from 2026-12-23](https://github.com/ilyakubryakov/fleetwright/tree/40d4fb4204ec8a25a5d464b01c13d44309353087). The optional desktop layer leaves both installations to the host.
 
 | Task | Where to start |
 | --- | --- |
@@ -364,7 +364,7 @@ The layer uses Hyprland's Lua configuration and needs Hyprland 0.55 or newer. Ub
 
 On first install you can pipe a downloaded installer into `bash -s -- --source FLAKE`. With no `--source`, the script uses this GitHub repository over SSH. Reinstalling keeps the source in your saved layer flake.
 
-I use the distro's Hyprland, lock screen, login, audio and graphics drivers. The same OniNix panels and tools come from Nix. The panels use Qt software rendering, so palette tint leaves app icons in their normal colors and the shader-based music spectrum is unavailable. The layer profiles Whisper on the CPU. Apps I add that need OpenGL or Vulkan may need a driver wrapper.
+I use the distro's Hyprland, lock screen, login, audio and graphics drivers. Nix supplies the OniNix panels and desktop utilities. The layer leaves ForgeBraid and Fleetwright to the host. The panels use Qt software rendering, so palette tint leaves app icons in their normal colors and the shader-based music spectrum is unavailable. The layer profiles Whisper on the CPU. Apps I add that need OpenGL or Vulkan may need a driver wrapper.
 
 **Super+A** still opens the machine spirit. It can change the list of nixpkgs package names in `~/.config/oninix/layer/flake.nix`. Sign in to Claude Code or Codex first. Review the build and apply it, or run `oninix-spirit undo` to roll back the profile. Sign out and back in to reload it. Full system rollback requires OniNix on NixOS. For a local clone, pull the branch before checking for a layer update.
 
