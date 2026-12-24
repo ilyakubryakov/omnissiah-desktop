@@ -142,7 +142,7 @@ FocusScope {
         id: caption
         visible: view.primary && (view.showing !== "unavailable" || !view.probing)
         anchors.horizontalCenter: parent.horizontalCenter
-        y: Math.round(view.height * Theme.captionY) - (userPicker.visible ? Math.round(30 * view.unit) : 0)
+        y: Math.round(view.height * Theme.captionY) - (Auth.users.length > 1 ? Math.round(30 * view.unit) : 0)
         text: view.showing === "unavailable" ? "LOGIN SERVICE UNAVAILABLE" : "ONINIX · SIGN IN"
         color: Theme.muted
         font.family: Theme.fontFamily

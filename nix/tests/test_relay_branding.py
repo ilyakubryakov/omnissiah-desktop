@@ -77,7 +77,11 @@ class RelayBootAndGreeterTests(unittest.TestCase):
             self.assertIn('global.travel = global.height / 2 - global.safe_height * ', script)
             self.assertEqual(set(re.findall(r'#[0-9a-f]{6}', grub)), {
                 brand[k] for k in ('dark_background', 'foreground', 'bright_foreground', 'accent')})
-            self.assertIn('selected_item_color = "' + brand['accent'] + '"', menu)
+            self.assertIn('selected_item_color = "' + brand["dark_background"] + '"', menu)
+            self.assertIn('selected_item_pixmap_style = "selected_*.png"', menu)
+            for part in ("nw", "n", "ne", "w", "c", "e", "sw", "s", "se"):
+                self.assertEqual(read_png_rgb(out / "grub" / f"selected_{part}.png"),
+                                 tuple(bytes.fromhex(brand["accent"][1:])))
             self.assertNotIn('SetKeyboardInputFunction', script)
             self.assertIn('if (global.falling) settle();', script)
             self.assertIn('if (global.tick >= 54)', script)

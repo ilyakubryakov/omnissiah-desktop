@@ -55,3 +55,8 @@ for source, destination in [
 
 (theme_dir / 'field-bg.png').write_bytes(solid_png(palette['dark_background']))
 (theme_dir / 'field-border.png').write_bytes(solid_png(palette['accent']))
+
+# GRUB stretches these nine solid pieces to the selected row. The highlight
+# follows the full label, including the generation number and date.
+for part in ('nw', 'n', 'ne', 'w', 'c', 'e', 'sw', 's', 'se'):
+    (output_path / 'grub' / f'selected_{part}.png').write_bytes(solid_png(palette['accent']))

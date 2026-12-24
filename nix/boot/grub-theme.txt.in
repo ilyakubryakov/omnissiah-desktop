@@ -33,7 +33,8 @@ terminal-height: "65%"
   item_font = "OniNix Sans Regular 24"
   selected_item_font = "OniNix Sans Regular 24"
   item_color = "@foreground@"
-  selected_item_color = "@accent@"
+  selected_item_color = "@dark_background@"
+  selected_item_pixmap_style = "selected_*.png"
   item_height = 38
   item_spacing = 8
   icon_width = 0
