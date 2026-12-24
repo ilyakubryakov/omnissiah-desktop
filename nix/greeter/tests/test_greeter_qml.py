@@ -484,6 +484,12 @@ ShellRoot {
         self.assertEqual(requests[-2]['response'], 'right')
         self.assertTrue((self.run_dir / 'launched').exists())
 
+    def test_first_frame_does_not_report_a_failed_connection(self):
+        facts, output = self.probe(PROBE.replace("interval: 300", "interval: 1"))
+        self.assertFalse(self.problems(output), output)
+        self.assertNotIn("LOGIN SERVICE UNAVAILABLE", facts["texts"])
+        self.assertFalse(any("greetd unavailable" in text for text in facts["texts"]))
+
     def test_columns_only_fall_once_on_the_active_screen(self):
         counts, output = self.probe(MOTION)
         self.assertFalse(self.problems(output), output)
