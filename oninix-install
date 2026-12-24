@@ -126,8 +126,8 @@ publish() {
         }
         return 0
     fi
-    pending=$(mktemp "${target%/*}/.oninix.XXXXXX")
-    unpublished=$pending
+    unpublished=$(mktemp "${target%/*}/.oninix.XXXXXX")
+    pending=$unpublished
     install -m "$mode" "$source" "$pending"
     identity "$pending" > "$temp/owner"
     printf '%s\n' "$pending" >> "$temp/owner"
@@ -204,7 +204,7 @@ forget_session() {
     rm -f "$saved" "$registry/owned-${hidden##*/}.owner"
     rm -f "$registry/owned-${launcher##*/}.owner" "$registry/owned-${desktop##*/}.owner"
     rm -f "$registry/sddm" "$registry/default-target" "$registry/require-receipts" "$registry/sddm-pending"
-    rm -f "$registry/removing"
+    rm -f "$registry/default-owner" "$registry/removing"
 }
 if [[ -f $registry/removing ]]; then forget_session; fi
 if [[ $action == uninstall ]]; then
@@ -225,7 +225,11 @@ if [[ $action == uninstall ]]; then
         if [[ ( -f $registry/sddm || -f $registry/sddm-pending ) && $(systemctl show -p Id --value display-manager.service) == sddm.service ]]; then
             systemctl disable sddm.service
         fi
-        if [[ -f $registry/default-target && -L $default_target && $(systemctl get-default) == graphical.target ]]; then
+        # A local administrator may have selected a different symlink to
+        # graphical.target. Restore only our own link (or a legacy record).
+        if [[ -f $registry/default-target && -L $default_target && $(systemctl get-default) == graphical.target ]] &&
+                { [[ ! -e $registry/default-owner ]] ||
+                  [[ $(LC_ALL=C TZ=UTC stat -c '%d:%i:%w:%z:%N' -- "$default_target") == "$(cat "$registry/default-owner")" ]]; }; then
             previous=$(cat "$registry/default-target")
             if [[ -n $previous ]]; then
                 ln -sfnT -- "$previous" "$default_target"
@@ -279,7 +283,11 @@ if [[ $manage_sddm == 1 ]]; then
             previous=$(readlink "$default_target")
         fi
         printf '%s\n' "$previous" > "$registry/default-target"
+        : > "$registry/default-owner"
         systemctl set-default graphical.target
+        if [[ -L $default_target ]]; then
+            LC_ALL=C TZ=UTC stat -c '%d:%i:%w:%z:%N' -- "$default_target" > "$registry/default-owner"
+        fi
     fi
     rm -f "$registry/sddm-pending"
 fi

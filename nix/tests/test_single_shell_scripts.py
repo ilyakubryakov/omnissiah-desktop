@@ -335,6 +335,49 @@ class LayerLoginTests(unittest.TestCase):
                 run('uninstall')
                 self.assertTrue(target.is_file())
 
+    def test_uninstall_preserves_replaced_default_target(self):
+        install = (ROOT / 'oninix-install').read_text()
+        body = install.split("<<'ROOT'\n", 1)[1].split('\nROOT\n', 1)[0]
+        body = body.replace('/var/lib/', './var/lib/').replace('/usr/', './usr/').replace('/etc/', './etc/')
+        body = """systemctl() {
+            case "$1" in
+                show) echo sddm.service ;;
+                get-default) basename "$(readlink "$default_target")" ;;
+                set-default) ln -sfnT "./units/$2" "$default_target" ;;
+            esac
+        }
+        """ + body
+        for override in (False, True):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                target = root / 'etc/systemd/system/default.target'
+                target.parent.mkdir(parents=True)
+                target.symlink_to('./units/multi-user.target')
+                (root / 'etc/group').touch()
+                (root / 'etc/passwd').touch()
+                def run(action):
+                    subprocess.run(['bash', '-ec', body, 'test', action, '1000', '1'], cwd=root, check=True)
+                run('install')
+                self.assertEqual(os.readlink(target), './units/graphical.target')
+                if override:
+                    target.unlink()
+                    target.symlink_to('./custom/graphical.target')
+                run('uninstall')
+                expected = './custom/graphical.target' if override else './units/multi-user.target'
+                self.assertEqual(os.readlink(target), expected)
+
+    def test_idle_override_refuses_existing_directory(self):
+        source = (ROOT / 'nix/layer/oninix-layer-compositor').read_text()
+        start = source.index('mkdir -p -- "$(dirname')
+        snippet = source[start:source.index('systemctl --user daemon-reload', start)]
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / 'oninix-layer.conf'
+            directory.mkdir()
+            result = subprocess.run(['sh', '-ec', snippet], cwd=tmp, capture_output=True,
+                                    env=dict(os.environ, idle_dropin=str(directory), idle_override='test.conf'))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(list(directory.iterdir()))
+
     def test_early_sddm_rollback_and_retry(self):
         install = (ROOT / 'oninix-install').read_text()
         body = install.split("<<'ROOT'\n", 1)[1].split('\nROOT\n', 1)[0]

@@ -36,7 +36,7 @@ trap terminate HUP INT TERM
 "$layer_dbus" register || :
 mkdir -p -- "$(dirname -- "$idle_dropin")"
 if [ "$(readlink "$idle_dropin" 2>/dev/null || :)" != "$idle_override" ]; then
-    ln -s -- "$idle_override" "$idle_dropin"
+    ln -sT -- "$idle_override" "$idle_dropin"
 fi
 systemctl --user daemon-reload
 stopping=0
