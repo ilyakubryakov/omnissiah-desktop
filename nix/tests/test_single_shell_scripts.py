@@ -282,7 +282,7 @@ class PanelRestartAndAiChipTests(unittest.TestCase):
 class LayerLoginTests(unittest.TestCase):
     def test_compositor_preference_and_config_argument(self):
         source = (ROOT / 'nix/layer/oninix-layer-compositor').read_text()
-        launch = source[source.index('config=$(realpath'):]
+        launch = source[source.index('stopping=0'):]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             config = root / 'test share/hypr/hyprland.lua'
@@ -335,6 +335,44 @@ class LayerLoginTests(unittest.TestCase):
                 run('uninstall')
                 self.assertTrue(target.is_file())
 
+    def test_early_sddm_rollback_and_retry(self):
+        install = (ROOT / 'oninix-install').read_text()
+        body = install.split("<<'ROOT'\n", 1)[1].split('\nROOT\n', 1)[0]
+        body = body.replace('/var/lib/', './var/lib/').replace('/usr/', './usr/').replace('/etc/', './etc/')
+        body = """systemctl() {
+            echo "$*" >> calls
+            case "$1" in
+                show) echo sddm.service ;;
+                get-default) echo multi-user.target ;;
+            esac
+        }
+        """ + body
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            registry = root / 'var/lib/oninix-layer'
+            registry.mkdir(parents=True)
+            marker = registry / 'sddm-pending'
+            marker.write_text('1000\n')
+            def run(action, uid='1000'):
+                subprocess.run(['bash', '-ec', body, 'test', action, uid, '0'], cwd=root, check=True)
+            run('uninstall', '1001')
+            self.assertTrue(marker.exists())
+            run('uninstall')
+            self.assertIn('disable sddm.service', (root / 'calls').read_text())
+            self.assertFalse(marker.exists())
+            marker.write_text('1000\n')
+            (root / 'etc').mkdir()
+            (root / 'etc/group').touch()
+            (root / 'etc/passwd').touch()
+            directory = root / 'usr/local/libexec'
+            directory.mkdir(mode=0o700, parents=True)
+            run('install')
+            self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+            self.assertIn('set-default graphical.target', (root / 'calls').read_text())
+            self.assertFalse(marker.exists())
+            run('uninstall')
+            self.assertFalse((registry / 'require-receipts').exists())
+
     def test_sddm_build_accounts_and_admin_overrides(self):
         install = (ROOT / 'oninix-install').read_text()
         setup = install[install.index('hidden=/etc/sddm'):install.index('if [[ $action == uninstall && ! -d $registry')]
@@ -352,7 +390,7 @@ class LayerLoginTests(unittest.TestCase):
             script = setup.replace('/etc/', './etc/').replace('/usr/lib/', './usr/lib/')
             def run(action):
                 subprocess.run(['bash', '-euc', script + action], cwd=root, check=True,
-                               env=dict(os.environ, registry=tmp, temp=tmp))
+                               env=dict(os.environ, registry=tmp, temp=tmp, uid="1000"))
             target = etc / 'sddm.conf.d/60-oninix-build-users.conf'
             run('hide_build_users')
             self.assertEqual(target.read_text(), '[Users]\nHideUsers=nixbld1,nixbld2\n')

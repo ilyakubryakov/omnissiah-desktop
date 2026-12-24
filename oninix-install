@@ -193,10 +193,21 @@ for target in "$launcher" "$desktop" "$hidden"; do
     fi
 done
 if [[ $action == uninstall ]]; then
-    [[ -f $registry/$uid ]] || exit 0
+    if [[ ! -f $registry/$uid ]]; then
+        # Ubuntu may have installed the display manager before a failed
+        # Nix build. Never touch pre-existing login files on this path.
+        if [[ -f $registry/sddm-pending && $(cat "$registry/sddm-pending") == "$uid" ]] &&
+                ! compgen -G "$registry/[0-9]*" >/dev/null; then
+            if [[ $(systemctl show -p Id --value display-manager.service) == sddm.service ]]; then
+                systemctl disable sddm.service
+            fi
+            rm -f "$registry/sddm" "$registry/sddm-pending"
+        fi
+        exit 0
+    fi
     users=("$registry"/[0-9]*)
     if ((${#users[@]} == 1)); then
-        if [[ -f $registry/sddm && $(systemctl show -p Id --value display-manager.service) == sddm.service ]]; then
+        if [[ ( -f $registry/sddm || -f $registry/sddm-pending ) && $(systemctl show -p Id --value display-manager.service) == sddm.service ]]; then
             systemctl disable sddm.service
         fi
         if [[ -f $registry/default-target && -L $default_target && $(systemctl get-default) == graphical.target ]]; then
@@ -211,6 +222,7 @@ if [[ $action == uninstall ]]; then
         if matches "$launcher" "$temp/launcher"; then rm -- "$launcher"; fi
         if matches "$desktop" "$temp/desktop"; then rm -- "$desktop"; fi
         if matches "$hidden" "$saved"; then rm -- "$hidden"; fi
+        rm -f "$registry/$uid"
         rm -f "$saved" "$registry/owned-${hidden##*/}.owner"
         rm -f "$registry/owned-${launcher##*/}.owner" "$registry/owned-${desktop##*/}.owner"
         rm -f "$registry/sddm" "$registry/default-target" "$registry/require-receipts" "$registry/sddm-pending"
@@ -225,15 +237,22 @@ if ! compgen -G "$registry/[0-9]*" >/dev/null; then
     }
     touch "$registry/require-receipts"
 fi
-install -d -m 0755 /usr/local/libexec /usr/share/wayland-sessions
+for dir in /usr/local/libexec /usr/share/wayland-sessions; do
+    [[ -d $dir ]] || install -d -m 0755 "$dir"
+done
 # Reserve the user before publishing either file so a retry can finish it.
 touch "$registry/$uid"
 publish "$temp/launcher" "$launcher" 0755
 publish "$temp/desktop" "$desktop" 0644
-if [[ -f $registry/sddm && $(systemctl show -p Id --value display-manager.service) == sddm.service ]]; then
-    if [[ -f $registry/sddm-pending ]]; then manage_sddm=1; else hide_build_users; fi
+if [[ ( -f $registry/sddm || -f $registry/sddm-pending ) && $(systemctl show -p Id --value display-manager.service) == sddm.service ]]; then
+    if [[ -f $registry/sddm-pending ]]; then
+        manage_sddm=1
+    elif [[ ! -f $registry/owned-${hidden##*/}.owner ]]; then
+        hide_build_users
+    fi
 fi
 if [[ $manage_sddm == 1 ]]; then
+    echo "$uid" > "$registry/sddm-pending"
     touch "$registry/sddm"
     hide_build_users
     if ! systemctl is-enabled display-manager.service >/dev/null 2>&1; then
@@ -289,17 +308,19 @@ case "$ID" in
         # operation before the separate Nix installer and profile build can fail.
         sudo env DEBIAN_FRONTEND=noninteractive bash -ec '
             manage=$1
-            shift
-            apt-get install -y "$@"
-            if [[ $manage == 1 ]] && systemctl is-enabled display-manager.service >/dev/null 2>&1 &&
-                    [[ $(systemctl show -p Id --value display-manager.service) == sddm.service ]]; then
+            uid=$2
+            shift 2
+            if [[ $manage == 1 ]]; then
                 registry=/var/lib/oninix-layer
                 install -d -m 0700 "$registry"
                 exec 9>"$registry/lock"
                 flock 9
-                touch "$registry/sddm-pending" "$registry/sddm"
+                if ! systemctl cat display-manager.service >/dev/null 2>&1; then
+                    echo "$uid" > "$registry/sddm-pending"
+                fi
             fi
-        ' bash "$manage_sddm" "${system_packages[@]}" "${display_manager[@]}" "${uwsm[@]}" \
+            apt-get install -y "$@" 9>&-
+        ' bash "$manage_sddm" "$EUID" "${system_packages[@]}" "${display_manager[@]}" "${uwsm[@]}" \
             pipewire-audio hyprland-guiutils libgl1-mesa-dri mesa-vulkan-drivers dbus-user-session xwayland bubblewrap
         ;;
     fedora)
