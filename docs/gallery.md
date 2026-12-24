@@ -22,11 +22,13 @@ The live menu and the installed boot menu are different. The shared EFI option i
 
 ## Boot, sign in and return
 
-The recovery menu comes from an upgrade of 0.5.1 to a 0.5.2 development build. Booting an older generation changes the running system. Back up home files separately.
+The GRUB menu shows two generations of a 0.5.2 development build, each with its number and date. Booting an older generation changes the running system. Back up home files separately.
 
 | Installed GRUB menu | Select the previous system generation |
 | --- | --- |
 | [![Installed GRUB menu](screenshots/grub.png)](screenshots/grub.png) | [![Select the previous system generation](screenshots/rollback-grub.png)](screenshots/rollback-grub.png) |
+
+The characters form the Relay logo during the Plymouth splash. Press Esc to view the boot log. The disk prompt and sign-in screen stay still.
 
 | Plymouth boot splash | Unlock the encrypted root volume |
 | --- | --- |

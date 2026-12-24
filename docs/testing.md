@@ -16,7 +16,11 @@ A row covers one version, environment and task. **Tested** means the maintainers
 
 #### ASCII boot artwork
 
-The boot and sign-in captures use `c7b9d1e22e1626bea601842d6f5e8af1e6a4ae4e` (ISO SHA-256 `39871f2e55e8a6757415d4ba5428e99d5f362ad8cb6dbb9cd7176b1112c7cc40`). In a disposable UEFI guest at 1920 × 1080, the live boot animation finished before the desktop loaded. We installed with disk encryption, removed the ISO, selected the installed system in GRUB and unlocked the root volume. The sign-in screen rejected a wrong password and accepted the next attempt. After adding a second generation, we selected the first in GRUB and signed in again. The running system matched the first generation while the system profile still pointed to the second. The full installation and upgrade matrix below covers the earlier build.
+The boot and sign-in captures use `86e5c4ba564fff228cae56bb75da7c7c47153b2c` (ISO SHA-256 `647e5e2e0cb842313535a27e74c5c51829e012aa45505256789aca2529a194cc`). We checked GRUB in disposable UEFI guests at 1920 × 1080 and 1024 × 768. During the live splash, pressing Esc showed the boot log without leftover graphics in the next captured frame (40 ms later).
+
+We installed with disk encryption, removed the ISO and booted from the virtual disk. At the unlock prompt, Esc opened the log and a second press restored the same prompt pixel for pixel. The sign-in screen rejected a wrong password and accepted the next attempt. The logo stayed still throughout.
+
+After adding a second generation, we selected the first in GRUB and signed in again. The running system matched the first generation while the system profile still pointed to the second. The full installation and upgrade matrix below covers the earlier build.
 
 #### Earlier release candidate
 
