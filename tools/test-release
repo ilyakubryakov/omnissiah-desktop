@@ -49,14 +49,34 @@ if MOVE_HEAD=1 tools/release iso; then exit 1; fi
 tools/release iso
 [[ $(cat "$tmp/out/REVISION") == "$(git rev-parse HEAD)" ]]
 (cd "$tmp/out" && sha256sum -c SHA256SUMS)
+tools/release parts
+(cd "$tmp/out" && sha256sum -c SHA256SUMS.github)
+touch untracked
+if tools/release parts; then exit 1; fi
+rm untracked
+# A failed final rename must leave no valid revision marker.
+cat > "$tmp/bin/mv" <<'STUB'
+#!/usr/bin/env bash
+if [[ $1 == */REVISION ]]; then exit 1; fi
+exec "$REAL_MV" "$@"
+STUB
+export REAL_MV
+REAL_MV=$(command -v mv)
+chmod +x "$tmp/bin/mv"
+if tools/release iso; then exit 1; fi
+[[ ! -e $tmp/out/REVISION && ! -e $tmp/out/SHA256SUMS.github ]]
+rm "$tmp/bin/mv"
+tools/release iso
 tools/release verify
 if BAD_FILE=version tools/release verify; then exit 1; fi
 if BAD_FILE=latest tools/release verify; then exit 1; fi
 if RANGE_EXIT=18 tools/release verify; then exit 1; fi
 echo mismatch >"$tmp/out/REVISION"
+if tools/release parts; then exit 1; fi
 if tools/release upload; then exit 1; fi
 git rev-parse HEAD >"$tmp/out/REVISION"
 echo changed >>"$tmp/out/oninix-1.2.3-x86_64.iso"
+if tools/release parts; then exit 1; fi
 if tools/release upload; then exit 1; fi
 [[ ! -e $tmp/attempted ]]
 echo 'Release guards passed'

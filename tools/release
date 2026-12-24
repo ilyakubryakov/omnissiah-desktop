@@ -39,17 +39,48 @@ iso() {
     echo "HEAD changed during the build. No release files were written." >&2
     exit 1
   }
-  install -m 644 "${built[0]}" "$out/$file"
-  (cd "$out" && sha256sum "$file" > SHA256SUMS)
-  printf '%s\n' "$revision" > "$out/REVISION"
+  [[ ${#built[@]} == 1 && -s ${built[0]} ]]
+  (
+    stage=$(mktemp -d "$out/.build.XXXXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+    install -m 644 "${built[0]}" "$stage/$file"
+    (cd "$stage" && sha256sum "$file" > SHA256SUMS)
+    printf '%s\n' "$revision" > "$stage/REVISION"
+    clean_tree
+    [[ $(git -C "$root" rev-parse HEAD) == "$revision" ]]
+    # Only a complete set may carry a revision marker.
+    rm -f "$out/REVISION" "$out/SHA256SUMS.github" "$out/$file".part?
+    mv "$stage/$file" "$stage/SHA256SUMS" "$out/"
+    mv "$stage/REVISION" "$out/"
+  )
   cat "$out/SHA256SUMS"
+}
+
+check_build() {
+  clean_tree
+  if [[ ! -f $out/REVISION || $(<"$out/REVISION") != "$(git -C "$root" rev-parse HEAD)" ]]; then
+    echo "The built revision and checkout differ. Rebuild before distributing." >&2
+    exit 1
+  fi
+  (cd "$out" && sha256sum "$1" | cmp - SHA256SUMS)
 }
 
 parts() {
   local file
   file=$(name)
-  (cd "$out" && rm -f "$file".part? && split -b 1900M -d -a 1 --numeric-suffixes=1 "$file" "$file.part" \
-    && sha256sum "$file" "$file".part? > SHA256SUMS.github)
+  check_build "$file"
+  (
+    cd "$out"
+    stage=$(mktemp -d .parts.XXXXXXXX)
+    trap 'rm -rf -- "$stage"' EXIT
+    split -b 1900M -d -a 1 --numeric-suffixes=1 "$file" "$stage/$file.part"
+    cat "$stage/$file".part? | cmp - "$file"
+    (cd "$stage" && sha256sum "$file".part? > sums)
+    cat SHA256SUMS "$stage/sums" > "$stage/SHA256SUMS.github"
+    rm -f SHA256SUMS.github "$file".part?
+    mv "$stage/$file".part? .
+    mv "$stage/SHA256SUMS.github" .
+  )
   ls -l "$out"
 }
 
@@ -59,12 +90,8 @@ upload() {
   file=$(name)
   host=${ONINIX_RELEASE_HOST%%:*}
   path=${ONINIX_RELEASE_HOST#*:}
-  clean_tree
-  if [[ ! -f $out/REVISION || $(<"$out/REVISION") != "$(git -C "$root" rev-parse HEAD)" ]]; then
-    echo "The built revision and checkout differ. Refusing to upload." >&2
-    exit 1
-  fi
-  (cd "$out" && sha256sum "$file" | cmp - SHA256SUMS)
+  check_build "$file"
+  [[ $keep =~ ^[1-9][0-9]{0,3}$ ]] || { echo 'Invalid retention count' >&2; exit 1; }
   rsync --perms --partial --inplace --info=progress2 --chmod=F644 "$out/$file" "$ONINIX_RELEASE_HOST/$file.upload"
   ssh "$host" bash -s -- "$path" "$file" "$(cut -d' ' -f1 "$out/SHA256SUMS")" "$keep" <<'REMOTE'
 set -euo pipefail
@@ -74,7 +101,8 @@ chmod 0644 "$2.upload"
 mv "$2.upload" "$2"
 echo "$3  $2" > "$2.sha256"
 ln -sfn "$2" oninix-latest-x86_64.iso
-{ echo "$3  $2"; echo "$3  oninix-latest-x86_64.iso"; } > SHA256SUMS
+{ echo "$3  $2"; echo "$3  oninix-latest-x86_64.iso"; } > SHA256SUMS.tmp
+mv SHA256SUMS.tmp SHA256SUMS
 ls -1t oninix-[0-9]*-x86_64.iso | tail -n +"$(($4 + 1))" | while read -r old; do rm -f "$old" "$old.sha256"; done
 ls -l
 REMOTE
@@ -120,6 +148,13 @@ verify() {
   done
   echo "$site/$file matches $want"
 }
+
+case ${1:-} in
+  iso|parts|upload|all)
+    mkdir -p "$out"
+    exec 9<"$out"
+    flock -n 9 || { echo "Another release operation is running." >&2; exit 1; } ;;
+esac
 
 case ${1:-} in
   version) version ;;

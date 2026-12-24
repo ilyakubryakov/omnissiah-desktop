@@ -60,17 +60,18 @@ The [Spirit command](../desktop/bin/oninix-spirit) can ask an agent or take a co
 
 Run only on a trusted Linux test host with KVM, Nix flakes, QEMU, OVMF, Python 3.11+, at least 12 GiB free memory for the guest and access to the package cache. The test drives the English live desktop using the US keyboard. It uses the graphical installer's plan and apply backend, a private 9p share and a new 72 GiB sparse disk. Never supply an untrusted ISO or revision. This test is intentionally separate from untrusted pull request CI.
 
-Run from the checkout containing the test driver. Supply the complete commit to test. Record the driver revision separately if it differs from the candidate. Keep one VM running at a time. On systems without the default OVMF path, pass `--firmware DIR` with `edk2-x86_64-code.fd` and `edk2-i386-vars.fd`.
+Run from the checkout containing the test driver. Supply the complete commit to test. Use a revision that contains the guest probes. The driver reports its own SHA-256 and copies the probes from the requested revision. Keep one VM running at a time. On systems without the default OVMF path, pass `--firmware DIR` with `edk2-x86_64-code.fd` and `edk2-i386-vars.fd`.
 
 ```bash
 revision=$(git rev-parse HEAD)
 tools/vm-check "$revision"
+tools/vm-check "$revision" --repair
 tools/vm-check "$revision" --prepared --interruptions
 tools/vm-check "$revision" --previous "$old_iso" \
   --previous-version "$old_version" --previous-sha256 "$old_sha256"
 ```
 
-On a fresh installation, one preflight runs without network access. The probe checks the refusal and the guest disk write counter. After installation, the probe moves the guest EFI executable aside, runs boot repair, checks both filesystem IDs and a neighboring file, and boots from disk.
+On a fresh installation, one preflight runs without network access. The probe checks the refusal and the guest disk write counter. The default route then installs and boots with the original EFI loader. With `--repair` the probe instead moves the guest EFI executable aside, runs boot repair, checks both filesystem IDs and a neighboring file, and boots from disk.
 
 The optional `--prepared` exercise uses an existing FAT32 ESP, an empty root partition and a neighboring volume. It hashes the disk before and after the offline refusal. It makes the guest firmware variable store read-only during installation to provoke registration failure, checks the retained target, restores write access, detaches the target and runs repair. The neighboring volume must be byte-identical and the original ESP marker must survive. This does not test a real Windows installation.
 

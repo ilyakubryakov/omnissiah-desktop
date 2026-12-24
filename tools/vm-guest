@@ -147,7 +147,7 @@ DETACH
         else
             proposal | sudo oninix-installer --gui apply | sed -n 's/^oninix: //p' | jq -e '.installed == true'
         fi
-        if [[ ! -f /mnt/source.tar ]]; then
+        if [[ -f /mnt/repair ]]; then
             # Exercise repair inside the disposable VM. Preserve a neighboring EFI file.
             sudo bash -eu <<'REPAIR'
 test "$(cat /sys/block/vda/serial)" = OniNix-Test-005
@@ -195,7 +195,8 @@ REPAIR
             sudo tar -xf /mnt/source.tar -C /var/lib/test-source
             hash=$(cat /mnt/expected)
             [[ $(nix hash path /var/lib/test-source) == "$hash" ]]
-            sudo sed -i 's|github:ilyakubryakov/omnissiah-desktop|path:/var/lib/test-source|' /etc/nixos/flake.nix
+            sudo sed -Ei 's@github:ilyakubryakov/(omnissiah-desktop|oninix)"@path:/var/lib/test-source"@' /etc/nixos/flake.nix
+            grep -Fq 'inputs.oninix.url = "path:/var/lib/test-source";' /etc/nixos/flake.nix
             # shellcheck disable=SC2024
             sudo -S -v </mnt/fixture
             sudo oninix-maintenance apply-system /etc/nixos --yes --expect "$hash"

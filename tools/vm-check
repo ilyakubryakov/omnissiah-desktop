@@ -154,10 +154,11 @@ def main():
     parser.add_argument('--previous-sha256')
     parser.add_argument('--previous-version')
     parser.add_argument('--prepared', action='store_true', help='use a synthetic GPT, shared ESP and neighboring volume')
+    parser.add_argument('--repair', action='store_true', help='damage and repair EFI before the first boot')
     parser.add_argument('--interruptions', action='store_true', help='exercise three worker interruptions and recoveries')
     parser.add_argument('--keep-failure', action='store_true', help='keep private test disk and logs on failure')
     args = parser.parse_args()
-    if args.previous and (args.prepared or args.interruptions):
+    if args.previous and (args.prepared or args.interruptions or args.repair):
         parser.error('Run storage and recovery drills on a fresh install')
     if os.getuid() == 0:
         parser.error('Run as an ordinary user')
@@ -183,15 +184,17 @@ def main():
     try:
         share = root / 'share'
         share.mkdir()
-        shutil.copyfile(ROOT / 'tools/vm-guest', share / 'test')
+        shutil.copyfile(source / 'tools/vm-guest', share / 'test')
         (share / 'fixture').write_text(''.join(secrets.choice(string.ascii_lowercase) for _ in range(20)))
         (share / 'version').write_text(version)
         (share / 'initial').write_text(args.previous_version or version)
         (share / 'expected').write_text(meta['hash'])
+        if args.repair or args.prepared:
+            (share / 'repair').touch()
         if args.prepared:
             (share / 'prepared').touch()
         if args.interruptions:
-            shutil.copyfile(ROOT / 'tools/vm-interrupt', share / 'interrupt')
+            shutil.copyfile(source / 'tools/vm-interrupt', share / 'interrupt')
         if args.previous:
             iso = args.previous.resolve(strict=True)
             if not iso.is_file() or checksum(iso) != args.previous_sha256:
@@ -208,6 +211,7 @@ def main():
         for name in ('guest.log', 'evidence'):
             (share / name).touch()
             (share / name).chmod(0o666)
+        print('Driver SHA-256:', checksum(Path(__file__)), 'guest SHA-256:', checksum(share / 'test'), flush=True)
         print('Revision:', args.revision, 'ISO SHA-256:', checksum(iso), flush=True)
         shutil.copyfile(args.firmware / 'edk2-i386-vars.fd', root / 'vars.fd')
         output('qemu-img', 'create', '-f', 'qcow2', root / 'test.qcow2', '72G')
