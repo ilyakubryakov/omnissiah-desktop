@@ -237,11 +237,11 @@ class GreeterQmlTest(unittest.TestCase):
                 env[key] = value
         return env
 
-    def probe(self, source=PROBE, **changes):
+    def probe(self, source=PROBE, ipc=None, **changes):
         config = self.ui / 'probe.qml'
         config.write_text(source)
         result = subprocess.run([self.shell, '--no-color', '-p', str(config)],
-                                env=self.env(ONINIX_GREETER_IPC=None, **changes),
+                                env=self.env(ONINIX_GREETER_IPC=ipc, **changes),
                                 text=True, capture_output=True, timeout=20)
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
@@ -484,8 +484,10 @@ ShellRoot {
         self.assertEqual(requests[-2]['response'], 'right')
         self.assertTrue((self.run_dir / 'launched').exists())
 
-    def test_first_frame_does_not_report_a_failed_connection(self):
-        facts, output = self.probe(PROBE.replace("interval: 300", "interval: 1"))
+    def test_pending_probe_does_not_report_a_failed_connection(self):
+        ipc = json.dumps([sys.executable, "-c", "import sys; sys.stdin.read()"])
+        facts, output = self.probe(ipc=ipc)
+        self.assertFalse(facts["available"])
         self.assertFalse(self.problems(output), output)
         self.assertNotIn("LOGIN SERVICE UNAVAILABLE", facts["texts"])
         self.assertFalse(any("greetd unavailable" in text for text in facts["texts"]))

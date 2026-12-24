@@ -161,9 +161,10 @@ FocusScope {
         }
     }
 
-    // Allow the initial greetd probe to finish before displaying a failure.
-    // Never delay focus, input, or recovery.
-    Timer { id: initialProbe; interval: 200; running: true }
+    // The guard owns the connection deadline and recovery. Keep the error
+    // hidden while a configured login client waits for the initial reply.
+    readonly property bool probing: !Auth.connected && Auth.ipcCommand.length > 0
+                                    && Auth.user !== "" && Auth.session.length > 0
 
     SystemClock { id: clock; precision: SystemClock.Minutes }
 
@@ -192,7 +193,7 @@ FocusScope {
 
     Text {
         id: caption
-        visible: view.primary && (view.showing !== "unavailable" || !initialProbe.running)
+        visible: view.primary && (view.showing !== "unavailable" || !view.probing)
         anchors.horizontalCenter: parent.horizontalCenter
         y: Math.round(view.height * Theme.captionY) - (userPicker.visible ? Math.round(30 * view.unit) : 0)
         text: view.showing === "unavailable" ? "LOGIN SERVICE UNAVAILABLE" : "ONINIX · SIGN IN"
@@ -328,7 +329,7 @@ FocusScope {
     }
 
     Text {
-        visible: view.showing === "unavailable" && !initialProbe.running
+        visible: view.showing === "unavailable" && !view.probing
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.verticalCenter: fieldBox.verticalCenter
         text: "greetd unavailable. Use a console: Ctrl+Alt+F2"
