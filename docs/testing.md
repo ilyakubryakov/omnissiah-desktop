@@ -14,6 +14,12 @@ A row covers one version, environment and task. **Tested** means the maintainers
 
 ### 0.5.2
 
+#### ASCII boot artwork
+
+The boot and sign-in captures use `c23d91668bdfa524398ade4d3078e9a79de58cc5` (ISO SHA-256 `d298b8d741ddaac9f0dca8d84715cdf0411374c933052080bb24c8cb12862f7e`). In a disposable UEFI guest at 1920 × 1080, the live boot animation finished before the desktop loaded. We installed with disk encryption, removed the ISO, selected the installed system in GRUB and unlocked the root volume. The sign-in screen rejected a wrong password and accepted the next attempt. After adding a second generation, we selected the first in GRUB and signed in again. The running system matched the first generation while the system profile still pointed to the second. The full installation and upgrade matrix below covers the earlier build.
+
+#### Earlier release candidate
+
 Tested locally on 2026-12-24. The exact candidate is `ed037f2f03a28f5a6c74387732c774b235c9ca76`. The x86-64 ISO is 4,223,729,664 bytes. SHA-256 is `42689d3076b741e989c4a18381da0d345c41d64d068334caa795c8e0453b5506`. The three distribution parts passed their individual checksums and reassembled byte for byte. The local quick checks, release guard tests and pinned Nix flake checks passed. The separate desktop suite passed all 195 tests with the optional dependencies available.
 
 #### Full OS

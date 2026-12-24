@@ -150,7 +150,8 @@ For first-run troubleshooting, see the [dictation status on a VM without GPU acc
 ### Gaming and boot
 
 - Game mode with the Gaming set: switches on by itself when a game starts, pauses selected apps and services and restores them when the game closes.
-- Relay artwork in GRUB, Plymouth, the login and lock screens, desktop icons and Fastfetch.
+- The GRUB menu shows the Relay mark in ASCII. In Plymouth and on the sign-in screen, columns of characters fall into place. The mark stays still when the disk needs a passphrase or you start typing.
+- Relay artwork on the lock screen, desktop icons and Fastfetch.
 
 ### Screenshots
 
