@@ -18,6 +18,13 @@
       system = "x86_64-linux";
       lib = nixpkgs.lib;
       pkgs = nixpkgs.legacyPackages.${system};
+      # Removal plans include the process scan result. Avoid unrelated test
+      # subprocesses entering and leaving /proc between review and confirmation.
+      forgeBraidFor = host: forgebraid.packages.${host}.forgebraid.overrideAttrs (old: {
+        dontUseCargoParallelTests = true;
+        # The CLI explains a rejected confirmation on stdout.
+        patches = (old.patches or [ ]) ++ [ ./nix/pkgs/forgebraid-remove-diagnostics.patch ];
+      });
       gamingTitlebars = (lib.nixosSystem {
         inherit system;
         modules = [
@@ -81,7 +88,7 @@
       nixosModules.default = { pkgs, ... }: {
         key = "oninix-system";
         imports = [ ./nix/modules ];
-        oninix.forgebraid.package = lib.mkDefault forgebraid.packages.${pkgs.stdenv.hostPlatform.system}.forgebraid;
+        oninix.forgebraid.package = lib.mkDefault (forgeBraidFor pkgs.stdenv.hostPlatform.system);
         oninix.sourceRevision = lib.mkDefault (self.rev or self.dirtyRev or "");
         oninix.sourceNarHash = lib.mkDefault (self.narHash or "");
       };
@@ -116,7 +123,7 @@
       packages.${system} = {
         iso = self.nixosConfigurations.iso.config.system.build.isoImage;
         layer = nixpkgs.legacyPackages.${system}.callPackage ./nix/layer/package.nix { };
-        forgebraid = forgebraid.packages.${system}.forgebraid;
+        forgebraid = forgeBraidFor system;
         fleetwright = pkgs.callPackage ./nix/pkgs/fleetwright.nix { };
       };
       checks.${system} = {

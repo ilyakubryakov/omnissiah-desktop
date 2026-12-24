@@ -1,0 +1,11 @@
+--- a/crates/forgebraid-cli/tests/remove.rs
++++ b/crates/forgebraid-cli/tests/remove.rs
+@@ -118,5 +118,7 @@
+     assert!(
+         removed.status.success(),
+-        "{}",
++        "remove exited with {}\nstdout: {}\nstderr: {}",
++        removed.status,
++        String::from_utf8_lossy(&removed.stdout),
+         String::from_utf8_lossy(&removed.stderr)
+     );
