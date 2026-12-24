@@ -14,7 +14,35 @@ A row covers one version, environment and task. **Tested** means the maintainers
 
 ### 0.5.2
 
-The [gallery](gallery.md) records development builds. A screenshot is not an installation or recovery result. Match the candidate commit and image checksum to the release test report before relying on an upgrade, prepared storage, undo or desktop layer result. Test scope is limited to disposable guests. Physical hardware and Windows dual boot remain unverified for this version.
+Tested locally on 2026-12-24. The exact candidate is `ed037f2f03a28f5a6c74387732c774b235c9ca76`. The x86-64 ISO is 4,223,729,664 bytes. SHA-256 is `42689d3076b741e989c4a18381da0d345c41d64d068334caa795c8e0453b5506`. The three distribution parts passed their individual checksums and reassembled byte for byte. The local quick checks, release guard tests and pinned Nix flake checks passed. The separate desktop suite passed all 195 tests with the optional dependencies available.
+
+#### Full OS
+
+The automated driver used new QEMU/KVM guests with OVMF, six vCPUs, 12 GiB RAM and a 72 GiB virtio disk. It exercised the graphical installer's plan and apply backend with a synthetic account. Each row counts independent installations. The three interruption checkpoints belong to the same recovery run.
+
+| Route | Result | What was checked |
+| --- | --- | --- |
+| Guided installation | Pass, 2/2 | No writes during offline refusal. Checked the EFI loader and firmware entry, removed the ISO, signed in and completed Welcome. |
+| Upgrade from 0.5.1 | Pass, 2/2 | Booted the published 0.5.1 image, installed it, applied the local candidate and rebooted. After undo, selecting the original GRUB entry booted 0.5.1 with the newer system profile, configuration and home marker intact. |
+| Prepared partitions | Pass, 1/1 | Installed with an existing EFI system partition. Verified the EFI marker, partition UUID and neighboring volume hash, then booted without repair. |
+| Guided installation with EFI repair | Pass, 1/1 | Moved the EFI loader aside. Repair restored it and preserved the EFI marker and both filesystem IDs. The guest then booted from disk. |
+| Prepared partitions with EFI repair and interrupted changes | Pass, 1/1 | Forced firmware registration failure, checked the instructions and retained mounts, then verified preservation and boot after repair. Interrupted changes after journal creation, a file write and profile switch. Recovered at each checkpoint. A second recovery made no changes. |
+
+The upgrade source ISO had SHA-256 `8c7b936c04ac288affb5ea0ea140b7bdca9581b7bc637a10e0287002ea2ce8e8`. The upgrade fixture used a local copy of the candidate with a verified NAR hash. It did not download an unpublished update from GitHub. All seven runs included preview, decline, apply, the GNU Hello check and undo. The original settings and lock hashes were verified after undo.
+
+A separate boot with no network adapter loaded the bundled titlebar plugin. The launcher opened Apps and Projects. After choosing between two similarly named repositories and backing out of the action list, the selection was preserved. The terminal opened in the selected directory. ForgeBraid detected the packaged Fleetwright runtime. The [gallery](gallery.md) shows development builds, including an earlier graphical installation with encryption, the Coding set, a rejected sign-in and a return to the desktop.
+
+#### Optional desktop layer
+
+Tested on prepared x86-64 guests with native Hyprland, imported Nix packages and SDDM automatic login. On every system both launcher shortcuts and direct CLI categories worked. There were no Hyprland configuration errors or panel restarts. Two removals left user settings and unrelated files in place.
+
+| Guest | Hyprland | Result |
+| --- | --- | --- |
+| Ubuntu 26.10 | 0.56.2 | Pass. Recovered from a failed Nix step after installing SDDM and interrupted session registration. Preserved directory permissions. |
+| Fedora 45 | 0.57.2 | Pass, including upgrade from 0.5.1. Preserved a replacement login link and refused a conflicting drop-in directory. A Qt locale warning did not change the result of the launcher command. |
+| Arch Linux | 0.57.2 | Pass for registration, sign-in, both launcher routes and repeated removal. |
+
+These results cover the named guest configurations only. The layer runs did not test manual password entry, a reboot after removal or a clean online dependency install on every distribution. No physical hardware, Windows or BitLocker dual boot, real camera or paired physical desktops were validated for this version. Virtual disk tests do not establish safe hardware compatibility.
 
 ### 0.5 and 0.5.1
 
