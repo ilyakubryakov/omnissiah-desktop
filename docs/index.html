@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OniNix</title>
-<meta name="description" content="OniNix: NixOS with a Hyprland desktop, four live-switchable styles, local dictation, and a machine spirit that previews system changes with a diff and an undo.">
-<link rel="icon" href="assets/mechanicus.png">
+<meta name="description" content="OniNix: NixOS with a Hyprland desktop, five live-switchable styles, local dictation, and a machine spirit that previews system changes with a diff and an undo.">
+<link rel="icon" href="assets/oninix-icon.svg">
 <style>
 :root {
   color-scheme: dark;
@@ -74,8 +74,8 @@ footer { padding: 64px 0 48px; color: var(--dim); font-size: 14px; text-align: c
 <body>
 <div class="wrap">
   <header>
-    <h1><img src="assets/masthead.svg" width="1080" height="246" alt="OniNix"></h1>
-    <p class="lead">Try four layouts on a live NixOS desktop. Review system changes before switching, by hand or with an agent.</p>
+    <h1><img src="assets/relay-dark.svg" width="1080" height="246" alt="OniNix"></h1>
+    <p class="lead">OniNix 0.5.2 · Return to a project, review a change and keep a way back. Try the desktop in a live NixOS session.</p>
     <nav aria-label="On this page">
       <a href="#spirit">Machine Spirit</a>
       <a href="#voice">Dictation</a>
@@ -90,12 +90,12 @@ footer { padding: 64px 0 48px; color: var(--dim); font-size: 14px; text-align: c
       <a class="btn ghost" href="#try">Try in a VM</a>
       <a class="btn ghost" href="https://github.com/ilyakubryakov/oninix/">GitHub</a>
     </div>
-    <img class="shot hero-shot" width="1920" height="1080" decoding="async" src="screenshots/beos-haiku.png" alt="BeOS / Haiku desktop style on OniNix with yellow window tabs and vertical Deskbar">
+    <img class="shot hero-shot" width="1920" height="1080" decoding="async" src="screenshots/developer.png" alt="Review a change in ForgeBraid and look up a decision with Fleetwright">
   </header>
 
   <section id="try">
     <h2>Try OniNix in a VM</h2>
-    <p class="sub">Download the ready-to-boot live ISO (~4 GB, resumable), no Nix installation required. Versioned releases and checksums live in the <a href="https://oninix.k3lmiir.eu/iso/">ISO folder</a>.</p>
+    <p class="sub">Download the latest published live ISO (~4 GB, resumable), no Nix installation required. Versioned releases and checksums live in the <a href="https://oninix.k3lmiir.eu/iso/">ISO folder</a>.</p>
     <div class="steps">
       <div class="card"><h3>Download &amp; verify</h3><p>Grab <a href="https://oninix.k3lmiir.eu/iso/oninix-latest-x86_64.iso">oninix-latest-x86_64.iso</a> and check it against <a href="https://oninix.k3lmiir.eu/iso/SHA256SUMS">SHA256SUMS</a>.</p></div>
       <div class="card"><h3>Boot in UEFI</h3><p>Use virt-manager, GNOME Boxes, or QEMU with x86-64 UEFI (OVMF), Secure Boot off, 2+ cores, 4 GiB RAM recommended, and Virtio DRM/KMS graphics.</p></div>
@@ -110,7 +110,8 @@ sha256sum --ignore-missing -c SHA256SUMS</pre>
   </section>
 
   <section id="spirit">
-    <h2>Tell the machine spirit what you want</h2>
+    <h2>Review a system change</h2>
+    <p>On an installed system, edit a copy of <code>/etc/nixos/settings.nix</code>. Run <code>oninix-spirit apply-settings proposal.nix --preview</code> to build and read the diff. Stop there to keep your system as it is. Applying the file separately asks for confirmation again. You can also ask an agent to prepare the proposal.</p>
     <p class="sub">Press <kbd>Super</kbd> <kbd>A</kbd>, or hold <kbd>Right Ctrl</kbd> and say it. "Install Blender." "Turn on the gaming set." "Add the German layout."</p>
     <div class="steps">
       <div class="card"><h3>It edits a copy</h3><p>Claude Code, Codex, or Antigravity proposes changes to a copy of settings.nix. Sign in first (Antigravity needs file-backed OAuth or <code>GEMINI_API_KEY</code>; desktop keyring OAuth is not exposed in the sandbox). The request and configuration can be sent to the agent provider.</p></div>
@@ -131,36 +132,82 @@ sha256sum --ignore-missing -c SHA256SUMS</pre>
   </section>
 
   <section id="look">
-    <h2>What it looks like</h2>
-    <p class="sub">A demo desktop and the UEFI installer.</p>
+    <h2>OniNix 0.5.2 in a virtual machine</h2>
+    <p class="sub">These are unedited 1920 × 1080 captures from 0.5.2 development builds in QEMU/KVM with UEFI, a synthetic account and disposable storage. The installed desktop uses the Coding set. The dark and light demonstrations use the Horizon Relay wallpapers. Select any image for the full frame.</p>
+    <h3>Install on a disposable disk</h3>
+    <p>The live menu and the installed boot menu are different. The shared EFI option is a separate route from the guided installation shown here.</p>
     <div class="gallery">
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/control-station.png" alt="Control Station on the OniNix desktop"><figcaption>Control Station: switch desktop styles live and search all system settings</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/plasma-breeze.png" alt="KDE Plasma 6 Breeze panel and Folio"><figcaption>KDE Plasma 6 Breeze style with a floating panel and Breeze titlebars</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/folio.png" alt="Folio file manager"><figcaption>Open Folio with Super + E</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/floating.png" alt="Floating workspace with Pin button"><figcaption>Floating titlebars with an animated left-aligned Pin button</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/welcome.png" alt="Welcome to OniNix"><figcaption>Choose a panel layout and matching effects at first sign-in</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/commands.png" alt="OniNix command palette"><figcaption>Search commands with Super + K</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/palette-studio.png" alt="Palette Studio"><figcaption>Preview a custom palette</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/prepared.png" alt="Select prepared partitions"><figcaption>Reuse an existing EFI partition</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/color-picker.png" alt="Zoomable GPU ColorPicker loupe"><figcaption>Fullscreen zoomable ColorPicker loupe with 1 px keyboard nudge</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/control-station-icons.png" alt="Control Station icon themes including Retrosmart"><figcaption>Icon themes: Papirus, Breeze and Retrosmart isometric icons</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/panels.png" alt="Panels"><figcaption>Two panels and islands that join when windows fill the screen</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/omarchy-dock.png" alt="Omarchy top bar and compact Dock"><figcaption>Omarchy style with Quiet telemetry and a compact Dock</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/control-center.png" alt="Control Center tiles and sound sliders"><figcaption>Control Center keeps common toggles and audio in reach</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/notification-centre.png" alt="Notification centre with app stacks"><figcaption>Notification history grouped into stacks</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/agents.png" alt="Installed agent CLIs, signed out, and a downloaded Ollama model"><figcaption>Choose a default agent, sign in, and see your local models</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/music-visualizer.png" alt="Audio spectrum in the music visualizer"><figcaption>A live spectrum driven by desktop audio</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/notebook.png" alt="Notebook"><figcaption>Notebook: notes, calculator, timers, dictation, meetings</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/palette-light.png" alt="Light palette"><figcaption>Palettes switch live, day and night on a schedule</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/launchpad.png" alt="Top-level Launchpad with color icons"><figcaption>Launchpad lets you arrange apps and folders</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/mono-icons.png" alt="The same Launchpad grid with monochrome icons"><figcaption>The same Launchpad grid in the palette's accent color</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/wallpaper-live.png" alt="Local video wallpaper playing with placement controls"><figcaption>A local video wallpaper playing, with fit and placement controls</figcaption></figure>
-      <figure><img class="shot" width="1280" height="800" loading="lazy" decoding="async" src="screenshots/grub.png" alt="GRUB"><figcaption>Boot menu with retained system generations</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/greeter.png" alt="Login"><figcaption>Login screen</figcaption></figure>
-      <figure><a href="screenshots/installer-disk.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/installer-disk.png" alt="Open the installer disk selection at full size"></a><figcaption>Disk selection in the live installer</figcaption></figure>
-      <figure><a href="screenshots/installer-sets.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/installer-sets.png" alt="Open the optional set selector at full size"></a><figcaption>Gaming, Coding, Music, AI and Unity sets</figcaption></figure>
-      <figure><a href="screenshots/installer-summary.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/installer-summary.png" alt="Open the encrypted install summary at full size"></a><figcaption>Review the encrypted install before erasing the disk</figcaption></figure>
-      <figure><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/luks-unlock.png" alt="Plymouth asking for the LUKS passphrase"><figcaption>Unlock the encrypted system during boot</figcaption></figure>
+      <figure><a href="screenshots/live-grub.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/live-grub.png" alt="Start the live ISO in UEFI mode"></a><figcaption>Start the live ISO in UEFI mode</figcaption></figure>
+      <figure><a href="screenshots/installer-disk.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/installer-disk.png" alt="Choose the empty virtual disk"></a><figcaption>Choose the empty virtual disk</figcaption></figure>
+      <figure><a href="screenshots/prepared.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/prepared.png" alt="Alternative route with prepared partitions"></a><figcaption>Alternative route with prepared partitions</figcaption></figure>
+      <figure><a href="screenshots/installer-sets.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/installer-sets.png" alt="Select optional software sets"></a><figcaption>Select optional software sets</figcaption></figure>
+      <figure><a href="screenshots/installer-summary.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/installer-summary.png" alt="Check the encryption and erase plan before confirming"></a><figcaption>Check the encryption and erase plan before confirming</figcaption></figure>
+      <figure><a href="screenshots/installed.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/installed.png" alt="Installation complete"></a><figcaption>Installation complete</figcaption></figure>
+    </div>
+    <h3>Boot, sign in and return</h3>
+    <p>The recovery menu comes from an upgrade of 0.5.1. Booting an older generation changes the running system. Back up home files separately.</p>
+    <div class="gallery">
+      <figure><a href="screenshots/grub.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/grub.png" alt="Installed GRUB menu"></a><figcaption>Installed GRUB menu</figcaption></figure>
+      <figure><a href="screenshots/rollback-grub.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/rollback-grub.png" alt="Select the previous system generation"></a><figcaption>Select the previous system generation</figcaption></figure>
+      <figure><a href="screenshots/plymouth.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/plymouth.png" alt="Plymouth boot splash"></a><figcaption>Plymouth boot splash</figcaption></figure>
+      <figure><a href="screenshots/luks-unlock.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/luks-unlock.png" alt="Unlock the encrypted root volume"></a><figcaption>Unlock the encrypted root volume</figcaption></figure>
+      <figure><a href="screenshots/greeter.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/greeter.png" alt="Sign in to the desktop"></a><figcaption>Sign in to the desktop</figcaption></figure>
+      <figure><a href="screenshots/greeter-retry.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/greeter-retry.png" alt="Try again after a rejected sign-in"></a><figcaption>Try again after a rejected sign-in</figcaption></figure>
+      <figure><a href="screenshots/welcome.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/welcome.png" alt="Choose an initial desktop layout"></a><figcaption>Choose an initial desktop layout</figcaption></figure>
+      <figure><a href="screenshots/welcome-shortcuts.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/welcome-shortcuts.png" alt="Learn the first shortcuts"></a><figcaption>Learn the first shortcuts</figcaption></figure>
+      <figure><a href="screenshots/lock.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/lock.png" alt="Unlock an existing session"></a><figcaption>Unlock an existing session</figcaption></figure>
+      <figure><a href="screenshots/doctor.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/doctor.png" alt="Check system status in Control Station"></a><figcaption>Check system status in Control Station</figcaption></figure>
+    </div>
+    <h3>Pick up a project</h3>
+    <p>Open the palette with Super+K or Super+Space. Select a project and press Ctrl+Space to inspect actions. Esc returns to the list. The example uses a Git checkout and an indexed local note. No model or cloud account is needed for this lookup.</p>
+    <div class="gallery">
+      <figure><a href="screenshots/commands.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/commands.png" alt="Find a command in the palette"></a><figcaption>Find a command in the palette</figcaption></figure>
+      <figure><a href="screenshots/project-actions.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/project-actions.png" alt="Inspect actions for a selected project"></a><figcaption>Inspect actions for a selected project</figcaption></figure>
+      <figure><a href="screenshots/compact.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/compact.png" alt="Search with the display scaled to 150%"></a><figcaption>Search with the display scaled to 150%</figcaption></figure>
+      <figure><a href="screenshots/cheatsheet.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/cheatsheet.png" alt="Look up shortcuts"></a><figcaption>Look up shortcuts</figcaption></figure>
+      <figure><a href="screenshots/developer.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/developer.png" alt="Read a patch in ForgeBraid and find the decision with Fleetwright"></a><figcaption>Read a patch in ForgeBraid and find the decision with Fleetwright</figcaption></figure>
+      <figure><a href="screenshots/developer-light.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/developer-light.png" alt="Repeat the same checks in the light palette"></a><figcaption>Repeat the same checks in the light palette</figcaption></figure>
+      <figure><a href="screenshots/folio.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/folio.png" alt="Browse files with Folio"></a><figcaption>Browse files with Folio</figcaption></figure>
+      <figure><a href="screenshots/folio-preview.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/folio-preview.png" alt="Read the note in Folio at 150% scale"></a><figcaption>Read the note in Folio at 150% scale</figcaption></figure>
+      <figure><a href="screenshots/notebook.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/notebook.png" alt="Open a local note"></a><figcaption>Open a local note</figcaption></figure>
+      <figure><a href="screenshots/notebook-cancel.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/notebook-cancel.png" alt="Cancel a move to the trash"></a><figcaption>Cancel a move to the trash</figcaption></figure>
+    </div>
+    <h3>Arrange the desktop</h3>
+    <p>Switch layouts in Control Station. The panels, window effects and colors can be adjusted independently.</p>
+    <div class="gallery">
+      <figure><a href="screenshots/control-station.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/control-station.png" alt="Choose a palette in Control Station"></a><figcaption>Choose a palette in Control Station</figcaption></figure>
+      <figure><a href="screenshots/panels.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/panels.png" alt="Configure panels and windows"></a><figcaption>Configure panels and windows</figcaption></figure>
+      <figure><a href="screenshots/beos-haiku.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/beos-haiku.png" alt="BeOS / Haiku Deskbar and Fastfetch"></a><figcaption>BeOS / Haiku Deskbar and Fastfetch</figcaption></figure>
+      <figure><a href="screenshots/plasma-breeze.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/plasma-breeze.png" alt="Plasma-style panel and Kickoff menu"></a><figcaption>Plasma-style panel and Kickoff menu</figcaption></figure>
+      <figure><a href="screenshots/lagoon.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/lagoon.png" alt="Lagoon layout"></a><figcaption>Lagoon layout</figcaption></figure>
+      <figure><a href="screenshots/omarchy-dock.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/omarchy-dock.png" alt="Omarchy layout with a dock"></a><figcaption>Omarchy layout with a dock</figcaption></figure>
+      <figure><a href="screenshots/floating.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/floating.png" alt="Floating Folio and Fastfetch windows"></a><figcaption>Floating Folio and Fastfetch windows</figcaption></figure>
+      <figure><a href="screenshots/palette-light.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/palette-light.png" alt="Light desktop with Horizon Relay"></a><figcaption>Light desktop with Horizon Relay</figcaption></figure>
+      <figure><a href="screenshots/widgets.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/widgets.png" alt="Manage widgets in the library"></a><figcaption>Manage widgets in the library</figcaption></figure>
+      <figure><a href="screenshots/today-card.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/today-card.png" alt="Today card with an empty schedule"></a><figcaption>Today card with an empty schedule</figcaption></figure>
+      <figure><a href="screenshots/control-center.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/control-center.png" alt="Quick controls and sound"></a><figcaption>Quick controls and sound</figcaption></figure>
+      <figure><a href="screenshots/notification-centre.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/notification-centre.png" alt="Check notification history"></a><figcaption>Check notification history</figcaption></figure>
+    </div>
+    <h3>Choose a look</h3>
+    <p>The live wallpaper browser was enabled separately. This guest has no Wallpaper Engine library or Steam API key. The capture shows setup requirements only.</p>
+    <div class="gallery">
+      <figure><a href="screenshots/palette-studio.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/palette-studio.png" alt="Try palette options"></a><figcaption>Try palette options</figcaption></figure>
+      <figure><a href="screenshots/wallpaper.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/wallpaper.png" alt="Select a static wallpaper"></a><figcaption>Select a static wallpaper</figcaption></figure>
+      <figure><a href="screenshots/control-station-icons.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/control-station-icons.png" alt="Choose icon styles"></a><figcaption>Choose icon styles</figcaption></figure>
+      <figure><a href="screenshots/wallpaper-live.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/wallpaper-live.png" alt="Check requirements for live wallpapers"></a><figcaption>Check requirements for live wallpapers</figcaption></figure>
+      <figure><a href="screenshots/launchpad.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/launchpad.png" alt="Launchpad app grid"></a><figcaption>Launchpad app grid</figcaption></figure>
+      <figure><a href="screenshots/mono-icons.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/mono-icons.png" alt="Monochrome icons in Launchpad"></a><figcaption>Monochrome icons in Launchpad</figcaption></figure>
+    </div>
+    <h3>Capture and check local capabilities</h3>
+    <p>The demo account uses no provider credentials. Availability depends on installed packages and the device.</p>
+    <div class="gallery">
+      <figure><a href="screenshots/screenshot-toast.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/screenshot-toast.png" alt="Preview a region capture"></a><figcaption>Preview a region capture</figcaption></figure>
+      <figure><a href="screenshots/omasnap-editor.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/omasnap-editor.png" alt="Open the Omasnap editor"></a><figcaption>Open the Omasnap editor</figcaption></figure>
+      <figure><a href="screenshots/color-picker.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/color-picker.png" alt="Sample a color from the desktop"></a><figcaption>Sample a color from the desktop</figcaption></figure>
+      <figure><a href="screenshots/music-visualizer.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/music-visualizer.png" alt="Idle visualizer with no media playing"></a><figcaption>Idle visualizer with no media playing</figcaption></figure>
+      <figure><a href="screenshots/devices.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/devices.png" alt="Inspect device and input settings"></a><figcaption>Inspect device and input settings</figcaption></figure>
+      <figure><a href="screenshots/agents.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/agents.png" alt="Check agent availability"></a><figcaption>Check agent availability</figcaption></figure>
+      <figure><a href="screenshots/voice-disabled.png"><img class="shot" width="1920" height="1080" loading="lazy" decoding="async" src="screenshots/voice-disabled.png" alt="Check dictation and software status"></a><figcaption>Check dictation and software status</figcaption></figure>
     </div>
   </section>
 
@@ -168,7 +215,7 @@ sha256sum --ignore-missing -c SHA256SUMS</pre>
     <h2>What you get</h2>
     <div class="features">
       <div class="card"><h3>Control Station</h3><p>Search deeper settings, from independent panel and window corners to app icon tint, active idle locks, Wi-Fi priority, agent accounts and the machine spirit. Open Control Center for everyday toggles or Tools for capture and clipboard actions.</p></div>
-      <div class="card"><h3>Four desktop styles</h3><p>Switch live between Classic twin panels, Omarchy Dock, BeOS / Haiku Deskbar with yellow window tabs, and KDE Plasma 6 Breeze with Kickoff.</p></div>
+      <div class="card"><h3>Five desktop styles</h3><p>Switch live between Classic twin panels, Lagoon, Omarchy Dock, BeOS / Haiku Deskbar with yellow window tabs, and KDE Plasma 6 Breeze with Kickoff.</p></div>
       <div class="card"><h3>Files &amp; capture</h3><p>Folio handles folders and file dialogs. Edit captures with Omasnap or take a scrolling screenshot with Ctrl + Shift + Print.</p></div>
       <div class="card"><h3>Notifications</h3><p>History stacks messages by app. Put popup stacks where you want them and quiet noisy apps with delivery rules.</p></div>
       <div class="card"><h3>On the desk</h3><p>Resize the Launchpad, tint app icons, keep files on the Shelf, or let the music visualizer follow your audio on the desktop.</p></div>

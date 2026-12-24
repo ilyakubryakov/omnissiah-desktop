@@ -7,7 +7,7 @@
   </picture>
 </h1>
 
-<p align="center">A declarative Linux workstation built on NixOS and Hyprland.<br>Edit the configuration yourself or ask an agent. Review the diff before you switch.</p>
+<p align="center">A Linux desktop built on NixOS and Hyprland.<br>Find your project, review a change and keep a way back.</p>
 
 <p align="center">
   <a href="https://oninix.k3lmiir.eu/">Website</a> ·
@@ -18,13 +18,14 @@
   <a href="https://github.com/ilyakubryakov/oninix/releases">Releases</a>
 </p>
 
-![BeOS / Haiku desktop style on OniNix](docs/screenshots/beos-haiku.png)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/developer-light.png">
+  <img src="docs/screenshots/developer.png" alt="ForgeBraid shows an unstaged edit beside Fleetwright search results for the same recovery decision on OniNix.">
+</picture>
 
-*BeOS / Haiku layout in OniNix 0.5.1. The Relay artwork in the README header is new to the project documentation.*
+*OniNix 0.5.2 in a virtual machine. A developer checks a README change against a local decision before committing it.*
 
-Boot the live image to explore the desktop before installing. Switch from
-twin panels to a Haiku-style Deskbar, pin a window and change the palette
-without signing out.
+Start with **Super+Space** or **Super+K**. Type a project name, press **Ctrl+Space** to inspect its actions and press **Esc** to return to the same result. Open the repository in [ForgeBraid](#agents-and-the-harness) to read the patch. With an indexed vault, run `fleet-search query "release decision" -n 1 --no-save` to look up the reasoning in Fleetwright. This example uses local keyword search with the AI set off.
 
 [Online manual](https://oninix.k3lmiir.eu/docs/) · [Install](#install) · [Machine Spirit](#the-machine-spirit) · [Developer tools](#agents-and-the-harness) · [Desktop layer](#on-ubuntu-fedora-or-arch)
 
@@ -32,19 +33,20 @@ without signing out.
 
 ## Release and test status
 
-[OniNix 0.5.1](https://github.com/ilyakubryakov/oninix/releases/tag/v0.5.1) adds a clearer change review, checks during installation and recovery after an interrupted update.
+This checkout describes **OniNix 0.5.2**. The download button follows the latest published ISO. Check its version and checksum before installing. The [test matrix](docs/testing.md) separates guest runs, hardware reports and untested paths. [Report a result](https://github.com/ilyakubryakov/oninix/issues/new?template=boot-report.yml) for the version you booted.
 
-Check the version in the [test matrix and known limits](docs/testing.md) before choosing a test environment.
-[Share a result](https://github.com/ilyakubryakov/oninix/issues/new?template=boot-report.yml) for the version you actually ran. The ISO link follows the latest published release.
+## New in 0.5.2
 
-## New in 0.5
+- **Return to work.** Both launcher shortcuts now open the same palette. Search apps, windows, projects and local sessions. Review a session before ending it.
+- **Keep an edit.** Quick Notes saves local drafts when another editor changes the file. Compare the conflict before reloading. Cancel a deletion or move the note to the trash.
+- **Make room on a small screen.** Group widgets, choose what stays visible and adjust window tiles in the dock. Try Lagoon in **Control Station → Panels & windows**.
+- **Connect deliberately.** Pair trusted devices explicitly. A request to review a particular system build is separate from sharing a desktop. Authentication stays on the target.
+- **Recognize each boot step.** Relay artwork carries through the boot menu, disk unlock, sign-in and Fastfetch. The live image includes the matching titlebar plugin for offline startup.
+- **Check a patch and its context.** The base OS now includes ForgeBraid and Fleetwright. The optional [desktop layer](#on-ubuntu-fedora-or-arch) uses tools installed on the host.
 
-![Reviewing a disk plan before installation](docs/screenshots/installer-summary.png)
-
-- **Read the plan before you write.** Choose a whole disk or partitions you prepared yourself. The installer lists what gets erased, what stays and which device will boot. Type the action and device to confirm.
-- **Pick a layout on first login after a fresh install.** On upgrades, launch `oninix-welcome` manually. Try Classic, Omarchy Dock, BeOS / Haiku or Plasma Breeze. Control Station lets you change panels and window effects independently later.
-- **Work with files and screenshots.** Press `Super+E` for Folio, `Ctrl+Print` for the Omasnap editor and `Super+Y` for the Shelf.
-- **Find a command.** Press `Super+K` and type what you want to do.
+| Choose a project action | Cancel a deletion |
+| --- | --- |
+| [![Inspect options for one project](docs/screenshots/project-actions.png)](docs/screenshots/project-actions.png) | [![Quick Notes keeps Cancel selected](docs/screenshots/notebook-cancel.png)](docs/screenshots/notebook-cancel.png) |
 
 The download links below follow the latest **published** release. For a build from this branch, see [Or build it](#or-build-it).
 
@@ -71,7 +73,7 @@ The fastest way to see the desktop without installing Nix or touching a disk is 
 - **Compute:** 2+ CPU cores and **4 GiB RAM** recommended (2 GiB minimum for the live desktop)
 - **Graphics:** Virtio (`virtio-gpu` / DRM-KMS; enable 3D acceleration if your hypervisor supports it)
 
-The live ISO auto-logs straight into the Hyprland desktop (user `nixos`). From there you can switch between the four desktop styles in **Control Station → Panels & windows** (`Super+,`), or attach an empty 32 GB+ virtual disk and launch **Install OniNix** to test a full install.
+The live ISO auto-logs straight into the Hyprland desktop (user `nixos`). From there you can switch between the five desktop styles in **Control Station → Panels & windows** (`Super+,`), or attach an empty 32 GB+ virtual disk and launch **Install OniNix** to test a full install.
 
 If you already have Nix with flakes enabled and prefer building a preconfigured demo VM (`demo` / `demo`) from source:
 
@@ -88,20 +90,22 @@ nix --extra-experimental-features 'nix-command flakes' build github:ilyakubryako
 
 ![A proposal is built for review. Decline to keep the current system or approve the reviewed change. Undo has separate checks.](docs/diagrams/review.svg)
 
-Press **Super+A**, or hold **Right Ctrl** and say it. "Install Blender." "Turn on the gaming set." "Add the German layout."
+**Try a manual change first.** On an installed OniNix OS, copy `/etc/nixos/settings.nix` to a new file named `proposal.nix` in a working directory. Edit the copy, then run `oninix-spirit apply-settings proposal.nix --preview`. Read the configuration and package diffs. You can stop here with the current system still active.
 
-1. Claude Code, Codex, or Antigravity edits a scratch copy of `settings.nix` in a sandbox. Set up an account and choose the default in **Control Station → Agents** first (the AI set packages Claude Code, Codex and Ollama; Antigravity works when installed with file-backed OAuth or `GEMINI_API_KEY`, as the sandbox does not expose desktop keyring OAuth). OniNix takes only that file as a configuration proposal. The agent CLI can refresh its own login. Your request and configuration can go to the provider, so keep secrets out of both.
+Run `oninix-spirit apply-settings proposal.nix` to review the current build again. Answer **n** to decline. If you approve, verify the result before making another change. The same user can run `oninix-spirit undo` while the recorded state still matches. See the [manual workflow](nix/agents/reference/safe-change.md).
+
+**To ask an agent for a proposal**, press **Super+A**, or hold **Right Ctrl** and say it. "Install Blender." "Turn on the gaming set." "Add the German layout."
+
+1. Claude Code, Codex, or Antigravity edits a scratch copy of `settings.nix` in a sandbox. Set up an account and choose the default in **Control Station → Agents** first (the AI set packages Claude Code, Codex and Ollama. Antigravity works when installed with file-backed OAuth or `GEMINI_API_KEY`, as the sandbox does not expose desktop keyring OAuth). OniNix takes only that file as a configuration proposal. The agent CLI can refresh its own login. Your request and configuration can go to the provider, so keep secrets out of both.
 2. OniNix builds the proposal. If the build fails, the running system stays active.
 3. You get the config diff and the package diff.
 4. **Apply** asks for sudo and switches to exactly the build you looked at. `oninix-spirit undo` puts the previous settings back, byte for byte, and activates the previous system again as a new generation.
-
-If I already have a complete `settings.nix` from somewhere else, `oninix-spirit apply-settings FILE` does steps 2 to 4 for it without an agent: I see the same diffs and confirm at the terminal, and `--preview` stops after the diffs. `oninix-spirit undo` works for it too. A separate `--preview` reserves nothing: the apply builds from the system as it is then and shows its own diff, and that is the one I confirm. Undo belongs to the user who made the change and refuses if something else changed the system afterwards.
 
 > **Review before applying.** A NixOS configuration can change anything an administrator can. Rollback covers system software and configuration. Files in your home directory keep their current contents.
 
 ### Local history and privacy
 
-- In 0.5.1, Spirit records only the time, scope and operation of successful changes in `$XDG_STATE_HOME/oninix/spirit/events.jsonl` (by default under `~/.local/state`). Each write keeps at most 100 events from the past 30 days.
+- Spirit records only the time, scope and operation of successful changes in `$XDG_STATE_HOME/oninix/spirit/events.jsonl` (by default under `~/.local/state`). Each write keeps at most 100 events from the past 30 days.
 - Older installations may still have a separate `history.jsonl` containing requests. Review that file privately before deciding whether to keep it.
 - Undo and recovery need separate configuration snapshots. Keep credentials out of configuration files and prompts.
 
@@ -117,7 +121,7 @@ For first-run troubleshooting, see the [dictation status on a VM without GPU acc
 
 ### Desktop and windows
 
-- Four live-switchable desktop styles: Classic (two panels with islands that join when windows fill the screen), Omarchy Dock (NixOS-marked top bar with Quiet telemetry and a compact Dock on the bottom, left or right), BeOS / Haiku (vertical Deskbar with live replicants, window list and yellow Haiku window title tabs), and KDE Plasma 6 Breeze (floating panel, Kickoff menu and system tray drawer). Panel and compositor styles are independent.
+- Switch between Classic twin panels, Omarchy Dock, BeOS / Haiku Deskbar, Plasma Breeze with Kickoff and Lagoon. Welcome offers four presets. Choose Lagoon in Control Station. Panel and compositor styles are independent.
 - Tiling or floating per workspace: a floating workspace works like a classic desktop, with windows at a comfortable size, shadows and titlebars (animated left-aligned Pin button, close, maximize, minimize to the panel).
 - Folio handles folders and file dialogs. Open a file from the Shelf or drop several there to keep them handy between apps.
 - `Print` copies the focused display to both the clipboard and the Shelf. Remove sensitive captures from both. You can take a scrolling screenshot with `Ctrl+Shift+Print` or sample a color with `Super+Print`.
@@ -144,7 +148,7 @@ For first-run troubleshooting, see the [dictation status on a VM without GPU acc
 ### Gaming and boot
 
 - Game mode with the Gaming set: switches on by itself when a game starts, pauses selected apps and services and restores them when the game closes.
-- GRUB, boot splash, login screen, Reboot to UEFI, and fastfetch in Mechanicus style. Of course.
+- Relay artwork in GRUB, Plymouth, the login and lock screens, desktop icons and Fastfetch.
 
 ### Screenshots
 
@@ -165,7 +169,11 @@ For first-run troubleshooting, see the [dictation status on a VM without GPU acc
 
 </details>
 
-The screenshots use a demo account. [Encrypted boot](docs/screenshots/luks-unlock.png) · [Boot splash](docs/screenshots/plymouth.png).
+| Installed GRUB menu | Plymouth | Encrypted disk | Sign-in |
+| --- | --- | --- | --- |
+| [![Boot menu](docs/screenshots/grub.png)](docs/screenshots/grub.png) | [![Boot splash](docs/screenshots/plymouth.png)](docs/screenshots/plymouth.png) | [![Unlock the root disk](docs/screenshots/luks-unlock.png)](docs/screenshots/luks-unlock.png) | [![Sign in](docs/screenshots/greeter.png)](docs/screenshots/greeter.png) |
+
+The [full gallery](docs/gallery.md) shows 0.5.2 development builds in UEFI virtual machines with a demo account, including [a rejected login](docs/screenshots/greeter-retry.png) and [the previous boot generation](docs/screenshots/rollback-grub.png).
 
 ## Desktop apps
 
@@ -177,7 +185,7 @@ DDC controls appear for detected monitors when laptop power support is enabled a
 
 ## Agents and the harness
 
-The OS configuration on this branch includes [ForgeBraid](https://github.com/ilyakubryakov/forgebraid) and [Fleetwright](https://github.com/ilyakubryakov/fleetwright) in the base system. The optional desktop layer leaves both installations to the host.
+OniNix OS 0.5.2 includes [ForgeBraid](https://github.com/ilyakubryakov/forgebraid) and [Fleetwright](https://github.com/ilyakubryakov/fleetwright) in the base system. The optional desktop layer leaves both installations to the host.
 
 | Task | Where to start |
 | --- | --- |
@@ -357,7 +365,7 @@ To remove the layer, sign out and run `./oninix-install uninstall` from the clon
 
 I ship OniNix in releases, about every two weeks, with a hotfix in between when something is broken. The `main` branch moves only when I cut a release; the daily work happens in the `next` branch. So when the panel says an update is waiting, it is a new release. `cat /etc/os-release` shows which one I run (`ONINIX_VERSION`), and so does the Updates card in the panel.
 
-The panel checks the OniNix input about once a day. When a newer release is out, the card shows `OniNix 0.4 → 0.5` and a few plain lines about what changed. **Update** opens a terminal that prints the same lines and asks before it builds anything. It builds exactly the revision I just showed. If `main` moved while the terminal was open, it tells me and asks again instead of building something else. A system installed before release numbers existed shows up as `0.3 or earlier`. The terminal update, the machine spirit and the layer update share one lock. A second one stops at once and says who holds it.
+The panel checks the OniNix input about once a day. When a newer release is out, the card shows `OniNix 0.5.1 → 0.5.2` and a few plain lines about what changed. **Update** opens a terminal that prints the same lines and asks before it builds anything. It builds exactly the revision I just showed. If `main` moved while the terminal was open, it tells me and asks again instead of building something else. A system installed before release numbers existed shows up as `0.3 or earlier`. The terminal update, the machine spirit and the layer update share one lock. A second one stops at once and says who holds it.
 
 To go back, I pick an older generation in GRUB, or I run `sudo nix-env --profile /nix/var/nix/profiles/system --switch-generation N` and then `sudo /nix/var/nix/profiles/system/bin/switch-to-configuration switch` for generation N. A generation brings back the system and its configuration. It does not bring back what lives outside the system: my home folder, `/var/lib` data, settings written by a newer desktop, or database changes made by a program. OniNix keeps its own state changes small and recorded: `/var/lib/oninix/schema.json` and `~/.local/state/oninix/schema.json` list the migrations that already ran. They run once, in order, after an update or at login, and never block either. If one fails, `oninix-doctor` says so and it runs again next time. The previous generation stays in GRUB until you remove it. If a switch is interrupted or fails, `oninix-doctor`, the panel and the next update report it first. `sudo oninix-maintenance recover` shows the record, with its id, and offers six actions. Each one acts only on the record I was shown.
 
@@ -393,7 +401,9 @@ I can also set `oninix.hardware.autoMount = true;` to mount removable media auto
 | Super + A | Machine spirit |
 | Hold Right Ctrl | Talk to the machine spirit |
 | Hold Right Alt | Dictate into the focused field |
-| Super + Space | Search apps, projects and files |
+| Super + Space or Super + K | Open the command palette |
+| Ctrl + Space in the palette | Inspect actions for the current result |
+| Esc in the action list | Return to the selected result |
 | Super + D | Launchpad |
 | Super + , | Control Station |
 | Super + Ctrl + C | Control Center |
@@ -405,7 +415,6 @@ I can also set `oninix.hardware.autoMount = true;` to mount removable media auto
 | Super + Shift + H | Every shortcut |
 | Alt + Tab | Switch windows |
 | Super + E | Folio file manager |
-| Super + K | Command palette |
 | Ctrl + Print | Omasnap editor |
 | Ctrl + Shift + Print | Scrolling screenshot |
 | Super + Return | Terminal |
@@ -425,9 +434,9 @@ The titlebars come from Omarchy's titlebars plugin, and a Hyprland plugin runs i
 
 With the gaming set, **Control Station → Themes & wallpapers → Wallpaper → Live** browses Wallpaper Engine's Steam Workshop (you need Wallpaper Engine in your Steam library and your own [Steam Web API key](https://steamcommunity.com/dev/apikey), stored with `oninix-livewall key set`). Videos, scenes and web wallpapers play on the main display, with their own settings and placement. They pause when windows cover the desktop, unload in Game mode, and when a game or another app needs the video memory they step aside and leave a still of themselves. `oninix.liveWallpapers.enable` turns them on or off independently of the gaming set.
 
-The video below was added locally as a video project. Installed video projects play without Wallpaper Engine assets or a Steam Web API key. Workshop browsing and scene playback still need their respective Steam setup.
+Installed video projects play without Wallpaper Engine assets or a Steam Web API key. Workshop browsing and scene playback still need their respective Steam setup.
 
-![A local video wallpaper playing, with placement controls](docs/screenshots/wallpaper-live.png)
+![Live wallpaper setup in a VM without Wallpaper Engine or a Steam Web API key](docs/screenshots/wallpaper-live.png)
 
 ## Make it yours
 
