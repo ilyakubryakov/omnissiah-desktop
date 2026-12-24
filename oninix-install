@@ -99,6 +99,42 @@ default_target=/etc/systemd/system/default.target
 hidden=/etc/sddm.conf.d/60-oninix-build-users.conf
 saved="$registry/hidden-users"
 
+# Keep a receipt before linking a complete file into place. A failed
+# publication must never authorize replacing or removing a different file.
+identity() {
+    stat -c '%i:%W:%a:%u:%g' -- "$1"
+}
+
+matches() {
+    local target=$1 original=$2 receipt="$registry/owned-${1##*/}.owner"
+    [[ -f $target && ! -L $target && -f $original ]] || return 1
+    # Older installs have templates but no identity receipt.
+    if [[ -f $receipt ]]; then
+        [[ $(identity "$target") == "$(head -n 1 "$receipt")" ]] || return 1
+    elif [[ -f $registry/require-receipts ]]; then
+        return 1
+    fi
+    cmp -s -- "$original" "$target"
+}
+
+publish() {
+    local source=$1 target=$2 mode=$3 pending receipt="$registry/owned-${2##*/}.owner"
+    if [[ -e $target || -L $target ]]; then
+        matches "$target" "$source" || {
+            printf 'OniNix will not overwrite %s.\n' "$target" >&2
+            exit 1
+        }
+        return 0
+    fi
+    pending=$(mktemp "${target%/*}/.oninix.XXXXXX")
+    install -m "$mode" "$source" "$pending"
+    identity "$pending" > "$temp/owner"
+    printf '%s\n' "$pending" >> "$temp/owner"
+    mv -T -- "$temp/owner" "$receipt"
+    ln -T -- "$pending" "$target"
+    rm -f -- "$pending"
+}
+
 hide_build_users() {
     # Respect local policy. Limit the list to local non-login Nix builders.
     local file names
@@ -121,14 +157,8 @@ hide_build_users() {
     [[ -n $names ]] || return 0
     [[ -d /etc/sddm.conf.d ]] || mkdir -m 0755 /etc/sddm.conf.d
     printf '[Users]\nHideUsers=%s\n' "$names" > "$temp/users"
-    # Publish without replacing an existing file, even across filesystems.
-    local pending
-    pending=$(mktemp /etc/sddm.conf.d/.oninix.XXXXXX)
-    install -m 0644 "$temp/users" "$pending"
-    if ln -T -- "$pending" "$hidden"; then
-        mv -T -- "$temp/users" "$saved"
-    fi
-    rm -f -- "$pending"
+    mv -T -- "$temp/users" "$saved"
+    publish "$saved" "$hidden" 0644
 }
 if [[ $action == uninstall && ! -d $registry ]]; then
     exit 0
@@ -137,6 +167,31 @@ umask 077
 install -d -m 0700 "$registry"
 exec 9>"$registry/lock"
 flock 9
+temp=$(mktemp -d "$registry/.session.XXXXXX")
+trap 'rm -rf -- "$temp"' EXIT
+cat > "$temp/launcher" <<'LAUNCHER'
+#!/bin/sh
+profile="${XDG_STATE_HOME:-$HOME/.local/state}/oninix/layer/profile"
+exec "$profile/bin/oninix-layer-session"
+LAUNCHER
+cat > "$temp/desktop" <<'DESKTOP'
+[Desktop Entry]
+Name=OniNix
+Comment=Hyprland with the OniNix desktop
+Exec=/usr/local/libexec/oninix-layer-session
+Type=Application
+DesktopNames=Hyprland
+DESKTOP
+for target in "$launcher" "$desktop" "$hidden"; do
+    receipt="$registry/owned-${target##*/}.owner"
+    if [[ -f $receipt ]]; then
+        pending=$(sed -n '2p' "$receipt")
+        if [[ $pending == "${target%/*}"/.oninix.?????? && -f $pending && ! -L $pending &&
+              $(identity "$pending") == "$(head -n 1 "$receipt")" ]]; then
+            rm -- "$pending"
+        fi
+    fi
+done
 if [[ $action == uninstall ]]; then
     [[ -f $registry/$uid ]] || exit 0
     users=("$registry"/[0-9]*)
@@ -153,12 +208,12 @@ if [[ $action == uninstall ]]; then
             fi
             systemctl daemon-reload
         fi
-        if [[ -f $saved && -f $hidden && ! -L $hidden ]] && cmp -s -- "$saved" "$hidden"; then
-            rm -- "$hidden"
-        fi
-        rm -f "$saved"
-        rm -f "$launcher" "$desktop"
-        rm -f "$registry/sddm" "$registry/default-target"
+        if matches "$launcher" "$temp/launcher"; then rm -- "$launcher"; fi
+        if matches "$desktop" "$temp/desktop"; then rm -- "$desktop"; fi
+        if matches "$hidden" "$saved"; then rm -- "$hidden"; fi
+        rm -f "$saved" "$registry/owned-${hidden##*/}.owner"
+        rm -f "$registry/owned-${launcher##*/}.owner" "$registry/owned-${desktop##*/}.owner"
+        rm -f "$registry/sddm" "$registry/default-target" "$registry/require-receipts" "$registry/sddm-pending"
     fi
     rm -f "$registry/$uid"
     exit 0
@@ -168,31 +223,19 @@ if ! compgen -G "$registry/[0-9]*" >/dev/null; then
         printf 'OniNix session paths are already in use.\n' >&2
         exit 1
     }
+    touch "$registry/require-receipts"
 fi
 install -d -m 0755 /usr/local/libexec /usr/share/wayland-sessions
-temp=$(mktemp -d "$registry/.session.XXXXXX")
-trap 'rm -rf -- "$temp"' EXIT
-cat > "$temp/launcher" <<'LAUNCHER'
-#!/bin/sh
-profile="${XDG_STATE_HOME:-$HOME/.local/state}/oninix/layer/profile"
-exec "$profile/bin/oninix-layer-session"
-LAUNCHER
-cat > "$temp/desktop" <<'DESKTOP'
-[Desktop Entry]
-Name=OniNix
-Comment=Hyprland with the OniNix desktop
-Exec=/usr/local/libexec/oninix-layer-session
-Type=Application
-DesktopNames=Hyprland
-DESKTOP
-install -m 0755 "$temp/launcher" "$launcher"
-install -m 0644 "$temp/desktop" "$desktop"
+# Reserve the user before publishing either file so a retry can finish it.
 touch "$registry/$uid"
-if [[ $manage_sddm == 1 || ( -f $registry/sddm && $(systemctl show -p Id --value display-manager.service) == sddm.service ) ]]; then
-    hide_build_users
+publish "$temp/launcher" "$launcher" 0755
+publish "$temp/desktop" "$desktop" 0644
+if [[ -f $registry/sddm && $(systemctl show -p Id --value display-manager.service) == sddm.service ]]; then
+    if [[ -f $registry/sddm-pending ]]; then manage_sddm=1; else hide_build_users; fi
 fi
 if [[ $manage_sddm == 1 ]]; then
     touch "$registry/sddm"
+    hide_build_users
     if ! systemctl is-enabled display-manager.service >/dev/null 2>&1; then
         systemctl enable sddm.service
     fi
@@ -204,6 +247,7 @@ if [[ $manage_sddm == 1 ]]; then
         printf '%s\n' "$previous" > "$registry/default-target"
         systemctl set-default graphical.target
     fi
+    rm -f "$registry/sddm-pending"
 fi
 systemctl start display-manager.service
 ROOT
@@ -241,7 +285,21 @@ case "$ID" in
         if ((${#display_manager[@]})); then display_manager+=(xserver-xorg-core xserver-xorg-input-libinput); fi
         uwsm=()
         if apt-cache show uwsm >/dev/null 2>&1; then uwsm=(uwsm); fi
-        sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y "${system_packages[@]}" "${display_manager[@]}" "${uwsm[@]}" \
+        # Ubuntu enables a new SDDM during package installation. Record that
+        # operation before the separate Nix installer and profile build can fail.
+        sudo env DEBIAN_FRONTEND=noninteractive bash -ec '
+            manage=$1
+            shift
+            apt-get install -y "$@"
+            if [[ $manage == 1 ]] && systemctl is-enabled display-manager.service >/dev/null 2>&1 &&
+                    [[ $(systemctl show -p Id --value display-manager.service) == sddm.service ]]; then
+                registry=/var/lib/oninix-layer
+                install -d -m 0700 "$registry"
+                exec 9>"$registry/lock"
+                flock 9
+                touch "$registry/sddm-pending" "$registry/sddm"
+            fi
+        ' bash "$manage_sddm" "${system_packages[@]}" "${display_manager[@]}" "${uwsm[@]}" \
             pipewire-audio hyprland-guiutils libgl1-mesa-dri mesa-vulkan-drivers dbus-user-session xwayland bubblewrap
         ;;
     fedora)

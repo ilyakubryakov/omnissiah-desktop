@@ -23,7 +23,15 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
-trap 'if [ -n "${compositor:-}" ]; then kill -TERM "$compositor" 2>/dev/null || :; else exit 1; fi' HUP INT TERM
+terminate() {
+    trap '' HUP INT TERM
+    if [ -n "${compositor:-}" ]; then
+        kill -TERM "$compositor" 2>/dev/null || :
+        wait "$compositor" || :
+    fi
+    exit 1
+}
+trap terminate HUP INT TERM
 "$layer_dbus" register || :
 mkdir -p -- "$(dirname -- "$idle_dropin")"
 if [ "$(readlink "$idle_dropin" 2>/dev/null || :)" != "$idle_override" ]; then

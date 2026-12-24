@@ -299,10 +299,46 @@ class LayerLoginTests(unittest.TestCase):
                 separator = ['--'] if name == 'start-hyprland' else []
                 self.assertEqual(result.stdout.splitlines(), ['./' + name, *separator, '--config', str(config)])
 
+    def test_interrupted_session_publication_recovers_without_claiming_replacements(self):
+        install = (ROOT / 'oninix-install').read_text()
+        body = install.split("<<'ROOT'\n", 1)[1].split('\nROOT\n', 1)[0]
+        body = body.replace('/var/lib/', './var/lib/').replace('/usr/', './usr/').replace('/etc/', './etc/')
+        # Keep every session path in the fixture, including the default target.
+        body = 'systemctl() { echo graphical.target; }\n' + body
+        for path in ('usr/local/libexec/oninix-layer-session', 'usr/share/wayland-sessions/oninix.desktop',
+                     'etc/sddm.conf.d/60-oninix-build-users.conf'):
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'etc').mkdir()
+                (root / 'etc/group').write_text('nixbld:x:30000:nixbld1\n')
+                (root / 'etc/passwd').write_text('nixbld1:x:30001:30000::/var/empty:/sbin/nologin\n')
+                link = 'ln -T -- "$pending" "$target"'
+                stop = body.replace(link, link + '\n    if [[ $target == ./' + path + ' ]]; then exit 77; fi')
+                def run(action, script=body, status=0):
+                    result = subprocess.run(['bash', '-c', script, 'test', action, '1000', '1'], cwd=root,
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, status, result.stderr)
+                target = root / path
+                for retry in (False, True):
+                    run('install', stop, 77)
+                    self.assertTrue(target.is_file())
+                    if retry:
+                        run('install')
+                    run('uninstall')
+                    self.assertFalse(target.exists())
+                    self.assertFalse(list(root.rglob('.oninix.??????')))
+                run('install', stop, 77)
+                replacement = root / 'admin'
+                replacement.write_bytes(target.read_bytes())
+                replacement.chmod(target.stat().st_mode)
+                replacement.replace(target)
+                run('uninstall')
+                self.assertTrue(target.is_file())
+
     def test_sddm_build_accounts_and_admin_overrides(self):
         install = (ROOT / 'oninix-install').read_text()
         setup = install[install.index('hidden=/etc/sddm'):install.index('if [[ $action == uninstall && ! -d $registry')]
-        cleanup = install[install.index('        if [[ -f $saved'):install.index('        rm -f "$launcher"')]
+        cleanup = install[install.index('        if matches "$hidden"'):install.index('        rm -f "$registry/owned-${launcher##*/}.owner"')]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             etc = root / 'etc'
