@@ -121,4 +121,26 @@ if STOP_SWITCH=1 tools/release upload; then exit 1; fi
 tools/release upload
 tools/release upload
 (cd "$tmp/mock" && sha256sum -c SHA256SUMS && cmp oninix-latest-x86_64.iso "$tmp/store/iso/test.iso")
+# A later-finishing old build cannot replace or prune the newer ISO.
+mv "$tmp/mock" "$tmp/legacy"
+mkdir "$tmp/mock"
+(
+  cd "$tmp/mock"
+  file=oninix-1.2.10-x86_64.iso
+  echo newer > "$file"
+  ln -s "$file" oninix-latest-x86_64.iso
+  sha256sum "$file" oninix-latest-x86_64.iso > SHA256SUMS
+)
+if ONINIX_RELEASE_KEEP=1 tools/release upload; then exit 1; fi
+(cd "$tmp/mock" && sha256sum -c SHA256SUMS && grep -qx newer oninix-latest-x86_64.iso)
+if compgen -G "$tmp/mock/*.upload" >/dev/null; then exit 1; fi
+mv "$tmp/mock" "$tmp/newer"
+mkdir "$tmp/mock"
+if STOP_SWITCH=1 tools/release upload; then exit 1; fi
+[[ ! -L $tmp/mock/oninix-latest-x86_64.iso ]]
+tools/release upload
+current=$(readlink "$tmp/mock/oninix-current")
+tools/release upload
+[[ $(readlink "$tmp/mock/oninix-current") == "$current" ]]
+(cd "$tmp/mock" && sha256sum -c SHA256SUMS)
 echo 'Release guards passed'

@@ -93,10 +93,17 @@ upload() {
   check_build "$file"
   [[ $keep =~ ^[1-9][0-9]{0,3}$ ]] || { echo 'Invalid retention count' >&2; exit 1; }
   transfer="$file.$(od -An -N12 -tx1 /dev/urandom | tr -d ' ').upload"
-  rsync --perms --partial --inplace --info=progress2 --chmod=F644 "$out/$file" "$ONINIX_RELEASE_HOST/$transfer"
+  rsync --perms --info=progress2 --chmod=F600 "$out/$file" "$ONINIX_RELEASE_HOST/$transfer"
   ssh "$host" bash -s -- "$path" "$file" "$(cut -d' ' -f1 "$out/SHA256SUMS")" "$keep" "$transfer" <<'REMOTE'
 set -euo pipefail
 cd "$1"
+[[ $5 == "$2".????????????????????????.upload ]]
+stage=
+cleanup() {
+  rm -f -- "$5"
+  if [[ -n $stage ]]; then rm -rf -- "$stage"; fi
+}
+trap 'cleanup "$@"' EXIT
 exec 9<.
 flock -n 9
 file=$2
@@ -104,7 +111,19 @@ hash=$3
 latest=oninix-latest-x86_64.iso
 echo "$hash  $5" | sha256sum -c -
 stage=$(mktemp -d .stage.XXXXXXXX)
-trap 'rm -rf -- "$stage"' EXIT
+
+# A slow transfer must not roll back a newer release or prune its ISO.
+published=$latest
+if [[ -L oninix-current ]]; then published=oninix-current/$latest; fi
+if [[ -L $published || -e $published ]]; then
+  active=$(readlink -e -- "$published")
+  active=${active##*/}
+  [[ $active =~ ^oninix-[0-9.]+-x86_64\.iso$ ]]
+  if [[ $active != "$file" && $(printf '%s\n' "$active" "$file" | LC_ALL=C sort -V | tail -1) != "$file" ]]; then
+    echo "Refusing to replace $active with $file" >&2
+    exit 1
+  fi
+fi
 
 # Keep versioned files immutable. A retry may finish an interrupted upload.
 if [[ -e $file ]]; then
@@ -137,12 +156,21 @@ if [[ ! -L oninix-current && ( -e SHA256SUMS || -L $latest ) ]]; then
   snapshot "$old" "$oldhash"
   mv -T "$stage/oninix-current" oninix-current
 fi
-snapshot "$file" "$hash"
+# On an empty host, establish the target before either public alias.
+# Retries after an interruption can then finish installing the aliases.
+if [[ ! -L oninix-current ]]; then
+  snapshot "$file" "$hash"
+  mv -Tf "$stage/oninix-current" oninix-current
+elif [[ ${active:-} != "$file" ]] || ! grep -Fxq "$hash  $latest" oninix-current/SHA256SUMS; then
+  snapshot "$file" "$hash"
+fi
 for alias in "$latest" SHA256SUMS; do
   ln -s "oninix-current/$alias" "$stage/$alias"
   mv -Tf "$stage/$alias" "$alias"
 done
-mv -Tf "$stage/oninix-current" oninix-current
+if [[ -L $stage/oninix-current ]]; then
+  mv -Tf "$stage/oninix-current" oninix-current
+fi
 # Keep this version even if a previously interrupted upload has a newer mtime.
 count=1
 while IFS= read -r old; do
