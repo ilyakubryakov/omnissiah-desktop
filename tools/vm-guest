@@ -124,7 +124,7 @@ PREPARE
             fi
             echo 'Offline preflight: no disk writes' >> /mnt/evidence
         fi
-        if [[ -f /mnt/prepared ]]; then
+        if [[ -f /mnt/prepared && -f /mnt/repair ]]; then
             # Make firmware registration fail after installation inside this VM.
             efivars=/sys/firmware/efi/efivars
             [[ $(findmnt -no FSTYPE "$efivars") == efivarfs ]]
@@ -147,8 +147,8 @@ DETACH
         else
             proposal | sudo oninix-installer --gui apply | sed -n 's/^oninix: //p' | jq -e '.installed == true'
         fi
-        if [[ -f /mnt/repair ]]; then
-            # Exercise repair inside the disposable VM. Preserve a neighboring EFI file.
+        if [[ ! -f /mnt/source.tar ]]; then
+            # Check the boot entry and preserve the original boot loader unless testing repair.
             sudo bash -eu <<'REPAIR'
 test "$(cat /sys/block/vda/serial)" = OniNix-Test-005
 uuid=$(blkid -s UUID -o value /dev/vda2)
@@ -158,13 +158,18 @@ scratch=$(mktemp -d)
 mount /dev/vda1 "$scratch"
 loaders=("$scratch"/EFI/OniNix-*/grubx64.efi)
 [[ ${#loaders[@]} == 1 && -s ${loaders[0]} ]]
-echo sentinel > "$scratch/EFI/test-sentinel"
-mv "${loaders[0]}" "${loaders[0]}.disabled"
-umount "$scratch"
-oninix-installer --repair-boot "$uuid"
-[[ $(blkid -s UUID -o value /dev/vda2) == "$uuid" && $(blkid -s UUID -o value /dev/vda1) == "$esp" ]]
-mount -o ro /dev/vda1 "$scratch"
-[[ -s ${loaders[0]} && $(cat "$scratch/EFI/test-sentinel") == sentinel ]]
+if [[ -f /mnt/repair ]]; then
+    echo sentinel > "$scratch/EFI/test-sentinel"
+    mv "${loaders[0]}" "${loaders[0]}.disabled"
+    umount "$scratch"
+    oninix-installer --repair-boot "$uuid"
+    [[ $(blkid -s UUID -o value /dev/vda2) == "$uuid" && $(blkid -s UUID -o value /dev/vda1) == "$esp" ]]
+    mount -o ro /dev/vda1 "$scratch"
+    [[ -s ${loaders[0]} && $(cat "$scratch/EFI/test-sentinel") == sentinel ]]
+fi
+loader=$(basename "$(dirname "${loaders[0]}")")
+efibootmgr -v > /tmp/entries
+grep -F "$loader" /tmp/entries | grep -Fi "\\EFI\\$loader\\grubx64.efi"
 if [[ -f /mnt/prepared ]]; then
     [[ $(cat "$scratch/EFI/Other/marker") == original && $(cat /run/previous-esp) == "$esp" ]]
     sha256sum -c /run/neighbor.sha256
@@ -175,7 +180,11 @@ REPAIR
             if [[ -f /mnt/prepared ]]; then
                 echo 'Original EFI marker, ESP UUID and neighbor hash preserved' >> /mnt/evidence
             fi
-            echo 'Repaired EFI loader: file and filesystem IDs preserved' >> /mnt/evidence
+            if [[ -f /mnt/repair ]]; then
+                echo 'Repaired EFI loader: file and filesystem IDs preserved' >> /mnt/evidence
+            else
+                echo 'Original EFI loader and firmware entry checked before first boot' >> /mnt/evidence
+            fi
         fi
         ;;
     first)
@@ -189,6 +198,9 @@ REPAIR
         if systemctl --user is-active --quiet oninix-welcome; then exit 1; fi
         echo record > ~/sentinel
         verify "$(cat /mnt/initial)"
+        if [[ ! -f /mnt/source.tar ]]; then
+            grep -Fq 'inputs.oninix.url = "github:ilyakubryakov/oninix";' /etc/nixos/flake.nix
+        fi
         if [[ -f /mnt/source.tar ]]; then
             readlink -f /run/current-system > ~/initial-target
             sudo mkdir /var/lib/test-source

@@ -81,29 +81,75 @@ parts() {
     mv "$stage/$file".part? .
     mv "$stage/SHA256SUMS.github" .
   )
-  ls -l "$out"
+  ls -l "$out/$file".part? "$out/SHA256SUMS.github"
 }
 
 upload() {
   : "${ONINIX_RELEASE_HOST:?Set ONINIX_RELEASE_HOST to the rsync target, like host:/srv/oninix/www/iso}"
-  local file host path
+  local file host path transfer
   file=$(name)
   host=${ONINIX_RELEASE_HOST%%:*}
   path=${ONINIX_RELEASE_HOST#*:}
   check_build "$file"
   [[ $keep =~ ^[1-9][0-9]{0,3}$ ]] || { echo 'Invalid retention count' >&2; exit 1; }
-  rsync --perms --partial --inplace --info=progress2 --chmod=F644 "$out/$file" "$ONINIX_RELEASE_HOST/$file.upload"
-  ssh "$host" bash -s -- "$path" "$file" "$(cut -d' ' -f1 "$out/SHA256SUMS")" "$keep" <<'REMOTE'
+  transfer="$file.$(od -An -N12 -tx1 /dev/urandom | tr -d ' ').upload"
+  rsync --perms --partial --inplace --info=progress2 --chmod=F644 "$out/$file" "$ONINIX_RELEASE_HOST/$transfer"
+  ssh "$host" bash -s -- "$path" "$file" "$(cut -d' ' -f1 "$out/SHA256SUMS")" "$keep" "$transfer" <<'REMOTE'
 set -euo pipefail
 cd "$1"
-echo "$3  $2.upload" | sha256sum -c -
-chmod 0644 "$2.upload"
-mv "$2.upload" "$2"
-echo "$3  $2" > "$2.sha256"
-ln -sfn "$2" oninix-latest-x86_64.iso
-{ echo "$3  $2"; echo "$3  oninix-latest-x86_64.iso"; } > SHA256SUMS.tmp
-mv SHA256SUMS.tmp SHA256SUMS
-ls -1t oninix-[0-9]*-x86_64.iso | tail -n +"$(($4 + 1))" | while read -r old; do rm -f "$old" "$old.sha256"; done
+exec 9<.
+flock -n 9
+file=$2
+hash=$3
+latest=oninix-latest-x86_64.iso
+echo "$hash  $5" | sha256sum -c -
+stage=$(mktemp -d .stage.XXXXXXXX)
+trap 'rm -rf -- "$stage"' EXIT
+
+# Keep versioned files immutable. A retry may finish an interrupted upload.
+if [[ -e $file ]]; then
+  echo "$hash  $file" | sha256sum -c -
+  rm "$5"
+else
+  chmod 0644 "$5"
+  mv -T "$5" "$file"
+fi
+echo "$hash  $file" > "$stage/one"
+chmod 0644 "$stage/one"
+mv -T "$stage/one" "$file.sha256"
+
+# A single rename changes both the download and its manifest. On the first
+# upgrade, route the two legacy names through a snapshot of the old pair.
+snapshot() {
+  local dir
+  dir=$(mktemp -d release.XXXXXXXX)
+  ln -s "../$1" "$dir/$latest"
+  printf '%s  %s\n' "$2" "$1" "$2" "$latest" > "$dir/SHA256SUMS"
+  chmod 0644 "$dir/SHA256SUMS"
+  chmod 0755 "$dir"
+  ln -s "$dir" "$stage/oninix-current"
+}
+if [[ ! -L oninix-current && ( -e SHA256SUMS || -L $latest ) ]]; then
+  old=$(readlink "$latest")
+  [[ $old =~ ^oninix-[0-9.]+-x86_64\.iso$ ]]
+  oldhash=$(sha256sum "$old" | cut -d' ' -f1)
+  grep -Fxq "$oldhash  $latest" SHA256SUMS
+  snapshot "$old" "$oldhash"
+  mv -T "$stage/oninix-current" oninix-current
+fi
+snapshot "$file" "$hash"
+for alias in "$latest" SHA256SUMS; do
+  ln -s "oninix-current/$alias" "$stage/$alias"
+  mv -Tf "$stage/$alias" "$alias"
+done
+mv -Tf "$stage/oninix-current" oninix-current
+# Keep this version even if a previously interrupted upload has a newer mtime.
+count=1
+while IFS= read -r old; do
+  [[ $old != "$file" && $old =~ ^oninix-[0-9.]+-x86_64\.iso$ ]] || continue
+  if (( count >= $4 )); then rm -f "$old" "$old.sha256"; fi
+  count=$((count + 1))
+done < <(ls -1t oninix-[0-9]*-x86_64.iso)
 ls -l
 REMOTE
 }
@@ -111,6 +157,7 @@ REMOTE
 verify() {
   local file want sums code got remote
   file=$(name)
+  check_build "$file"
   if [[ ! -r $out/SHA256SUMS ]]; then
     echo "verify failed: local checksum file $out/SHA256SUMS is missing" >&2
     exit 1
@@ -124,8 +171,8 @@ verify() {
     echo "verify failed: could not download $site/SHA256SUMS" >&2
     exit 1
   fi
-  if ! grep -Fxq "$want  $file" <<<"$sums"; then
-    echo "verify failed: $site/SHA256SUMS does not list '$want  $file'" >&2
+  if [[ $sums != "$(printf '%s  %s\n' "$want" "$file" "$want" oninix-latest-x86_64.iso)" ]]; then
+    echo "verify failed: $site/SHA256SUMS does not match the two expected entries" >&2
     exit 1
   fi
   if ! code=$(curl -fsS -o /dev/null -w '%{http_code}' -r 0-1048575 "$site/$file"); then
@@ -150,7 +197,7 @@ verify() {
 }
 
 case ${1:-} in
-  iso|parts|upload|all)
+  iso|parts|upload|verify|all)
     mkdir -p "$out"
     exec 9<"$out"
     flock -n 9 || { echo "Another release operation is running." >&2; exit 1; } ;;

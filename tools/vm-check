@@ -189,7 +189,7 @@ def main():
         (share / 'version').write_text(version)
         (share / 'initial').write_text(args.previous_version or version)
         (share / 'expected').write_text(meta['hash'])
-        if args.repair or args.prepared:
+        if args.repair:
             (share / 'repair').touch()
         if args.prepared:
             (share / 'prepared').touch()

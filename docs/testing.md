@@ -66,14 +66,15 @@ Run from the checkout containing the test driver. Supply the complete commit to 
 revision=$(git rev-parse HEAD)
 tools/vm-check "$revision"
 tools/vm-check "$revision" --repair
-tools/vm-check "$revision" --prepared --interruptions
+tools/vm-check "$revision" --prepared
+tools/vm-check "$revision" --prepared --repair --interruptions
 tools/vm-check "$revision" --previous "$old_iso" \
   --previous-version "$old_version" --previous-sha256 "$old_sha256"
 ```
 
 On a fresh installation, one preflight runs without network access. The probe checks the refusal and the guest disk write counter. The default route then installs and boots with the original EFI loader. With `--repair` the probe instead moves the guest EFI executable aside, runs boot repair, checks both filesystem IDs and a neighboring file, and boots from disk.
 
-The optional `--prepared` exercise uses an existing FAT32 ESP, an empty root partition and a neighboring volume. It hashes the disk before and after the offline refusal. It makes the guest firmware variable store read-only during installation to provoke registration failure, checks the retained target, restores write access, detaches the target and runs repair. The neighboring volume must be byte-identical and the original ESP marker must survive. This does not test a real Windows installation.
+The optional `--prepared` exercise uses an existing FAT32 ESP, an empty root partition and a neighboring volume. It hashes the disk before and after the offline refusal. Adding `--repair` makes the guest firmware variable store read-only during installation to provoke registration failure, checks the retained target, restores write access, detaches the target and runs repair. The neighboring volume must be byte-identical and the original ESP marker must survive. This does not test a real Windows installation.
 
 With `--interruptions`, the guest imports the installed worker and injects process exits after journal creation, after the configuration write and after profile selection before activation. Each phase has a separate boot, store liveness check, recovery and second recovery. The third case reproduces the profile change with nix-env. These are controlled worker exits followed by orderly reboots. They do not simulate abrupt power loss, a crash within an activation script or a full garbage collection.
 

@@ -27,7 +27,11 @@ cat > "$tmp/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 case "${!#}" in
-  */SHA256SUMS) cat "$HOME/out/SHA256SUMS" ;;
+  */SHA256SUMS)
+    cat "$HOME/out/SHA256SUMS"
+    if [[ -z ${MISSING_LATEST:-} ]]; then
+      sed 's/1.2.3/latest/' "$HOME/out/SHA256SUMS"
+    fi ;;
   */oninix-1.2.3-x86_64.iso)
     if [[ "$*" == *" -r "* ]]; then
       printf 206
@@ -68,10 +72,12 @@ if tools/release iso; then exit 1; fi
 rm "$tmp/bin/mv"
 tools/release iso
 tools/release verify
+if MISSING_LATEST=1 tools/release verify; then exit 1; fi
 if BAD_FILE=version tools/release verify; then exit 1; fi
 if BAD_FILE=latest tools/release verify; then exit 1; fi
 if RANGE_EXIT=18 tools/release verify; then exit 1; fi
 echo mismatch >"$tmp/out/REVISION"
+if tools/release verify; then exit 1; fi
 if tools/release parts; then exit 1; fi
 if tools/release upload; then exit 1; fi
 git rev-parse HEAD >"$tmp/out/REVISION"
@@ -79,4 +85,40 @@ echo changed >>"$tmp/out/oninix-1.2.3-x86_64.iso"
 if tools/release parts; then exit 1; fi
 if tools/release upload; then exit 1; fi
 [[ ! -e $tmp/attempted ]]
+tools/release iso
+# Exercise the remote publish script only against a local, disposable fixture.
+mkdir -p "$tmp/mock"
+cat > "$tmp/bin/rsync" <<'RSYNC'
+#!/usr/bin/env bash
+set -eu
+dest=${!#}
+[[ $dest == mock:unused/* ]]
+cp "${@: -2:1}" "$HOME/mock/${dest##*/}"
+RSYNC
+cat > "$tmp/bin/ssh" <<'SSH'
+#!/usr/bin/env bash
+set -eu
+[[ $1 == mock && $2 == bash && $3 == -s && $4 == -- && $5 == unused ]]
+shift 5
+bash -s -- "$HOME/mock" "$@"
+SSH
+chmod +x "$tmp/bin/"{rsync,ssh}
+(
+  cd "$tmp/mock"
+  file=oninix-1.2.2-x86_64.iso
+  echo old > "$file"
+  ln -s "$file" oninix-latest-x86_64.iso
+  sha256sum "$file" oninix-latest-x86_64.iso > SHA256SUMS
+)
+cat > "$tmp/bin/mv" <<'STUBMV'
+#!/usr/bin/env bash
+if [[ ${STOP_SWITCH:-} && $1 == -Tf && ${!#} == oninix-current ]]; then exit 1; fi
+exec "$REAL_MV" "$@"
+STUBMV
+chmod +x "$tmp/bin/mv"
+if STOP_SWITCH=1 tools/release upload; then exit 1; fi
+(cd "$tmp/mock" && sha256sum -c SHA256SUMS && grep -qx old oninix-latest-x86_64.iso)
+tools/release upload
+tools/release upload
+(cd "$tmp/mock" && sha256sum -c SHA256SUMS && cmp oninix-latest-x86_64.iso "$tmp/store/iso/test.iso")
 echo 'Release guards passed'
