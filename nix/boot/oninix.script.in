@@ -115,6 +115,53 @@ prompt_placeholder = "";
 message_text = "";
 phase = 0;
 prompting = 0;
+// Split the scaled mark once per layout. Reuse its exact pixels when the
+// columns land, then leave just the static sprite until shutdown.
+falling = Plymouth.GetMode() == "boot";
+tick = 0;
+columns = [];
+
+fun settle() {
+    global.falling = 0;
+    for (i = 0; i < 36; i++) {
+        if (global.columns[i] != NULL) global.columns[i].SetOpacity(0);
+    }
+    global.crest.SetOpacity(1);
+}
+
+fun place_columns() {
+    if (!global.falling || global.safe_height == 0) return;
+    if (global.tick >= 54) {
+        settle();
+        return;
+    }
+    for (i = 0; i < 36; i++) {
+        delay = (i * 13 + i * i * 3) % 23;
+        t = Math.Clamp((global.tick - delay) / 32, 0, 1);
+        global.columns[i].SetY(global.crest_y - global.travel * (1 - t * t));
+    }
+}
+
+fun split_mark(mark) {
+    if (!global.falling) return;
+    w = mark.GetWidth();
+    h = mark.GetHeight();
+    if (w < 72) {
+        settle();
+        return;
+    }
+    global.crest_y = Math.Int(global.height / 2 - global.safe_height * @geo_emblem_rise@ - h / 2);
+    global.travel = global.safe_height / 2 - global.safe_height * @geo_emblem_rise@ + h / 2;
+    for (i = 0; i < 36; i++) {
+        left = Math.Int(i * w / 36);
+        right = Math.Int((i + 1) * w / 36);
+        if (global.columns[i] == NULL) global.columns[i] = Sprite();
+        global.columns[i].SetImage(mark.Crop(left, 0, right - left, h));
+        global.columns[i].SetX(Math.Int((global.width - w) / 2) + left);
+    }
+    global.crest.SetOpacity(0);
+    place_columns();
+}
 
 fun layout() {
     next_width = Window.GetWidth();
@@ -142,6 +189,7 @@ fun layout() {
     global.crest.SetImage(emblem);
     global.crest.SetPosition((next_width - emblem.GetWidth()) / 2,
         next_height / 2 - next_safe_height * @geo_emblem_rise@ - emblem.GetHeight() / 2, 0);
+    split_mark(emblem);
 
     unit = scale_unit(next_safe_height);
     border = 1;
@@ -163,6 +211,10 @@ fun layout() {
 
 fun refresh() {
     layout();
+    if (global.falling && global.safe_height > 0) {
+        global.tick++;
+        place_columns();
+    }
     global.phase += 0.035;
     if (!global.prompting) global.pulse.SetOpacity(0.35 + (Math.Sin(global.phase) + 1) * 0.325);
 }
@@ -170,6 +222,7 @@ Plymouth.SetRefreshFunction(refresh);
 layout();
 
 fun display_prompt(prompt_text, entry_text, placeholder) {
+    if (global.falling) settle();
     global.prompting = 1;
     global.prompt_text = prompt_text;
     global.entry_text = entry_text;

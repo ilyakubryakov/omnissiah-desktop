@@ -1,6 +1,6 @@
 title-text: ""
 desktop-image: "background.png"
-desktop-image-scale-method: "crop"
+desktop-image-scale-method: "fitwidth"
 desktop-color: "@dark_background@"
 terminal-font: "OniNix Sans Regular 24"
 terminal-left: "5%"

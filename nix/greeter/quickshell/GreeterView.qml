@@ -29,8 +29,12 @@ FocusScope {
     }
 
     Component.onCompleted: focusField()
-    onBusyChanged: Qt.callLater(focusField)
+    onBusyChanged: {
+        if (busy) fall.stop()
+        Qt.callLater(focusField)
+    }
     onPrimaryChanged: {
+        if (!primary) fall.stop()
         heartbeatPending = false
         Qt.callLater(focusField)
     }
@@ -106,6 +110,55 @@ FocusScope {
         sourceSize.height: Math.ceil(height)
         smooth: true
         asynchronous: false
+        visible: !fall.running
+    }
+
+    // One cached image, sliced into cells. The field stays live throughout.
+    NumberAnimation {
+        id: fall
+        target: cascade
+        property: "tick"
+        from: 0
+        to: 54
+        duration: 1080
+    }
+
+    Item {
+        id: cascade
+        anchors.fill: emblem
+        clip: true
+        property real tick: 0
+        property bool started: false
+        readonly property bool ready: view.primary && view.visible && width > 0 && height > 0
+                                      && !view.busy && emblem.status === Image.Ready
+        function startOnce() {
+            if (started || !ready) return
+            started = true
+            fall.start()
+        }
+        Component.onCompleted: startOnce()
+        onReadyChanged: Qt.callLater(startOnce)
+        Repeater {
+            model: fall.running ? 36 : 0
+            delegate: Item {
+                id: strip
+                required property int index
+                readonly property int delay: (index * 13 + index * index * 3) % 23
+                readonly property real t: Math.max(0, Math.min(1, (cascade.tick - delay) / 32))
+                x: Math.round(index * cascade.width / 36)
+                width: Math.round((index + 1) * cascade.width / 36) - x
+                height: cascade.height
+                clip: true
+                Image {
+                    source: emblem.source
+                    sourceSize: emblem.sourceSize
+                    width: cascade.width
+                    height: cascade.height
+                    x: -strip.x
+                    y: Math.round(height * (strip.t * strip.t - 1))
+                }
+            }
+        }
     }
 
     SystemClock { id: clock; precision: SystemClock.Minutes }
@@ -236,7 +289,10 @@ FocusScope {
             font.family: Theme.fontFamily
             font.pixelSize: Theme.points(Theme.labelSize, view.height)
             inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
-            onTextEdited: Auth.clearMessage()
+            onTextEdited: {
+                fall.stop()
+                Auth.clearMessage()
+            }
             onAccepted: {
                 if (!Auth.canSubmit) return
                 const secret = text

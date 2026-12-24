@@ -14,6 +14,35 @@ GREETER = Path(__file__).resolve().parents[1]
 UI = GREETER / 'quickshell'
 THEME = GREETER / 'greeter-theme.json'
 EMBLEM = GREETER.parent / 'boot/plymouth-emblem.png'
+MOTION = """import QtQuick
+import Quickshell
+
+ShellRoot {
+    FloatingWindow {
+        implicitWidth: 1280
+        implicitHeight: 720
+        GreeterView { id: main; anchors.fill: parent }
+        GreeterView { id: side; anchors.fill: parent; primary: false }
+    }
+    function strips(view) {
+        return view.children.find(child => child.tick !== undefined).children.length - 1
+    }
+    Timer {
+        running: true
+        interval: 250
+        onTriggered: {
+            const counts = [strips(main), strips(side)]
+            main.primary = false
+            main.primary = true
+            Qt.callLater(() => {
+                console.log("FACTS " + JSON.stringify(counts.concat(strips(main))))
+                Qt.quit()
+            })
+        }
+    }
+}
+"""
+
 PROBLEM = re.compile(r'\b(WARN|ERROR|CRITICAL|FATAL)\b|qml:.*(Error|undefined)|is not a type|Unable to assign')
 
 PROBE = """import QtQuick
@@ -208,9 +237,9 @@ class GreeterQmlTest(unittest.TestCase):
                 env[key] = value
         return env
 
-    def probe(self, **changes):
+    def probe(self, source=PROBE, **changes):
         config = self.ui / 'probe.qml'
-        config.write_text(PROBE)
+        config.write_text(source)
         result = subprocess.run([self.shell, '--no-color', '-p', str(config)],
                                 env=self.env(ONINIX_GREETER_IPC=None, **changes),
                                 text=True, capture_output=True, timeout=20)
@@ -454,6 +483,11 @@ ShellRoot {
                           'post_auth_message_response', 'start_session'])
         self.assertEqual(requests[-2]['response'], 'right')
         self.assertTrue((self.run_dir / 'launched').exists())
+
+    def test_columns_only_fall_once_on_the_active_screen(self):
+        counts, output = self.probe(MOTION)
+        self.assertFalse(self.problems(output), output)
+        self.assertEqual(counts, [36, 0, 0])
 
     def test_emblem_sits_where_plymouth_draws_it(self):
         facts, _ = self.probe()
