@@ -365,18 +365,41 @@ class LayerLoginTests(unittest.TestCase):
             (root / 'etc/group').touch()
             (root / 'etc/passwd').touch()
             directory = root / 'usr/local/libexec'
-            directory.mkdir(mode=0o700, parents=True)
+            directory.mkdir(mode=0o711, parents=True)
+            directory.chmod(0o711)
             run('install')
-            self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(directory.stat().st_mode & 0o777, 0o711)
             self.assertIn('set-default graphical.target', (root / 'calls').read_text())
             self.assertFalse(marker.exists())
             run('uninstall')
             self.assertFalse((registry / 'require-receipts').exists())
 
+    def test_ubuntu_partial_install_only_records_enabled_sddm(self):
+        install = (ROOT / 'oninix-install').read_text()
+        fragment = install.split("DEBIAN_FRONTEND=noninteractive bash -ec '", 1)[1].split("' bash ", 1)[0]
+        fragment = fragment.replace('/var/lib/', './var/lib/')
+        for enabled in (False, True):
+            with tempfile.TemporaryDirectory() as tmp:
+                script = """
+                apt-get() { return 73; }
+                systemctl() {
+                    case "$1" in
+                        cat) return 1 ;;
+                        show) echo sddm.service ;;
+                        is-enabled) test "$ENABLED" = yes ;;
+                    esac
+                }
+                """ + fragment
+                result = subprocess.run(['bash', '-ec', script, 'test', '1', '1000'], cwd=tmp,
+                                        env=dict(os.environ, ENABLED='yes' if enabled else 'no'))
+                self.assertEqual(result.returncode, 73)
+                pending = Path(tmp) / 'var/lib/oninix-layer/sddm-pending'
+                self.assertEqual(pending.exists(), enabled)
+
     def test_sddm_build_accounts_and_admin_overrides(self):
         install = (ROOT / 'oninix-install').read_text()
         setup = install[install.index('hidden=/etc/sddm'):install.index('if [[ $action == uninstall && ! -d $registry')]
-        cleanup = install[install.index('        if matches "$hidden"'):install.index('        rm -f "$registry/owned-${launcher##*/}.owner"')]
+        cleanup = install[install.index('        if matches "$hidden"'):install.index('        mv -T -- "$registry/$uid"')]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             etc = root / 'etc'

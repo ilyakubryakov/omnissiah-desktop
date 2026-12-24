@@ -192,6 +192,13 @@ for target in "$launcher" "$desktop" "$hidden"; do
         fi
     fi
 done
+forget_session() {
+    rm -f "$saved" "$registry/owned-${hidden##*/}.owner"
+    rm -f "$registry/owned-${launcher##*/}.owner" "$registry/owned-${desktop##*/}.owner"
+    rm -f "$registry/sddm" "$registry/default-target" "$registry/require-receipts" "$registry/sddm-pending"
+    rm -f "$registry/removing"
+}
+if [[ -f $registry/removing ]]; then forget_session; fi
 if [[ $action == uninstall ]]; then
     if [[ ! -f $registry/$uid ]]; then
         # Ubuntu may have installed the display manager before a failed
@@ -222,10 +229,8 @@ if [[ $action == uninstall ]]; then
         if matches "$launcher" "$temp/launcher"; then rm -- "$launcher"; fi
         if matches "$desktop" "$temp/desktop"; then rm -- "$desktop"; fi
         if matches "$hidden" "$saved"; then rm -- "$hidden"; fi
-        rm -f "$registry/$uid"
-        rm -f "$saved" "$registry/owned-${hidden##*/}.owner"
-        rm -f "$registry/owned-${launcher##*/}.owner" "$registry/owned-${desktop##*/}.owner"
-        rm -f "$registry/sddm" "$registry/default-target" "$registry/require-receipts" "$registry/sddm-pending"
+        mv -T -- "$registry/$uid" "$registry/removing"
+        forget_session
     fi
     rm -f "$registry/$uid"
     exit 0
@@ -290,6 +295,13 @@ if [[ $action == uninstall ]]; then
     exit 0
 fi
 
+# Check existing directories as the desktop user, before asking root to
+# publish a session that would be inaccessible at sign-in.
+for dir in /usr/local/libexec /usr/share/wayland-sessions; do
+    if [[ -d $dir && ! -x $dir ]]; then
+        die "Your account cannot access $dir. Check its permissions before installing."
+    fi
+done
 display_manager=()
 manage_sddm=0
 if ! systemctl cat display-manager.service >/dev/null 2>&1; then
@@ -315,8 +327,16 @@ case "$ID" in
                 install -d -m 0700 "$registry"
                 exec 9>"$registry/lock"
                 flock 9
+                # A failed apt transaction may still have enabled SDDM.
+                # Never leave an ownership claim if no service was installed.
+                record_manager() {
+                    if [[ $(systemctl show -p Id --value display-manager.service) == sddm.service ]] &&
+                            systemctl is-enabled display-manager.service >/dev/null 2>&1; then
+                        echo "$uid" > "$registry/sddm-pending"
+                    fi
+                }
                 if ! systemctl cat display-manager.service >/dev/null 2>&1; then
-                    echo "$uid" > "$registry/sddm-pending"
+                    trap record_manager EXIT
                 fi
             fi
             apt-get install -y "$@" 9>&-
