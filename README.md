@@ -23,21 +23,21 @@
   <img src="docs/screenshots/developer.png" alt="ForgeBraid shows an unstaged edit. A separate terminal shows Fleetwright search results for the same recovery decision.">
 </picture>
 
-*OniNix 0.5.2 development build in a virtual machine. A developer checks a README change against a local decision before committing it.*
+*A change to the recovery guide in ForgeBraid, alongside the note that explains it in Fleetwright. OniNix 0.5.2 in a VM.*
 
-Start with **Super+Space** or **Super+K**. Type a project name, press **Ctrl+Space** to inspect its actions and press **Esc** to return to the same result. Open the repository in [ForgeBraid](#agents-and-the-harness) to read the patch. In a separate terminal with an indexed vault, run `fleet-search query "release decision" -n 1 --no-save` to look up the reasoning in Fleetwright. This example uses local keyword search with the AI set off.
+Press **Super+Space** or **Super+K** and type a project name. Use **Ctrl+Space** to see what you can do with it. Press **Esc** to return to the same result.
+
+Open the repository in [ForgeBraid](#agents-and-the-harness) to read the patch. In a separate terminal, run `fleet-search query "release decision" -n 1 --no-save` to search your indexed notes in Fleetwright. Compare the change with the decision that prompted it. Local keyword search works without an AI provider.
 
 [Online manual](https://oninix.k3lmiir.eu/docs/) · [Install](#install) · [Machine Spirit](#the-machine-spirit) · [Developer tools](#agents-and-the-harness) · [Desktop layer](#on-ubuntu-fedora-or-arch)
 
 <a id="testing-the-next-update"></a>
 
-## Release and test status
+## Before you install
 
-This guide covers **OniNix 0.5.2**. The download button follows the latest published ISO. Until [v0.5.2 appears on GitHub](https://github.com/ilyakubryakov/oninix/releases), treat this build as a candidate. Check the version and checksum before installing.
+[Try OniNix in an x86-64 VM](#try-in-a-vm) with UEFI and Secure Boot off. The download button always points to the latest published ISO. Check the [release version](https://github.com/ilyakubryakov/oninix/releases) and checksum before installing. Treat any build without a matching release as a candidate.
 
-[Try it in an x86-64 VM](#try-in-a-vm) with UEFI and Secure Boot off.
-
-We tested an encrypted installation, a failed sign-in followed by a successful retry, and a boot into an earlier generation on `86e5c4b`. The seven installation and upgrade runs used the earlier `ed037f2` build. The [test matrix](docs/testing.md) lists the results by build. We have no physical hardware results for 0.5.2. [Report a result](https://github.com/ilyakubryakov/oninix/issues/new?template=boot-report.yml) for the version you booted.
+We tested 0.5.2 in virtual machines. See [which builds covered installation, upgrades and recovery](docs/testing.md) or [report a hardware result](https://github.com/ilyakubryakov/oninix/issues/new?template=boot-report.yml).
 
 ## New in 0.5.2
 
@@ -188,7 +188,7 @@ At the encrypted disk prompt, press **Esc** to see the boot log. Press **Esc** a
 | --- | --- |
 | [![Unlock the encrypted disk](docs/screenshots/luks-unlock.png)](docs/screenshots/luks-unlock.png) | [![Sign in to the desktop](docs/screenshots/greeter.png)](docs/screenshots/greeter.png) |
 
-The boot and sign-in images come from `86e5c4b`. The [gallery](docs/gallery.md) also shows the [live ISO menu](docs/screenshots/live-grub.png), [a rejected sign-in](docs/screenshots/greeter-retry.png) and [the previous generation selected for one boot](docs/screenshots/rollback-grub.png). The desktop and installer examples use earlier 0.5.2 development builds.
+In the [gallery](docs/gallery.md), compare the [live ISO menu](docs/screenshots/live-grub.png) with the [installed system’s recovery menu](docs/screenshots/rollback-grub.png), or see what happens after a [failed sign-in](docs/screenshots/greeter-retry.png). The [test notes](docs/testing.md) identify the builds behind the screenshots.
 
 ## Desktop apps
 
