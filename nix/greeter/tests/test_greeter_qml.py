@@ -28,7 +28,7 @@ ShellRoot {
         return view.children.find(child => child.tick !== undefined).children.length - 1
     }
     Timer {
-        running: true
+        running: main.windowLive
         interval: 250
         onTriggered: {
             const counts = [strips(main), strips(side)]

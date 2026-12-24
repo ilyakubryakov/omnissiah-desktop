@@ -216,7 +216,8 @@ fun layout() {
 fun refresh() {
     layout();
     if (global.falling && global.safe_height > 0) {
-        global.tick++;
+        // Finish in 27 refreshes, even on a short live boot.
+        global.tick += 2;
         place_columns();
     }
     global.phase += 0.035;
