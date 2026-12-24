@@ -20,12 +20,12 @@
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/developer-light.png">
-  <img src="docs/screenshots/developer.png" alt="ForgeBraid shows an unstaged edit beside Fleetwright search results for the same recovery decision on OniNix.">
+  <img src="docs/screenshots/developer.png" alt="ForgeBraid shows an unstaged edit. A separate terminal shows Fleetwright search results for the same recovery decision.">
 </picture>
 
-*OniNix 0.5.2 in a virtual machine. A developer checks a README change against a local decision before committing it.*
+*OniNix 0.5.2 development build in a virtual machine. A developer checks a README change against a local decision before committing it.*
 
-Start with **Super+Space** or **Super+K**. Type a project name, press **Ctrl+Space** to inspect its actions and press **Esc** to return to the same result. Open the repository in [ForgeBraid](#agents-and-the-harness) to read the patch. With an indexed vault, run `fleet-search query "release decision" -n 1 --no-save` to look up the reasoning in Fleetwright. This example uses local keyword search with the AI set off.
+Start with **Super+Space** or **Super+K**. Type a project name, press **Ctrl+Space** to inspect its actions and press **Esc** to return to the same result. Open the repository in [ForgeBraid](#agents-and-the-harness) to read the patch. In a separate terminal with an indexed vault, run `fleet-search query "release decision" -n 1 --no-save` to look up the reasoning in Fleetwright. This example uses local keyword search with the AI set off.
 
 [Online manual](https://oninix.k3lmiir.eu/docs/) · [Install](#install) · [Machine Spirit](#the-machine-spirit) · [Developer tools](#agents-and-the-harness) · [Desktop layer](#on-ubuntu-fedora-or-arch)
 
@@ -33,12 +33,12 @@ Start with **Super+Space** or **Super+K**. Type a project name, press **Ctrl+Spa
 
 ## Release and test status
 
-This checkout describes **OniNix 0.5.2**. The download button follows the latest published ISO. Check its version and checksum before installing. The [test matrix](docs/testing.md) separates guest runs, hardware reports and untested paths. [Report a result](https://github.com/ilyakubryakov/oninix/issues/new?template=boot-report.yml) for the version you booted.
+This checkout describes **OniNix 0.5.2**. Until the matching release appears on GitHub, treat it as a candidate. The 0.5.2 examples use disposable virtual machines. We have no physical hardware results for this version. The download button follows the latest published ISO. Check its version and checksum before installing. The [test matrix](docs/testing.md) separates guest runs, hardware reports and untested paths. [Report a result](https://github.com/ilyakubryakov/oninix/issues/new?template=boot-report.yml) for the version you booted.
 
 ## New in 0.5.2
 
 - **Return to work.** Both launcher shortcuts now open the same palette. Search apps, windows, projects and local sessions. Review a session before ending it.
-- **Keep an edit.** Quick Notes saves local drafts when another editor changes the file. Compare the conflict before reloading. Cancel a deletion or move the note to the trash.
+- **Keep an edit.** Quick Notes in Notebook saves local drafts when another editor changes the file. Compare the conflict before reloading. Cancel a deletion or move the note to the trash.
 - **Make room on a small screen.** Group widgets, choose what stays visible and adjust window tiles in the dock. Try Lagoon in **Control Station → Panels & windows**.
 - **Connect deliberately.** Pair trusted devices explicitly. A request to review a particular system build is separate from sharing a desktop. Authentication stays on the target.
 - **Recognize each boot step.** Relay artwork carries through the boot menu, disk unlock, sign-in and Fastfetch. The live image includes the matching titlebar plugin for offline startup.
@@ -48,7 +48,7 @@ This checkout describes **OniNix 0.5.2**. The download button follows the latest
 | --- | --- |
 | [![Inspect options for one project](docs/screenshots/project-actions.png)](docs/screenshots/project-actions.png) | [![Quick Notes keeps Cancel selected](docs/screenshots/notebook-cancel.png)](docs/screenshots/notebook-cancel.png) |
 
-The download links below follow the latest **published** release. For a build from this branch, see [Or build it](#or-build-it).
+The download links below follow the latest **published** release. For instructions on building from source, see [Or build it](#or-build-it).
 
 ## Try it now
 
@@ -89,6 +89,8 @@ nix --extra-experimental-features 'nix-command flakes' build github:ilyakubryako
 ## The machine spirit
 
 ![A proposal is built for review. Decline to keep the current system or approve the reviewed change. Undo has separate checks.](docs/diagrams/review.svg)
+
+See the [versioned test results](docs/testing.md) for preview, decline and undo.
 
 **Try a manual change first.** On an installed OniNix OS, copy `/etc/nixos/settings.nix` to a new file named `proposal.nix` in a working directory. Edit the copy, then run `oninix-spirit apply-settings proposal.nix --preview`. Read the configuration and package diffs. You can stop here with the current system still active.
 
@@ -191,7 +193,7 @@ OniNix OS 0.5.2 includes [ForgeBraid](https://github.com/ilyakubryakov/forgebrai
 | --- | --- |
 | Inspect a branch or read a patch | Open the repository in ForgeBraid. Version 1.1 can follow your OniNix palette. |
 | Check which Fleetwright installation ForgeBraid found | Run `fbraid fleetwright status` in a terminal. The first line shows the detected runtime. The installer revision refers to ForgeBraid's optional private copy. |
-| Inspect the same project in a terminal | Run `fbraid fleetwright show` in the repository. Open `agent-console` to choose a lead or use `fleet-search` to look up a decision. |
+| Inspect the same project in a terminal | Run `git status -sb` in the repository and use `fleet-search` to look up a decision in an indexed vault. |
 | Review system settings | Follow the [Machine Spirit workflow](#the-machine-spirit) or the [manual procedure](nix/agents/reference/safe-change.md). |
 
 On **OniNix 0.5.1**, install ForgeBraid separately. The Fleetwright package in that release predates `agent-console`. Choose **Agents > Install Fleetwright** in ForgeBraid if you have no compatible checkout.
@@ -250,6 +252,11 @@ Open a new terminal so Nix is on your path:
 ```sh
 git clone https://github.com/ilyakubryakov/oninix.git
 cd oninix
+```
+
+These commands check out the public default branch. For an existing checkout, start here from the repository root. Check the version in `nix/release.json` first.
+
+```sh
 nix --extra-experimental-features 'nix-command flakes' build .#iso
 cp -L result/iso/*.iso .
 ```
@@ -285,7 +292,7 @@ Replace `sdX` with your stick (and replace `oninix-latest-x86_64.iso` with the b
 
 Boot the stick in UEFI mode with Secure Boot disabled. Click **Install OniNix** on the live desktop or run `oninix-install-gui`. For the terminal wizard, run `oninix-installer`. Have an internet connection and an available target disk of at least 32 GB.
 
-I tested the base desktop with two x86-64 CPU cores, 2 GiB of RAM and a graphics adapter that Hyprland can use through DRM/KMS. I use 2 GiB as the minimum and recommend 4 GiB for installation and running several apps. The installer filled swap at 2 GiB, and the system killed a process under memory pressure at 1 GiB.
+The base desktop needs an x86-64 CPU and DRM/KMS graphics. Allow at least 4 GiB of RAM for installation and several apps. Earlier tests at 2 GiB filled swap. The 0.5.2 OS test guests use 12 GiB.
 
 The installer asks for the disk, encryption, your name, login, password, computer name, time zone and keyboard layouts. Graphics and laptop are detected. Then you tick what you want:
 
@@ -318,6 +325,8 @@ Your machine config lives in `/etc/nixos`: `settings.nix` is yours (and the spir
 
 ### Keep Windows
 
+The [guest tests](docs/testing.md) use a synthetic neighboring partition. They do not cover a physical Windows or BitLocker installation.
+
 This is the manual dual boot. I never resize or move anything for you, so you prepare the space first. Do the steps in this order:
 
 1. Back up what matters. A partition change can always go wrong.
@@ -349,7 +358,7 @@ I made this desktop available as a Nix layer on x86-64. From a clone of this rep
 ./oninix-install
 ```
 
-I tested Ubuntu 26.10, Fedora 45 and current Arch. On Fedora, run `./oninix-install --fedora-copr` to enable the community `sdegler/hyprland` COPR for the Hyprland stack. Arch runs a normal full pacman upgrade. Pick **OniNix** at the login screen.
+See the [guest results](docs/testing.md) for Ubuntu 26.10, Fedora 45 and Arch Linux. On Fedora, run `./oninix-install --fedora-copr` to enable the community `sdegler/hyprland` COPR for the Hyprland stack. Arch runs a normal full pacman upgrade. Pick **OniNix** at the login screen.
 
 The layer uses Hyprland's Lua configuration and needs Hyprland 0.55 or newer. Ubuntu 26.04 LTS ships an older version. I run the installer with my regular user and authenticate through sudo if asked.
 
@@ -359,7 +368,7 @@ I use the distro's Hyprland, lock screen, login, audio and graphics drivers. The
 
 **Super+A** still opens the machine spirit. It can change the list of nixpkgs package names in `~/.config/oninix/layer/flake.nix`. Sign in to Claude Code or Codex first. Review the build and apply it, or run `oninix-spirit undo` to roll back the profile. Sign out and back in to reload it. Full system rollback requires OniNix on NixOS. For a local clone, pull the branch before checking for a layer update.
 
-To remove the layer, sign out and run `./oninix-install uninstall` from the clone. I leave your settings, Nix and the packages the installer added through your distro package manager in place. In my test VMs, that left 364 additional packages on Ubuntu, 479 on Fedora and 218 on Arch. If OniNix set up SDDM, removing the last OniNix user restores the previous login setup for the next boot.
+To remove the layer, sign out and run `./oninix-install uninstall` from the clone. I leave your settings, Nix and the packages the installer added through your distro package manager in place. The number of packages depends on your host and its repositories. If OniNix set up SDDM, removing the last OniNix user restores the previous login setup for the next boot.
 
 ## Updates and going back
 
@@ -380,7 +389,7 @@ To go back, I pick an older generation in GRUB, or I run `sudo nix-env --profile
 
 Both the old and the new system stay protected from garbage collection until the record is closed. If the old generation is already gone, I choose keep or restore. A change runs as one systemd unit, `oninix-system-apply`, so a second change cannot start while it is running, even if the terminal that started it is closed.
 
-Booting an older entry from GRUB, or switching generations by hand, only changes the running system and the profile. It does not restore `/etc/nixos`. After that I either update again, which applies what `/etc/nixos` says, or I put the files back myself from the saved copies, or with the restore action while the record is still open.
+Choosing an older entry in GRUB changes the running system for that boot. The system profile and `/etc/nixos` still refer to the newer configuration. Switching the system profile by hand is a separate operation. Neither action restores home files.
 
 If I booted an older entry from GRUB, the system profile and the running system differ and an update stops with an explanation. Either I reboot into the newest generation, or I run `sudo nix-env --profile /nix/var/nix/profiles/system --switch-generation N` for the generation I am running (the message names N), and then update.
 
@@ -428,7 +437,7 @@ I can also set `oninix.hardware.autoMount = true;` to mount removable media auto
 
 Press **Super+Shift+Space** and the workspace floats: windows open at a comfortable size in the middle, step off each other, get shadows and titlebars with an animated left-aligned Pin button, close, maximize and minimize. In the BeOS / Haiku compositor style, full-width titlebars turn into compact yellow Haiku window tabs. Minimized windows wait on the panel. Press **Super+Shift+Space** again and they tile. OniNix remembers the choice per workspace, and the window mode button on the panel floats every workspace at once.
 
-The titlebars come from Omarchy's titlebars plugin, and a Hyprland plugin runs inside the compositor. So OniNix keeps it on a short leash. The system only carries the recipe; after an update a background service builds the plugin against the Hyprland you have, and the session loads it only when it was built for exactly that Hyprland. If it doesn't build, you get floating windows without titlebars, never a broken login. If Hyprland ever crashes while the plugin is loaded, the next session leaves it off and tells you how to turn it back on. `oninix.titlebars.enable = false;` in `settings.nix` drops it.
+The titlebars come from Omarchy's titlebars plugin, and a Hyprland plugin runs inside the compositor. So OniNix keeps it on a short leash. The live ISO includes a matching build for offline startup. On an installed system a background service builds the plugin after an update against the Hyprland you have, and the session loads it only when it was built for exactly that Hyprland. If it doesn't build, you get floating windows without titlebars, never a broken login. If Hyprland ever crashes while the plugin is loaded, the next session leaves it off and tells you how to turn it back on. `oninix.titlebars.enable = false;` in `settings.nix` drops it.
 
 ## Live wallpapers
 

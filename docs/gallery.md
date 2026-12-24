@@ -22,7 +22,7 @@ The live menu and the installed boot menu are different. The shared EFI option i
 
 ## Boot, sign in and return
 
-The recovery menu comes from an upgrade of 0.5.1. Booting an older generation changes the running system. Back up home files separately.
+The recovery menu comes from an upgrade of 0.5.1 to a 0.5.2 development build. Booting an older generation changes the running system. Back up home files separately.
 
 | Installed GRUB menu | Select the previous system generation |
 | --- | --- |
@@ -46,7 +46,7 @@ The recovery menu comes from an upgrade of 0.5.1. Booting an older generation ch
 
 ## Pick up a project
 
-Open the palette with Super+K or Super+Space. Select a project and press Ctrl+Space to inspect actions. Esc returns to the list. The example uses a Git checkout and an indexed local note. No model or cloud account is needed for this lookup.
+Open the palette with Super+K or Super+Space. Select a project and press Ctrl+Space to inspect actions. Esc returns to the selected result. The example uses ForgeBraid for a Git checkout and Fleetwright in a separate terminal for an indexed local note. No model or cloud account is needed for this lookup.
 
 | Find a command in the palette | Inspect actions for a selected project |
 | --- | --- |
@@ -56,9 +56,9 @@ Open the palette with Super+K or Super+Space. Select a project and press Ctrl+Sp
 | --- | --- |
 | [![Search with the display scaled to 150%](screenshots/compact.png)](screenshots/compact.png) | [![Look up shortcuts](screenshots/cheatsheet.png)](screenshots/cheatsheet.png) |
 
-| Read a patch in ForgeBraid and find the decision with Fleetwright | Repeat the same checks in the light palette |
+| Read a patch in ForgeBraid and look up a decision in a separate terminal with Fleetwright | Repeat the same checks in the light palette |
 | --- | --- |
-| [![Read a patch in ForgeBraid and find the decision with Fleetwright](screenshots/developer.png)](screenshots/developer.png) | [![Repeat the same checks in the light palette](screenshots/developer-light.png)](screenshots/developer-light.png) |
+| [![Read a patch in ForgeBraid and look up a decision in a separate terminal with Fleetwright](screenshots/developer.png)](screenshots/developer.png) | [![Repeat the same checks in the light palette](screenshots/developer-light.png)](screenshots/developer-light.png) |
 
 | Browse files with Folio | Read the note in Folio at 150% scale |
 | --- | --- |

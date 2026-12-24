@@ -12,6 +12,10 @@ For the [0.5.1 test summary](https://github.com/ilyakubryakov/oninix/releases/ta
 
 A row covers one version, environment and task. **Tested** means the maintainers ran it, **Reported** means a user described it, **Untested** means there is no result yet. **Unsupported** is outside the stated requirements. An empty result means no attempt. Record failures and blocked attempts even when the next attempt succeeds.
 
+### 0.5.2
+
+The [gallery](gallery.md) records development builds. A screenshot is not an installation or recovery result. Match the candidate commit and image checksum to the release test report before relying on an upgrade, prepared storage, undo or desktop layer result. Test scope is limited to disposable guests. Physical hardware and Windows dual boot remain unverified for this version.
+
 ### 0.5 and 0.5.1
 
 | Date | Version | Environment | Task | Evidence | Result | Limits |
