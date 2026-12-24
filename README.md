@@ -33,7 +33,11 @@ Start with **Super+Space** or **Super+K**. Type a project name, press **Ctrl+Spa
 
 ## Release and test status
 
-This checkout describes **OniNix 0.5.2**. Until the matching release appears on GitHub, treat it as a candidate. The 0.5.2 examples use disposable virtual machines. We have no physical hardware results for this version. The download button follows the latest published ISO. Check its version and checksum before installing. The [test matrix](docs/testing.md) separates guest runs, hardware reports and untested paths. [Report a result](https://github.com/ilyakubryakov/oninix/issues/new?template=boot-report.yml) for the version you booted.
+This guide covers **OniNix 0.5.2**. The download button follows the latest published ISO. Until [v0.5.2 appears on GitHub](https://github.com/ilyakubryakov/oninix/releases), treat this build as a candidate. Check the version and checksum before installing.
+
+[Try it in an x86-64 VM](#try-in-a-vm) with UEFI and Secure Boot off.
+
+We tested an encrypted installation, a failed sign-in followed by a successful retry, and a boot into an earlier generation on `86e5c4b`. The seven installation and upgrade runs used the earlier `ed037f2` build. The [test matrix](docs/testing.md) lists the results by build. We have no physical hardware results for 0.5.2. [Report a result](https://github.com/ilyakubryakov/oninix/issues/new?template=boot-report.yml) for the version you booted.
 
 ## New in 0.5.2
 
@@ -155,9 +159,9 @@ For first-run troubleshooting, see the [dictation status on a VM without GPU acc
 
 ### Screenshots
 
-| Desktop settings | Plasma Breeze |
+| Lagoon | Plasma Breeze |
 | --- | --- |
-| ![Control Station](docs/screenshots/control-station.png) | ![Plasma Breeze and Kickoff](docs/screenshots/plasma-breeze.png) |
+| [![Lagoon layout](docs/screenshots/lagoon.png)](docs/screenshots/lagoon.png) | [![Plasma Breeze and Kickoff](docs/screenshots/plasma-breeze.png)](docs/screenshots/plasma-breeze.png) |
 
 [Browse all screenshots](docs/gallery.md) · [Desktop shortcuts](#keys-worth-knowing)
 
@@ -172,11 +176,19 @@ For first-run troubleshooting, see the [dictation status on a VM without GPU acc
 
 </details>
 
-| Installed GRUB menu | Plymouth | Encrypted disk | Sign-in |
-| --- | --- | --- | --- |
-| [![Boot menu](docs/screenshots/grub.png)](docs/screenshots/grub.png) | [![Boot splash](docs/screenshots/plymouth.png)](docs/screenshots/plymouth.png) | [![Unlock the root disk](docs/screenshots/luks-unlock.png)](docs/screenshots/luks-unlock.png) | [![Sign in](docs/screenshots/greeter.png)](docs/screenshots/greeter.png) |
+#### Boot and recovery
 
-The [full gallery](docs/gallery.md) shows 0.5.2 development builds in UEFI virtual machines with a demo account, including [a rejected login](docs/screenshots/greeter-retry.png) and [the previous boot generation](docs/screenshots/rollback-grub.png).
+At the encrypted disk prompt, press **Esc** to see the boot log. Press **Esc** again to return to the prompt.
+
+| GRUB | Plymouth |
+| --- | --- |
+| [![Installed GRUB menu](docs/screenshots/grub.png)](docs/screenshots/grub.png) | [![Relay in Plymouth](docs/screenshots/plymouth.png)](docs/screenshots/plymouth.png) |
+
+| Disk unlock | Sign-in |
+| --- | --- |
+| [![Unlock the encrypted disk](docs/screenshots/luks-unlock.png)](docs/screenshots/luks-unlock.png) | [![Sign in to the desktop](docs/screenshots/greeter.png)](docs/screenshots/greeter.png) |
+
+The boot and sign-in images come from `86e5c4b`. The [gallery](docs/gallery.md) also shows the [live ISO menu](docs/screenshots/live-grub.png), [a rejected sign-in](docs/screenshots/greeter-retry.png) and [the previous generation selected for one boot](docs/screenshots/rollback-grub.png). The desktop and installer examples use earlier 0.5.2 development builds.
 
 ## Desktop apps
 
