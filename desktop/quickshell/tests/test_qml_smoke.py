@@ -112,7 +112,8 @@ class QmlSmokeTest(unittest.TestCase):
                 (directory / "qmldir").write_text("".join(lines))
             command = [lint, "--silent", "--json", "-", "--import", "error", "--read-only-property", "error"]
             command += [arg for path in imports for arg in ("-I", str(path))]
-            result = subprocess.run(command + list(map(str, files)), text=True, capture_output=True, timeout=40)
+            # Linting the entire shell in one pass can exceed 40 s on shared CI runners.
+            result = subprocess.run(command + list(map(str, files)), text=True, capture_output=True, timeout=180)
             report = json.loads(result.stdout)
             self.assertEqual(len(report["files"]), len(files))
             failures = []
