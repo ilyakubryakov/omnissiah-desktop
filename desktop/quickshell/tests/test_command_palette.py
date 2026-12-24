@@ -145,9 +145,14 @@ class CommandPaletteBackendTest(unittest.TestCase):
                 sys.argv[:] = ["oninix-launcher", scope]
                 main()
                 self.assertEqual(ipc.call_args.args[0][-2:], ["show", scope])
-            ipc.return_value.stdout = b"false\n"
-            with self.assertRaisesRegex(SystemExit, "oninix-panel-restart"):
-                main()
+            warning = b"WARN: locale unavailable\nUsing a fallback.\n"
+            ipc.return_value.stdout = warning + b"true\n"
+            main()
+            for code, reply in ((0, b"false\n"), (0, warning + b"false\n"), (0, b""),
+                                (0, warning), (0, b"not true\n"), (1, warning + b"true\n")):
+                ipc.return_value = SimpleNamespace(returncode=code, stdout=reply)
+                with self.assertRaisesRegex(SystemExit, "oninix-panel-restart"):
+                    main()
             ipc.side_effect = subprocess.TimeoutExpired("fixture", 2)
             with self.assertRaisesRegex(SystemExit, "oninix-panel-restart"):
                 main()
