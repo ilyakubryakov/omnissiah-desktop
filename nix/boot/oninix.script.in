@@ -151,7 +151,8 @@ fun split_mark(mark) {
         return;
     }
     global.crest_y = Math.Int(global.height / 2 - global.safe_height * @geo_emblem_rise@ - h / 2);
-    global.travel = global.safe_height / 2 - global.safe_height * @geo_emblem_rise@ + h / 2;
+    // Begin above the full canvas, even when the smallest output is shorter.
+    global.travel = global.height / 2 - global.safe_height * @geo_emblem_rise@ + h / 2;
     for (i = 0; i < 36; i++) {
         left = Math.Int(i * w / 36);
         right = Math.Int((i + 1) * w / 36);

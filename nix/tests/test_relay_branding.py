@@ -74,6 +74,7 @@ class RelayBootAndGreeterTests(unittest.TestCase):
             self.assertIn(f'desktop-color: "{brand["dark_background"]}"', grub)
             self.assertNotIn('OMNISSIAH', grub)
             self.assertIn('Image("plymouth-emblem.png")', script)
+            self.assertIn('global.travel = global.height / 2 - global.safe_height * ', script)
             self.assertIn('STARTING ONINIX', script)
             self.assertIn('Plymouth.SetDisplayPasswordFunction(password);', script)
             self.assertIn('Plymouth.SetDisplayQuestionFunction(question);', script)

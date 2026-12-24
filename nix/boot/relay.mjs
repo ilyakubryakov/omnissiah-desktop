@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 const colors = Object.fromEntries([...readFileSync(new URL('brand-colors.toml', import.meta.url), 'utf8')
     .matchAll(/^(\w+)\s*=\s*"(#[\da-fA-F]{6})"/gm)].map(([, key, value]) => [key, value]));
 const { dark_background: graphite, bright_foreground: ivory, accent: ember, foreground: stone } = colors;
+if (![graphite, ivory, ember, stone].every(Boolean)) throw Error("Incomplete Relay palette");
 
 // One 10 x 18 cell per character. Each column falls as a unit at startup.
 const logo = [
