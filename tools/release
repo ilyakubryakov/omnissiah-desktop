@@ -29,12 +29,19 @@ clean_tree() {
 iso() {
   clean_tree
   mkdir -p "$out"
-  local result
-  result=$(nix --extra-experimental-features 'nix-command flakes' build "$root#iso" --no-link --print-out-paths)
+  local result revision file
+  revision=$(git -C "$root" rev-parse HEAD)
+  file=$(name)
+  result=$(nix --extra-experimental-features 'nix-command flakes' build "git+file://$root?rev=$revision#iso" --no-link --print-out-paths)
   local built=("$result"/iso/*.iso)
-  install -m 644 "${built[0]}" "$out/$(name)"
-  (cd "$out" && sha256sum "$(name)" > SHA256SUMS)
-  git -C "$root" rev-parse HEAD > "$out/REVISION"
+  clean_tree
+  [[ $(git -C "$root" rev-parse HEAD) == "$revision" ]] || {
+    echo "HEAD changed during the build. No release files were written." >&2
+    exit 1
+  }
+  install -m 644 "${built[0]}" "$out/$file"
+  (cd "$out" && sha256sum "$file" > SHA256SUMS)
+  printf '%s\n' "$revision" > "$out/REVISION"
   cat "$out/SHA256SUMS"
 }
 
@@ -52,12 +59,18 @@ upload() {
   file=$(name)
   host=${ONINIX_RELEASE_HOST%%:*}
   path=${ONINIX_RELEASE_HOST#*:}
-  (cd "$out" && sha256sum -c SHA256SUMS)
-  rsync --partial --inplace --info=progress2 --chmod=F644 "$out/$file" "$ONINIX_RELEASE_HOST/$file.upload"
+  clean_tree
+  if [[ ! -f $out/REVISION || $(<"$out/REVISION") != "$(git -C "$root" rev-parse HEAD)" ]]; then
+    echo "The built revision and checkout differ. Refusing to upload." >&2
+    exit 1
+  fi
+  (cd "$out" && sha256sum "$file" | cmp - SHA256SUMS)
+  rsync --perms --partial --inplace --info=progress2 --chmod=F644 "$out/$file" "$ONINIX_RELEASE_HOST/$file.upload"
   ssh "$host" bash -s -- "$path" "$file" "$(cut -d' ' -f1 "$out/SHA256SUMS")" "$keep" <<'REMOTE'
 set -euo pipefail
 cd "$1"
 echo "$3  $2.upload" | sha256sum -c -
+chmod 0644 "$2.upload"
 mv "$2.upload" "$2"
 echo "$3  $2" > "$2.sha256"
 ln -sfn "$2" oninix-latest-x86_64.iso
@@ -68,7 +81,7 @@ REMOTE
 }
 
 verify() {
-  local file want sums code got
+  local file want sums code got remote
   file=$(name)
   if [[ ! -r $out/SHA256SUMS ]]; then
     echo "verify failed: local checksum file $out/SHA256SUMS is missing" >&2
@@ -83,23 +96,28 @@ verify() {
     echo "verify failed: could not download $site/SHA256SUMS" >&2
     exit 1
   fi
-  if ! grep -Fq "$want  $file" <<<"$sums"; then
+  if ! grep -Fxq "$want  $file" <<<"$sums"; then
     echo "verify failed: $site/SHA256SUMS does not list '$want  $file'" >&2
     exit 1
   fi
-  code=$(curl -sS -o /dev/null -w '%{http_code}' -r 0-1048575 "$site/$file" || true)
+  if ! code=$(curl -fsS -o /dev/null -w '%{http_code}' -r 0-1048575 "$site/$file"); then
+    echo "verify failed: incomplete range transfer for $site/$file" >&2
+    exit 1
+  fi
   if [[ $code != 206 ]]; then
     echo "verify failed: range request for $site/$file returned HTTP ${code:-error} (expected 206)" >&2
     exit 1
   fi
-  if ! got=$(curl -fsSL "$site/oninix-latest-x86_64.iso" | sha256sum | cut -d' ' -f1); then
-    echo "verify failed: could not download $site/oninix-latest-x86_64.iso" >&2
-    exit 1
-  fi
-  if [[ $got != "$want" ]]; then
-    echo "verify failed: $site/oninix-latest-x86_64.iso SHA-256 mismatch (got $got, expected $want)" >&2
-    exit 1
-  fi
+  for remote in "$file" oninix-latest-x86_64.iso; do
+    if ! got=$(curl -fsSL "$site/$remote" | sha256sum | cut -d' ' -f1); then
+      echo "verify failed: could not download $site/$remote" >&2
+      exit 1
+    fi
+    if [[ $got != "$want" ]]; then
+      echo "verify failed: $site/$remote SHA-256 mismatch (got $got, expected $want)" >&2
+      exit 1
+    fi
+  done
   echo "$site/$file matches $want"
 }
 

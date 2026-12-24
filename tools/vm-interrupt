@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Stop the installed worker at a known boundary in the disposable test guest."""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+if (os.geteuid() != 0 or Path('/sys/block/vda/serial').read_text().strip() != 'OniNix-Test-005'
+        or subprocess.check_output(['systemd-detect-virt']).strip() != b'kvm'
+        or subprocess.check_output(['findmnt', '-no', 'FSTYPE', '/mnt']).strip() != b'9p'):
+    sys.exit('Only for the tools/vm-check guest')
+
+sys.path.insert(0, '/run/current-system/sw/share/oninix/lib')
+import oninix_system as system
+
+phase = sys.argv[1]
+if phase not in ('journal', 'file', 'profile'):
+    sys.exit('Invalid interruption phase')
+proposal = Path('proposal.nix').read_bytes()
+request = system.stage_request(proposal)
+args = ['apply', '--who', 'spirit', '--kind', 'settings', '--request', request,
+        '--sha256', system.sha256(proposal), '--generation', str(system.generation()),
+        '--digest', system.tree_digest(system.FLAKE_DIR, True)]
+save = system.write_state
+
+
+def after_journal(*values):
+    save(*values)
+    # A second writer must be refused while the first holds the system lock.
+    competitor = args.copy()
+    competitor[competitor.index('spirit')] = 'update'
+    competitor[competitor.index('settings')] = 'update'
+    if system.worker_main(competitor) != system.BUSY_EXIT:
+        sys.exit('Concurrent worker was not blocked')
+    if phase == 'journal':
+        os._exit(86)
+
+
+def before_activation(target):
+    if phase == 'profile':
+        # Reproduce the intermediate state between profile selection and activation.
+        system.run_tool('nix-env', '--profile', str(system.PROFILE), '--set', str(target))
+    os._exit(86)
+
+
+system.write_state = after_journal
+system.rebuild_switch = before_activation
+code = system.worker_main(args)
+sys.exit(f'Worker exited with {code} before the intended interruption')

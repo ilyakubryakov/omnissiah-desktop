@@ -1,0 +1,269 @@
+#!/usr/bin/env bash
+# Test fixture copied to the private share of a disposable tools/vm-check guest.
+set -euo pipefail
+[[ $(systemd-detect-virt) == kvm && $(cat /sys/block/vda/serial) == OniNix-Test-005 ]]
+mountpoint -q /mnt
+[[ $(findmnt -no FSTYPE /mnt) == 9p ]]
+stage=$(cat /mnt/stage)
+touch /mnt/started
+exec >> /mnt/guest.log 2>&1
+trap 'echo failed > /mnt/result' EXIT
+
+verify() {
+    [[ $(id -un) == demo && $(cat ~/sentinel) == record ]]
+    [[ -f ~/.local/state/oninix/welcome/complete ]]
+    systemctl --user is-active --quiet oninix-panel
+    [[ $(readlink -f /run/current-system) == "$(readlink -f /nix/var/nix/profiles/system)" ]]
+    [[ $(jq -r .releases[0].version /etc/oninix/release.json) == "$1" ]]
+    {
+        jq -r '.releases[0].version,.narHash' /etc/oninix/release.json
+        readlink -f /run/current-system
+        readlink /nix/var/nix/profiles/system
+        sha256sum /etc/nixos/{settings.nix,flake.lock}
+    } >> /mnt/evidence
+}
+
+interrupt() {
+    local rc=0 python
+    python=$(head -n1 /run/current-system/sw/share/oninix/bin/oninix-maintenance)
+    python=${python#\#!}
+    [[ $python == /nix/store/*/bin/python3* && -x $python ]]
+    # Each interrupted build must be new, with no older generation keeping it alive.
+    sed '/networking.hostName/i\  environment.etc."oninix-test-phase".text = "'"$1"'";' /etc/nixos/settings.nix > proposal.nix
+    sudo "$python" -IB /mnt/interrupt "$1" || rc=$?
+    [[ $rc == 86 ]]
+    sync
+    echo "Worker interrupted at $1" >> /mnt/evidence
+}
+
+recover() {
+    local name pinned after phase=$1 record=/var/lib/oninix/transaction/journal.json target previous
+    sudo jq -e '.finished == null and .resolution == null' "$record"
+    target=$(sudo jq -er .target "$record")
+    previous=$(sudo jq -er .previousTarget "$record")
+    [[ $previous == "$(cat ~/target)" && $target != "$previous" ]]
+    [[ $(readlink -f /run/current-system) == "$previous" ]]
+    if [[ $phase == profile ]]; then
+        [[ $(readlink -f /nix/var/nix/profiles/system) == "$target" ]]
+    else
+        [[ $(readlink -f /nix/var/nix/profiles/system) == "$previous" ]]
+    fi
+    if [[ $phase == journal ]]; then
+        sha256sum -c ~/before
+    else
+        cmp proposal.nix /etc/nixos/settings.nix
+    fi
+    sudo nix-store --gc --print-live | tee ~/live > /dev/null
+    for name in previous target; do
+        pinned=$(sudo readlink -f "/nix/var/nix/gcroots/oninix/pending-$name")
+        [[ $pinned == "${!name}" ]]
+        grep -Fx "$pinned" ~/live
+    done
+    printf 'b\n' | script -qec 'sudo -S -v </mnt/fixture && sudo oninix-maintenance recover' /dev/null
+    sudo jq -e '.finished != null and .resolution == "back"' "$record"
+    after=$(sudo sha256sum "$record")
+    sudo oninix-maintenance recover
+    [[ $(sudo sha256sum "$record") == "$after" ]]
+    for name in previous target; do
+        if sudo test -L "/nix/var/nix/gcroots/oninix/pending-$name"; then exit 1; fi
+    done
+    [[ $(readlink -f /run/current-system) == "$previous" ]]
+    sha256sum -c ~/before
+    echo "Recovered after $phase, second recovery was a no-op" >> /mnt/evidence
+    verify "$(cat /mnt/version)"
+}
+
+case "$stage" in
+    install)
+        [[ $(id -un) == nixos && ! -e /dev/vda1 ]]
+        data='{"answers":{"mode":"whole","device":"/dev/vda","encrypt":false,"fullname":"Demo","user":"demo","hostname":"oninix","timezone":"UTC","layout":"us","gpu":"none","laptop":false,"features":[],"keep_static_ethernet":false,"confirm_serial_tail":"-005"}}'
+        if [[ -f /mnt/prepared ]]; then
+            sudo bash -eu <<'PREPARE'
+[[ $(cat /sys/block/vda/serial) == OniNix-Test-005 && ! -e /dev/vda1 ]]
+sfdisk /dev/vda <<'GPT'
+label: gpt
+size=512M, type=U
+size=64G, type=L
+size=128M, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7
+GPT
+udevadm settle
+scratch=$(mktemp -d)
+for part in /dev/vda1 /dev/vda3; do
+    mkfs.vfat -F 32 "$part"
+    mount "$part" "$scratch"
+    mkdir -p "$scratch/EFI/Other"
+    echo original > "$scratch/EFI/Other/marker"
+    umount "$scratch"
+done
+rmdir "$scratch"
+sha256sum /dev/vda3 > /run/neighbor.sha256
+blkid -s UUID -o value /dev/vda1 > /run/previous-esp
+udevadm settle
+PREPARE
+            data=$(jq 'del(.answers.device) | .answers += {mode:"prepared",root_partition:"/dev/vda2",esp_partition:"/dev/vda1",confirm_format_root:true}' <<<"$data")
+        fi
+        digest=$(sudo oninix-installer --gui plan <<<"$data" | sed -n 's/^oninix: //p' | jq -er .digest)
+        proposal() {
+            jq --rawfile pw /mnt/fixture --arg digest "$digest" '.+{password:$pw,digest:$digest}' <<<"$data"
+        }
+        if [[ ! -f /mnt/source.tar ]]; then
+            # Keep the VM network intact. Isolate only this preflight from the cache.
+            if [[ -f /mnt/prepared ]]; then
+                sudo sha256sum /dev/vda | tee /tmp/disk-before >/dev/null
+            fi
+            sectors=$(awk '{print $7}' /sys/block/vda/stat)
+            offline=$(mktemp)
+            if proposal | sudo unshare --net oninix-installer --gui apply | cat > "$offline"; then exit 1; fi
+            sed -n 's/^oninix: //p' "$offline" | jq -e '.preflight and (.error | contains("binary cache"))'
+            [[ $(awk '{print $7}' /sys/block/vda/stat) == "$sectors" ]]
+            if [[ -f /mnt/prepared ]]; then
+                sudo sha256sum -c /tmp/disk-before
+                cat /tmp/disk-before >> /mnt/evidence
+            else
+                [[ ! -e /dev/vda1 ]]
+            fi
+            echo 'Offline preflight: no disk writes' >> /mnt/evidence
+        fi
+        if [[ -f /mnt/prepared ]]; then
+            # Make firmware registration fail after installation inside this VM.
+            efivars=/sys/firmware/efi/efivars
+            [[ $(findmnt -no FSTYPE "$efivars") == efivarfs ]]
+            sudo mount -o remount,ro "$efivars"
+            report=$(mktemp)
+            rc=0
+            proposal | sudo oninix-installer --gui apply | tee "$report" || rc=$?
+            sudo mount -o remount,rw "$efivars"
+            [[ $rc == 1 ]]
+            grep -F 'result: error boot loader:' "$report" | grep -F -- "--repair-boot $(sudo blkid -s UUID -o value /dev/vda2)"
+            sudo bash -eu <<'DETACH'
+targets=(/run/oninix-target-*)
+[[ ${#targets[@]} == 1 && -d ${targets[0]} ]]
+mountpoint -q "${targets[0]}"
+[[ $(findmnt -no SOURCE "${targets[0]}/boot/efi") == /dev/vda1 ]]
+umount -R "${targets[0]}"
+rmdir "${targets[0]}"
+DETACH
+            echo 'Firmware registration refused, repair instructions and retained mounts checked' >> /mnt/evidence
+        else
+            proposal | sudo oninix-installer --gui apply | sed -n 's/^oninix: //p' | jq -e '.installed == true'
+        fi
+        if [[ ! -f /mnt/source.tar ]]; then
+            # Exercise repair inside the disposable VM. Preserve a neighboring EFI file.
+            sudo bash -eu <<'REPAIR'
+test "$(cat /sys/block/vda/serial)" = OniNix-Test-005
+uuid=$(blkid -s UUID -o value /dev/vda2)
+esp=$(blkid -s UUID -o value /dev/vda1)
+test -n "$uuid" && test -n "$esp" || exit 1
+scratch=$(mktemp -d)
+mount /dev/vda1 "$scratch"
+loaders=("$scratch"/EFI/OniNix-*/grubx64.efi)
+[[ ${#loaders[@]} == 1 && -s ${loaders[0]} ]]
+echo sentinel > "$scratch/EFI/test-sentinel"
+mv "${loaders[0]}" "${loaders[0]}.disabled"
+umount "$scratch"
+oninix-installer --repair-boot "$uuid"
+[[ $(blkid -s UUID -o value /dev/vda2) == "$uuid" && $(blkid -s UUID -o value /dev/vda1) == "$esp" ]]
+mount -o ro /dev/vda1 "$scratch"
+[[ -s ${loaders[0]} && $(cat "$scratch/EFI/test-sentinel") == sentinel ]]
+if [[ -f /mnt/prepared ]]; then
+    [[ $(cat "$scratch/EFI/Other/marker") == original && $(cat /run/previous-esp) == "$esp" ]]
+    sha256sum -c /run/neighbor.sha256
+fi
+umount "$scratch"
+rmdir "$scratch"
+REPAIR
+            if [[ -f /mnt/prepared ]]; then
+                echo 'Original EFI marker, ESP UUID and neighbor hash preserved' >> /mnt/evidence
+            fi
+            echo 'Repaired EFI loader: file and filesystem IDs preserved' >> /mnt/evidence
+        fi
+        ;;
+    first)
+        [[ ! -e ~/sentinel && ! -f ~/.local/state/oninix/welcome/complete ]]
+        systemctl --user is-active --quiet oninix-welcome
+        oninix-welcome save keep
+        oninix-welcome finish close
+        systemctl --user restart oninix-welcome
+        sleep 2
+        [[ $(systemctl --user show -p Result --value oninix-welcome) == success ]]
+        if systemctl --user is-active --quiet oninix-welcome; then exit 1; fi
+        echo record > ~/sentinel
+        verify "$(cat /mnt/initial)"
+        if [[ -f /mnt/source.tar ]]; then
+            readlink -f /run/current-system > ~/initial-target
+            sudo mkdir /var/lib/test-source
+            sudo tar -xf /mnt/source.tar -C /var/lib/test-source
+            hash=$(cat /mnt/expected)
+            [[ $(nix hash path /var/lib/test-source) == "$hash" ]]
+            sudo sed -i 's|github:ilyakubryakov/omnissiah-desktop|path:/var/lib/test-source|' /etc/nixos/flake.nix
+            # shellcheck disable=SC2024
+            sudo -S -v </mnt/fixture
+            sudo oninix-maintenance apply-system /etc/nixos --yes --expect "$hash"
+        fi
+        verify "$(cat /mnt/version)"
+        sha256sum /etc/nixos/{settings.nix,flake.lock} > ~/before
+        readlink -f /run/current-system > ~/target
+        ;;
+    reboot)
+        verify "$(cat /mnt/version)"
+        [[ $(jq -r .narHash /etc/oninix/release.json) == "$(cat /mnt/expected)" ]]
+        [[ $(readlink -f /run/current-system) == "$(cat ~/target)" ]]
+        [[ $(systemctl --user show -p Result --value oninix-welcome) == success ]]
+        if systemctl --user is-active --quiet oninix-welcome; then exit 1; fi
+        sha256sum -c ~/before
+        cd ~
+        sed '1s/config, lib/config, pkgs, lib/; /networking.hostName/i\  environment.systemPackages = [ pkgs.hello ];' /etc/nixos/settings.nix > proposal.nix
+        oninix-spirit apply-settings proposal.nix --preview | grep -F 'Preview only.'
+        sha256sum -c ~/before
+        # Confirmation needs a terminal. Authenticate inside the approval PTY.
+        printf 'n\n' | script -qec 'oninix-spirit apply-settings proposal.nix' /dev/null > cancel
+        grep -F 'Kept as it was.' cancel
+        sha256sum -c ~/before
+        printf 'y\n' | script -qec 'sudo -S -v </mnt/fixture && oninix-spirit apply-settings proposal.nix' /dev/null
+        cmp proposal.nix /etc/nixos/settings.nix
+        /run/current-system/sw/bin/hello
+        verify "$(cat /mnt/version)"
+        # shellcheck disable=SC2024
+        sudo -S -v </mnt/fixture
+        oninix-spirit undo
+        [[ ! -x /run/current-system/sw/bin/hello ]]
+        sha256sum -c ~/before
+        [[ $(readlink -f /run/current-system) == "$(cat ~/target)" ]]
+        verify "$(cat /mnt/version)"
+        if [[ -f /mnt/source.tar ]]; then
+            readlink /nix/var/nix/profiles/system > ~/profile-after-undo
+            generations=(/nix/var/nix/profiles/system-*-link)
+            echo "${#generations[@]}" > /mnt/count
+        fi
+        if [[ -f /mnt/interrupt ]]; then interrupt journal; fi
+        ;;
+    recover-journal|recover-file|recover-profile)
+        [[ -f /mnt/interrupt && $(id -un) == demo && $(cat ~/sentinel) == record ]]
+        cd ~
+        recover "${stage#recover-}"
+        case "$stage" in
+            recover-journal) interrupt file ;;
+            recover-file) interrupt profile ;;
+        esac
+        ;;
+    older)
+        [[ -f /mnt/source.tar && $(id -un) == demo && $(cat ~/sentinel) == record ]]
+        [[ -f ~/.local/state/oninix/welcome/complete ]]
+        systemctl --user is-active --quiet oninix-panel
+        [[ $(jq -r .releases[0].version /etc/oninix/release.json) == "$(cat /mnt/initial)" ]]
+        [[ $(readlink -f /run/current-system) == "$(cat ~/initial-target)" ]]
+        [[ $(readlink -f /nix/var/nix/profiles/system) == "$(cat ~/target)" ]]
+        [[ $(readlink /nix/var/nix/profiles/system) == "$(cat ~/profile-after-undo)" ]]
+        [[ $(readlink -f /run/booted-system) == "$(cat ~/initial-target)" ]]
+        sha256sum -c ~/before
+        {
+            echo 'GRUB: old system active, newer profile and files preserved'
+            readlink -f /run/current-system
+            readlink /nix/var/nix/profiles/system
+            sha256sum /etc/nixos/{settings.nix,flake.lock}
+        } >> /mnt/evidence
+        ;;
+    *) exit 1 ;;
+esac
+trap - EXIT
+echo passed > /mnt/result

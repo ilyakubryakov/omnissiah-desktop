@@ -27,6 +27,7 @@ jobs:
       - name: Run quick checks before evaluating Nix
         run: |
           python3 -IB nix/tests/test_installer.py PreparedFailurePaths GraphicalInstaller
+          tools/test-release
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
         id: nix
         continue-on-error: true

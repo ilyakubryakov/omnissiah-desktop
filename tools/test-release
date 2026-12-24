@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Release checks on a throwaway repository, with no build, network or deployment.
+set -euo pipefail
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export HOME=$tmp GIT_CONFIG_NOSYSTEM=1 ONINIX_RELEASE_DIR=$tmp/out
+export ONINIX_RELEASE_HOST=mock:unused
+mkdir -p "$tmp"/{repo/tools,repo/nix,store/iso,bin}
+cp "$(dirname "$0")/release" "$tmp/repo/tools/"
+cd "$tmp/repo"
+git init -q
+git config user.name "Test"
+git config user.email "fixture@example.invalid"
+echo '{"releases":[{"version":"1.2.3"}]}' >nix/release.json
+git add tools/release nix/release.json
+git commit -qm fixture
+echo test >"$tmp/store/iso/test.iso"
+export PATH="$tmp/bin:$PATH"
+cat > "$tmp/bin/nix" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+[[ "$*" == *"?rev=$(git rev-parse HEAD)#iso"* ]]
+if [[ -n ${MOVE_HEAD:-} ]]; then git commit --allow-empty -qm moved; fi
+echo "$HOME/store"
+STUB
+cat > "$tmp/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+case "${!#}" in
+  */SHA256SUMS) cat "$HOME/out/SHA256SUMS" ;;
+  */oninix-1.2.3-x86_64.iso)
+    if [[ "$*" == *" -r "* ]]; then
+      printf 206
+      exit "${RANGE_EXIT:-0}"
+    fi
+    if [[ ${BAD_FILE:-} == version ]]; then echo incorrect; else cat "$HOME/store/iso/test.iso"; fi ;;
+  */oninix-latest-x86_64.iso)
+    if [[ ${BAD_FILE:-} == latest ]]; then echo incorrect; else cat "$HOME/store/iso/test.iso"; fi ;;
+  *) exit 1 ;;
+esac
+STUB
+for tool in rsync ssh; do
+  # shellcheck disable=SC2016
+  printf '%s\n' '#!/usr/bin/env bash' 'touch "$HOME/attempted"' 'exit 1' >"$tmp/bin/$tool"
+done
+chmod +x "$tmp"/bin/*
+if MOVE_HEAD=1 tools/release iso; then exit 1; fi
+[[ ! -e $tmp/out/REVISION ]]
+tools/release iso
+[[ $(cat "$tmp/out/REVISION") == "$(git rev-parse HEAD)" ]]
+(cd "$tmp/out" && sha256sum -c SHA256SUMS)
+tools/release verify
+if BAD_FILE=version tools/release verify; then exit 1; fi
+if BAD_FILE=latest tools/release verify; then exit 1; fi
+if RANGE_EXIT=18 tools/release verify; then exit 1; fi
+echo mismatch >"$tmp/out/REVISION"
+if tools/release upload; then exit 1; fi
+git rev-parse HEAD >"$tmp/out/REVISION"
+echo changed >>"$tmp/out/oninix-1.2.3-x86_64.iso"
+if tools/release upload; then exit 1; fi
+[[ ! -e $tmp/attempted ]]
+echo 'Release guards passed'
